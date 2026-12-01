@@ -889,9 +889,14 @@ const MasterDashboard = ({ onSettingsSaved }) => {
 
 
   // --- Helper Classes --- //
-  const tabClass = (tabId) => `px-6 py-3 font-semibold text-sm border-b-2 transition-colors duration-200 whitespace-nowrap ${activeTab === tabId ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'}`;
+  const tabClass = (tabId, isPrimary = false) =>
+    `${isPrimary ? 'col-span-2 md:col-span-1' : ''} flex items-center justify-center gap-1.5 px-3 py-2.5 md:px-5 md:py-3 font-semibold text-xs md:text-sm rounded-lg md:rounded-none border md:border-0 md:border-b-2 transition-colors duration-200 text-center leading-tight md:whitespace-nowrap ${
+      activeTab === tabId
+        ? 'bg-blue-600 text-white border-blue-600 shadow-xs md:shadow-none md:bg-transparent md:text-blue-600 md:border-blue-600'
+        : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100 md:bg-transparent md:border-transparent md:text-gray-500 md:hover:text-gray-700 md:hover:border-gray-300'
+    }`;
   const inputClass = "w-full p-2 border border-gray-300 rounded-md mb-4 text-sm focus:ring-blue-500 focus:border-blue-500";
-  const btnClass = "bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded shadow text-sm font-medium transition-colors";
+  const btnClass = "bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg shadow text-sm font-medium transition-colors";
   
   // Alert Component for forms
   const ErrorAlert = () => errorMsg ? (
@@ -902,12 +907,12 @@ const MasterDashboard = ({ onSettingsSaved }) => {
   ) : null;
 
   const SuccessAlert = () => successMsg ? (
-    <div className="bg-green-50 border-l-4 border-green-500 p-3 mb-4 text-sm text-green-700 rounded shadow-sm flex justify-between items-center">
+    <div className="bg-green-50 border-l-4 border-green-500 p-3 mb-4 text-sm text-green-700 rounded shadow-sm flex justify-between items-center gap-2">
       <div>
         <p className="font-bold">Sukses!</p>
         <p>{successMsg}</p>
       </div>
-      <button onClick={() => setSuccessMsg('')} className="text-green-700 hover:text-green-900 font-bold text-xl leading-none">&times;</button>
+      <button type="button" onClick={() => setSuccessMsg('')} className="text-green-700 hover:text-green-900 font-bold text-xl leading-none shrink-0">&times;</button>
     </div>
   ) : null;
 
@@ -924,15 +929,15 @@ const MasterDashboard = ({ onSettingsSaved }) => {
     : 'Ajukan permohonan perbaikan kendaraan dinas dan pantau progres SPK Anda.';
 
   return (
-    <div className="max-w-6xl mx-auto py-8 px-4">
+    <div className="max-w-6xl mx-auto py-4 sm:py-8 px-3 sm:px-4">
       
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-8 gap-6">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-5 sm:mb-8 gap-3 sm:gap-6">
         <div>
-          <h1 className="text-3xl font-bold text-gray-800">{dashboardTitle}</h1>
-          <p className="text-gray-500 text-sm mt-1">{dashboardSubtitle}</p>
+          <h1 className="text-2xl sm:text-3xl font-bold text-gray-800 leading-tight">{dashboardTitle}</h1>
+          <p className="text-gray-500 text-xs sm:text-sm mt-1">{dashboardSubtitle}</p>
         </div>
         {(isAdmin || isClient) && (
-          <Link to="/create-spk" className="bg-green-600 text-white px-5 py-2.5 rounded-lg font-bold hover:bg-green-700 transition-colors shadow w-full sm:w-auto text-center">
+          <Link to="/create-spk" className="bg-green-600 text-white px-5 py-2.5 rounded-lg font-bold hover:bg-green-700 active:bg-green-800 transition-colors shadow w-full sm:w-auto text-center text-sm sm:text-base shrink-0">
             {isClient ? '+ Ajukan Perbaikan SPK' : '+ Buat SPK Baru'}
           </Link>
         )}
@@ -940,23 +945,48 @@ const MasterDashboard = ({ onSettingsSaved }) => {
 
       {isAdmin && <BudgetWidget />}
 
-      {/* Tabs */}
-      <div className="bg-white rounded-t-lg shadow-sm border-b border-gray-200 flex overflow-x-auto [&::-webkit-scrollbar]:hidden">
-        <button onClick={() => setActiveTab('spk')} className={tabClass('spk')}>Riwayat SPK</button>
+      {/* Tabs: Grid menu rapi di mobile agar tidak terpotong, horizontal underline bar di desktop */}
+      <div
+        role="tablist"
+        aria-label="Navigasi Dashboard"
+        className="bg-white rounded-t-xl shadow-sm border-b border-gray-200 p-2 md:p-0 grid grid-cols-2 md:flex md:overflow-x-auto gap-1.5 md:gap-0 [&::-webkit-scrollbar]:hidden"
+      >
+        <button type="button" role="tab" aria-selected={activeTab === 'spk'} onClick={() => setActiveTab('spk')} className={tabClass('spk', true)}>
+          <span>📋</span>
+          <span>Riwayat SPK</span>
+        </button>
         {isAdmin && (
           <>
-            <button onClick={() => setActiveTab('vehicles')} className={tabClass('vehicles')}>Master Kendaraan</button>
-            <button onClick={() => setActiveTab('signatories')} className={tabClass('signatories')}>Master Pejabat & Teknisi</button>
-            <button onClick={() => setActiveTab('vendors')} className={tabClass('vendors')}>Master Bengkel</button>
-            <button onClick={() => setActiveTab('legalitas')} className={tabClass('legalitas')}>Manajemen Legalitas</button>
-            <button onClick={() => setActiveTab('settings')} className={tabClass('settings')}>Pengaturan Sistem</button>
-            <button onClick={() => setActiveTab('audit')} className={tabClass('audit')}>Log Aktivitas</button>
+            <button type="button" role="tab" aria-selected={activeTab === 'vehicles'} onClick={() => setActiveTab('vehicles')} className={tabClass('vehicles')}>
+              <span>🚗</span>
+              <span>Master Kendaraan</span>
+            </button>
+            <button type="button" role="tab" aria-selected={activeTab === 'signatories'} onClick={() => setActiveTab('signatories')} className={tabClass('signatories')}>
+              <span>👤</span>
+              <span>Pejabat &amp; Teknisi</span>
+            </button>
+            <button type="button" role="tab" aria-selected={activeTab === 'vendors'} onClick={() => setActiveTab('vendors')} className={tabClass('vendors')}>
+              <span>🔧</span>
+              <span>Master Bengkel</span>
+            </button>
+            <button type="button" role="tab" aria-selected={activeTab === 'legalitas'} onClick={() => setActiveTab('legalitas')} className={tabClass('legalitas')}>
+              <span>⚖️</span>
+              <span>Legalitas</span>
+            </button>
+            <button type="button" role="tab" aria-selected={activeTab === 'settings'} onClick={() => setActiveTab('settings')} className={tabClass('settings')}>
+              <span>⚙️</span>
+              <span>Pengaturan</span>
+            </button>
+            <button type="button" role="tab" aria-selected={activeTab === 'audit'} onClick={() => setActiveTab('audit')} className={tabClass('audit')}>
+              <span>📜</span>
+              <span>Log Aktivitas</span>
+            </button>
           </>
         )}
       </div>
 
       {/* Content Area */}
-      <div className="bg-white rounded-b-lg shadow-md p-6 min-h-[500px]">
+      <div className="bg-white rounded-b-xl shadow-md p-3.5 sm:p-6 min-h-[420px] sm:min-h-[500px]">
         {activeTab !== 'settings' && errorMsg && <ErrorAlert />}
         {loading ? (
           <div className="flex justify-center items-center h-64"><p className="text-gray-500 animate-pulse">Memuat data...</p></div>
@@ -981,76 +1011,192 @@ const MasterDashboard = ({ onSettingsSaved }) => {
 
               const { items: currentSpks, currentPage: safeSpkPage } = paginateItems(filteredSpks, spkPage, ROWS_PER_PAGE);
 
+              const renderStatusActionButtons = (spk, isMobile = false) => {
+                const btnBase = isMobile
+                  ? 'px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors'
+                  : 'px-2 py-0.5 rounded text-[11px] font-semibold transition-colors';
+                return (
+                  <div className={`flex gap-1.5 flex-wrap ${isMobile ? 'justify-start' : 'justify-center'}`}>
+                    {isAdmin && spk.status === 'PENGAJUAN' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setTransitionState({ spk, targetStatus: 'SPK_TERBIT' })}
+                          className={`bg-blue-600 hover:bg-blue-700 text-white ${btnBase}`}
+                        >
+                          Terbitkan SPK
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setTransitionState({ spk, targetStatus: 'DITOLAK' })}
+                          className={`bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 ${btnBase}`}
+                        >
+                          Tolak
+                        </button>
+                      </>
+                    )}
+                    {(isAdmin || isVendor) && spk.status === 'SPK_TERBIT' && (
+                      <button
+                        type="button"
+                        onClick={() => setTransitionState({ spk, targetStatus: 'DALAM_PERBAIKAN' })}
+                        className={`bg-amber-500 hover:bg-amber-600 text-white ${btnBase}`}
+                      >
+                        Mulai Perbaikan
+                      </button>
+                    )}
+                    {(isAdmin || isVendor) && spk.status === 'DALAM_PERBAIKAN' && (
+                      <button
+                        type="button"
+                        onClick={() => setTransitionState({ spk, targetStatus: 'SELESAI' })}
+                        className={`bg-emerald-600 hover:bg-emerald-700 text-white ${btnBase}`}
+                      >
+                        Selesaikan
+                      </button>
+                    )}
+                    {isAdmin && spk.status === 'SELESAI' && (
+                      <button
+                        type="button"
+                        onClick={() => setTransitionState({ spk, targetStatus: 'ARSIP', adminFullMode: false })}
+                        className={`bg-purple-600 hover:bg-purple-700 text-white ${btnBase}`}
+                      >
+                        Arsipkan
+                      </button>
+                    )}
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => setTransitionState({ spk, targetStatus: spk.status, adminFullMode: true })}
+                        className={`bg-slate-700 hover:bg-slate-800 text-white ${btnBase}`}
+                        title="Kelola semua status SPK (Admin Full Control)"
+                      >
+                        Kelola Status
+                      </button>
+                    )}
+                  </div>
+                );
+              };
+
               return (
                 <div>
                   <SuccessAlert />
                   {liveNotice && (
-                    <div className="bg-blue-50 border-l-4 border-blue-600 p-3 mb-4 text-sm text-blue-800 rounded shadow-sm flex justify-between items-center">
+                    <div className="bg-blue-50 border-l-4 border-blue-600 p-3 mb-4 text-xs sm:text-sm text-blue-800 rounded shadow-sm flex justify-between items-center gap-2">
                       <span>🔄 {liveNotice}</span>
-                      <button type="button" onClick={() => setLiveNotice('')} className="text-blue-700 font-bold text-lg leading-none">&times;</button>
+                      <button type="button" onClick={() => setLiveNotice('')} className="text-blue-700 font-bold text-lg leading-none shrink-0">&times;</button>
                     </div>
                   )}
-                  <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-4 gap-4">
-                    <div className="flex items-center gap-3">
-                      <h2 className="text-xl font-bold">Riwayat SPK Terbaru</h2>
-                      <span
-                        className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${
-                          liveConnected
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            : 'bg-gray-100 text-gray-500 border-gray-200'
-                        }`}
-                        title={liveConnected ? 'Terhubung ke pembaruan status real-time (SSE)' : 'Menyambungkan pembaruan otomatis...'}
-                      >
-                        <span className={`w-2 h-2 rounded-full ${liveConnected ? 'bg-emerald-500 animate-pulse' : 'bg-gray-400'}`}></span>
-                        {liveConnected ? 'Live Sync' : 'Connecting...'}
-                      </span>
+
+                  {/* Header & Toolbar Riwayat SPK */}
+                  <div className="flex flex-col gap-3 mb-4">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-2.5 flex-wrap">
+                        <h2 className="text-lg sm:text-xl font-bold text-gray-800">Riwayat SPK Terbaru</h2>
+                        <span
+                          className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full border whitespace-nowrap shrink-0 ${
+                            liveConnected
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-gray-100 text-gray-500 border-gray-200'
+                          }`}
+                          title={liveConnected ? 'Terhubung ke pembaruan status real-time (SSE)' : 'Menyambungkan pembaruan otomatis...'}
+                        >
+                          <span className={`w-2 h-2 rounded-full shrink-0 ${liveConnected ? 'bg-emerald-500 animate-pulse' : 'bg-gray-400'}`}></span>
+                          {liveConnected ? 'Live Sync' : 'Connecting...'}
+                        </span>
+                      </div>
                     </div>
-                    <div className="flex flex-col sm:flex-row gap-3 w-full md:w-auto items-center">
+
+                    <div className="flex flex-col lg:flex-row gap-2.5 lg:items-center lg:justify-between">
                       {(isAdmin || isVendor) && (
-                        <div className="flex gap-2 w-full sm:w-auto justify-end flex-wrap">
+                        <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 w-full lg:w-auto">
                           {isAdmin && (
-                            <button onClick={downloadSpkTemplate} className="text-blue-600 hover:text-blue-800 text-xs font-semibold underline px-2">Template CSV</button>
+                            <button
+                              type="button"
+                              onClick={downloadSpkTemplate}
+                              className="bg-white hover:bg-blue-50 text-blue-600 px-3 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm font-semibold border border-blue-200 flex items-center justify-center gap-1.5 transition-colors"
+                            >
+                              <span>📄</span>
+                              <span>Template CSV</span>
+                            </button>
                           )}
-                          <button onClick={() => handleServerExport('json')} className="bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded text-sm font-medium border border-gray-300">Export JSON</button>
-                          <button onClick={() => handleServerExport('csv')} className="bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded text-sm font-medium border border-gray-300">Export CSV</button>
+                          <button
+                            type="button"
+                            onClick={() => handleServerExport('json')}
+                            className="bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm font-medium border border-gray-300 flex items-center justify-center gap-1.5 transition-colors"
+                          >
+                            <span>📥</span>
+                            <span>Export JSON</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleServerExport('csv')}
+                            className="bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm font-medium border border-gray-300 flex items-center justify-center gap-1.5 transition-colors"
+                          >
+                            <span>📊</span>
+                            <span>Export CSV</span>
+                          </button>
                           {isAdmin && (
                             <>
-                              <button onClick={() => fileInputRef.current?.click()} disabled={loading} className="bg-blue-50 hover:bg-blue-100 text-blue-700 px-3 py-1.5 rounded text-sm font-medium border border-blue-200 disabled:opacity-50">
-                                {loading ? 'Mengimpor...' : 'Import Data'}
+                              <button
+                                type="button"
+                                onClick={() => fileInputRef.current?.click()}
+                                disabled={loading}
+                                className="bg-blue-50 hover:bg-blue-100 text-blue-700 px-3 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm font-semibold border border-blue-200 flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+                              >
+                                <span>📤</span>
+                                <span>{loading ? 'Mengimpor...' : 'Import Data'}</span>
                               </button>
                               <input type="file" accept=".csv, .json" className="hidden" ref={fileInputRef} onChange={handleImportFile} disabled={loading} />
                             </>
                           )}
                         </div>
                       )}
-                      <input 
-                        type="text" 
-                        placeholder="Cari No. SPK atau Plat..." 
-                        className="border border-gray-300 rounded-lg px-4 py-2 text-sm w-full sm:w-48 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                        value={searchKeyword}
-                        onChange={(e) => {
-                          setSearchKeyword(e.target.value);
-                          setSpkPage(1);
-                        }}
-                      />
-                      <select 
-                        className="border border-gray-300 rounded-lg px-4 py-2 text-sm w-full sm:w-auto focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
-                        value={filterStatus}
-                        onChange={(e) => {
-                          setFilterStatus(e.target.value);
-                          setSpkPage(1);
-                        }}
-                      >
-                        <option value="">Semua Status</option>
-                        {uniqueStatuses.map(status => (
-                          <option key={status} value={status}>{status}</option>
-                        ))}
-                      </select>
+
+                      <div className="grid grid-cols-1 sm:flex gap-2 w-full lg:w-auto lg:ml-auto">
+                        <div className="relative w-full sm:w-56">
+                          <input 
+                            type="text" 
+                            placeholder="Cari No. SPK atau Plat..." 
+                            className="border border-gray-300 rounded-lg pl-8 pr-8 py-2 text-sm w-full focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+                            value={searchKeyword}
+                            onChange={(e) => {
+                              setSearchKeyword(e.target.value);
+                              setSpkPage(1);
+                            }}
+                          />
+                          <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400 text-xs pointer-events-none">🔍</span>
+                          {searchKeyword && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSearchKeyword('');
+                                setSpkPage(1);
+                              }}
+                              className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-0.5 rounded-full hover:bg-gray-100"
+                              title="Hapus pencarian"
+                            >
+                              ✕
+                            </button>
+                          )}
+                        </div>
+                        <select 
+                          className="border border-gray-300 rounded-lg px-3 py-2 text-sm w-full sm:w-44 focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+                          value={filterStatus}
+                          onChange={(e) => {
+                            setFilterStatus(e.target.value);
+                            setSpkPage(1);
+                          }}
+                        >
+                          <option value="">Semua Status</option>
+                          {uniqueStatuses.map(status => (
+                            <option key={status} value={status}>{status}</option>
+                          ))}
+                        </select>
+                      </div>
                     </div>
                   </div>
 
                   {isVendor && (
-                    <div className="bg-slate-50 border border-slate-200 text-slate-700 rounded-lg px-4 py-2.5 mb-4 text-xs flex flex-wrap items-center justify-between gap-2">
+                    <div className="bg-slate-50 border border-slate-200 text-slate-700 rounded-lg px-3.5 py-2.5 mb-4 text-xs flex flex-wrap items-center justify-between gap-2">
                       <span>
                         <strong>Alur Kerja Bengkel:</strong> <code>SPK_TERBIT</code> → klik <strong>Mulai Perbaikan</strong> → <code>DALAM_PERBAIKAN</code> → klik <strong>Selesaikan</strong> (isi Nota/Biaya, Foto bersifat opsional). Gunakan tombol <strong>💬</strong> untuk mencatat kendala atau estimasi tambahan tanpa mengubah status.
                       </span>
@@ -1059,8 +1205,8 @@ const MasterDashboard = ({ onSettingsSaved }) => {
 
                   {/* Contextual Bulk Action Bar */}
                   {selectedSpkIds.length > 0 && (
-                    <div className="sticky top-2 z-30 bg-blue-50/95 backdrop-blur-md border border-blue-200 rounded-xl p-3 mb-4 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 transition-all duration-200">
-                      <div className="flex items-center gap-3 flex-wrap">
+                    <div className="sticky top-2 z-30 bg-blue-50/95 backdrop-blur-md border border-blue-200 rounded-xl p-3 mb-4 shadow-sm flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 transition-all duration-200">
+                      <div className="flex items-center gap-2.5 flex-wrap">
                         <span className="bg-blue-600 text-white font-bold text-xs px-2.5 py-1 rounded-full shadow-xs">
                           {selectedSpkIds.length}
                         </span>
@@ -1081,13 +1227,13 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                           </span>
                         )}
                       </div>
-                      <div className="flex items-center gap-2 w-full sm:w-auto justify-end flex-wrap">
+                      <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto">
                         {isAdmin && (
                           <button
                             type="button"
                             onClick={() => setShowBulkStatusModal(true)}
                             disabled={isDownloading || loading}
-                            className="bg-slate-800 hover:bg-slate-900 text-white px-3.5 py-1.5 rounded-lg text-sm font-semibold flex items-center gap-1.5 shadow-sm transition-all disabled:opacity-50"
+                            className="bg-slate-800 hover:bg-slate-900 text-white px-3 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 shadow-sm transition-all disabled:opacity-50"
                           >
                             <span>⚡</span> Kelola Status ({selectedSpkIds.length})
                           </button>
@@ -1097,7 +1243,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                             type="button"
                             onClick={handleBulkDeleteSPK}
                             disabled={isDownloading || loading}
-                            className="bg-white hover:bg-red-50 text-red-600 border border-red-200 px-3.5 py-1.5 rounded-lg text-sm font-semibold flex items-center gap-1.5 shadow-2xs hover:shadow-xs transition-all disabled:opacity-50"
+                            className="bg-white hover:bg-red-50 text-red-600 border border-red-200 px-3 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 shadow-2xs hover:shadow-xs transition-all disabled:opacity-50"
                           >
                             <span>🗑️</span> Hapus ({selectedSpkIds.length})
                           </button>
@@ -1106,12 +1252,12 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                           type="button"
                           onClick={handleBulkDownload}
                           disabled={isDownloading || loading}
-                          className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-1.5 rounded-lg text-sm font-semibold flex items-center gap-2 shadow-sm transition-all disabled:opacity-50"
+                          className="bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 shadow-sm transition-all disabled:opacity-50"
                         >
                           {isDownloading ? (
                             <>
                               <div className="animate-spin rounded-full h-4 w-4 border-2 border-white border-t-transparent"></div>
-                              <span>Memproses {downloadProgress.current}/{downloadProgress.total}...</span>
+                              <span>{downloadProgress.current}/{downloadProgress.total}...</span>
                             </>
                           ) : (
                             <>
@@ -1123,7 +1269,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                           type="button"
                           onClick={() => setSelectedSpkIds([])}
                           disabled={isDownloading}
-                          className="text-gray-500 hover:text-gray-700 hover:bg-blue-100/60 px-2.5 py-1.5 rounded-lg text-sm font-medium transition-colors"
+                          className="bg-white/80 hover:bg-blue-100/60 text-gray-600 border border-gray-200 px-3 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm font-medium flex items-center justify-center transition-colors"
                           title="Batalkan pilihan"
                         >
                           ✕ Batal
@@ -1132,7 +1278,162 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                     </div>
                   )}
 
-                  <div className="overflow-x-auto">
+                  {/* Mobile Card List (< md) */}
+                  <div className="md:hidden space-y-3">
+                    {filteredSpks.length > 0 && (
+                      <label className="flex items-center justify-between bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 text-xs font-semibold text-gray-700 cursor-pointer">
+                        <span className="flex items-center gap-2">
+                          <input
+                            type="checkbox"
+                            className="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500"
+                            checked={filteredSpks.length > 0 && selectedSpkIds.length === filteredSpks.length}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setSelectedSpkIds(filteredSpks.map(s => s.id));
+                              } else {
+                                setSelectedSpkIds([]);
+                              }
+                            }}
+                          />
+                          Pilih Semua SPK ({filteredSpks.length})
+                        </span>
+                        <span className="text-gray-400 font-normal">Hal {safeSpkPage}</span>
+                      </label>
+                    )}
+
+                    {filteredSpks.length === 0 ? (
+                      <div className="p-6 text-center text-sm text-gray-500 bg-gray-50 rounded-xl border border-gray-200">
+                        Belum ada data SPK yang sesuai.
+                      </div>
+                    ) : (
+                      currentSpks.map(spk => {
+                        const canDownloadPdf = !['PENGAJUAN', 'DITOLAK'].includes(spk.status);
+                        const canEdit = (isAdmin && spk.status !== 'ARSIP') || (isClient && spk.status === 'PENGAJUAN');
+                        const canDelete = (isAdmin && spk.status !== 'ARSIP') || (isClient && spk.status === 'PENGAJUAN');
+                        const isChecked = selectedSpkIds.includes(spk.id);
+
+                        return (
+                          <div
+                            key={spk.id}
+                            className={`border rounded-xl p-3.5 shadow-2xs transition-colors ${
+                              isChecked ? 'bg-blue-50/50 border-blue-300' : 'bg-white border-gray-200'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-gray-100">
+                              <label className="flex items-start gap-2.5 min-w-0 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  className="mt-0.5 w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500 shrink-0"
+                                  checked={isChecked}
+                                  onChange={(e) => {
+                                    if (e.target.checked) {
+                                      setSelectedSpkIds(prev => [...prev, spk.id]);
+                                    } else {
+                                      setSelectedSpkIds(prev => prev.filter(id => id !== spk.id));
+                                    }
+                                  }}
+                                />
+                                <div className="min-w-0">
+                                  <div className="font-bold text-sm text-gray-900 break-words">
+                                    {spk.nomorSPK || <span className="text-xs italic text-gray-400 font-normal">Menunggu Terbit</span>}
+                                  </div>
+                                  <div className="text-xs text-gray-500 mt-0.5">
+                                    Tgl: {spk.tanggalLaporan || '-'}
+                                  </div>
+                                </div>
+                              </label>
+                              <span className={`px-2 py-0.5 text-[11px] rounded-full font-bold border whitespace-nowrap shrink-0 ${SPK_STATUS_BADGE[spk.status] || 'bg-gray-100 text-gray-800 border-gray-300'}`}>
+                                {spk.status}
+                              </span>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2 py-2.5 text-xs">
+                              <div>
+                                <span className="text-gray-400 block text-[11px]">No. Polisi</span>
+                                <span className="font-bold text-gray-800 uppercase">{spk.vehicle?.nomor_polisi || '-'}</span>
+                              </div>
+                              <div>
+                                <span className="text-gray-400 block text-[11px]">Bengkel Tujuan</span>
+                                <span className="font-medium text-gray-800 break-words">
+                                  {spk.vendor?.nama_bengkel || <span className="italic text-gray-400">Belum ditetapkan</span>}
+                                </span>
+                              </div>
+                            </div>
+
+                            {spk.status === 'DITOLAK' && spk.alasan_penolakan && (
+                              <div className="mb-2.5 text-[11px] text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">
+                                <strong>Alasan ditolak:</strong> {spk.alasan_penolakan}
+                              </div>
+                            )}
+
+                            {/* Tombol Transisi Status */}
+                            <div className="mb-2.5">
+                              {renderStatusActionButtons(spk, true)}
+                            </div>
+
+                            {/* Tombol Aksi Dokumen & Monitoring */}
+                            <div className="flex flex-wrap gap-1.5 pt-2.5 border-t border-gray-100">
+                              {(canDownloadPdf || isAdmin) && (
+                                <Link
+                                  to={`/print/${spk.id}`}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-gray-100 hover:bg-blue-50 text-gray-700 hover:text-blue-700 border border-gray-200"
+                                >
+                                  <span>👁️</span> Pratinjau
+                                </Link>
+                              )}
+                              {canEdit && (
+                                <Link
+                                  to={`/edit-spk/${spk.id}`}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-gray-100 hover:bg-green-50 text-gray-700 hover:text-green-700 border border-gray-200"
+                                >
+                                  <span>✏️</span> Edit
+                                </Link>
+                              )}
+                              {canDownloadPdf && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDownloadProtectedPdf(spk)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-gray-100 hover:bg-purple-50 text-gray-700 hover:text-purple-700 border border-gray-200"
+                                >
+                                  <span>📥</span> PDF
+                                </button>
+                              )}
+                              {!['PENGAJUAN', 'DITOLAK'].includes(spk.status) && (isAdmin || isVendor) && (
+                                <button
+                                  type="button"
+                                  onClick={() => setPekerjaanModalState({ spk, tab: 'editor' })}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-gray-100 hover:bg-emerald-50 text-gray-700 hover:text-emerald-700 border border-gray-200"
+                                >
+                                  <span>🔧</span> Pekerjaan
+                                </button>
+                              )}
+                              {!['PENGAJUAN', 'DITOLAK'].includes(spk.status) && (
+                                <button
+                                  type="button"
+                                  onClick={() => setVendorNoteSpk(spk)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-gray-100 hover:bg-amber-50 text-gray-700 hover:text-amber-700 border border-gray-200"
+                                >
+                                  <span>💬</span> Catatan
+                                </button>
+                              )}
+                              {canDelete && (
+                                <button
+                                  type="button"
+                                  onClick={() => setSpkToDelete(spk)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 ml-auto"
+                                >
+                                  <span>🗑️</span> Hapus
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  {/* Desktop Table (>= md) */}
+                  <div className="hidden md:block overflow-x-auto">
                     <table className="w-full text-left text-sm text-gray-600">
                       <thead className="bg-gray-50 text-gray-700 border-b">
                         <tr>
@@ -1159,7 +1460,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                         </tr>
                       </thead>
                       <tbody>
-                        {filteredSpks.length === 0 && <tr><td colSpan="6" className="p-4 text-center">Belum ada data SPK yang sesuai.</td></tr>}
+                        {filteredSpks.length === 0 && <tr><td colSpan={7} className="p-4 text-center">Belum ada data SPK yang sesuai.</td></tr>}
                         {currentSpks.map(spk => {
                           const canDownloadPdf = !['PENGAJUAN', 'DITOLAK'].includes(spk.status);
                           const canEdit = (isAdmin && spk.status !== 'ARSIP') || (isClient && spk.status === 'PENGAJUAN');
@@ -1194,63 +1495,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                                     Alasan: {spk.alasan_penolakan}
                                   </span>
                                 )}
-                                <div className="flex gap-1 flex-wrap justify-center">
-                                  {isAdmin && spk.status === 'PENGAJUAN' && (
-                                    <>
-                                      <button
-                                        type="button"
-                                        onClick={() => setTransitionState({ spk, targetStatus: 'SPK_TERBIT' })}
-                                        className="bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold px-2 py-0.5 rounded"
-                                      >
-                                        Terbitkan SPK
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => setTransitionState({ spk, targetStatus: 'DITOLAK' })}
-                                        className="bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-[11px] font-semibold px-2 py-0.5 rounded"
-                                      >
-                                        Tolak
-                                      </button>
-                                    </>
-                                  )}
-                                  {(isAdmin || isVendor) && spk.status === 'SPK_TERBIT' && (
-                                    <button
-                                      type="button"
-                                      onClick={() => setTransitionState({ spk, targetStatus: 'DALAM_PERBAIKAN' })}
-                                      className="bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-semibold px-2 py-0.5 rounded"
-                                    >
-                                      Mulai Perbaikan
-                                    </button>
-                                  )}
-                                  {(isAdmin || isVendor) && spk.status === 'DALAM_PERBAIKAN' && (
-                                    <button
-                                      type="button"
-                                      onClick={() => setTransitionState({ spk, targetStatus: 'SELESAI' })}
-                                      className="bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold px-2 py-0.5 rounded"
-                                    >
-                                      Selesaikan
-                                    </button>
-                                  )}
-                                  {isAdmin && spk.status === 'SELESAI' && (
-                                    <button
-                                      type="button"
-                                      onClick={() => setTransitionState({ spk, targetStatus: 'ARSIP', adminFullMode: false })}
-                                      className="bg-purple-600 hover:bg-purple-700 text-white text-[11px] font-semibold px-2 py-0.5 rounded"
-                                    >
-                                      Arsipkan
-                                    </button>
-                                  )}
-                                  {isAdmin && (
-                                    <button
-                                      type="button"
-                                      onClick={() => setTransitionState({ spk, targetStatus: spk.status, adminFullMode: true })}
-                                      className="bg-slate-700 hover:bg-slate-800 text-white text-[11px] font-semibold px-2 py-0.5 rounded"
-                                      title="Kelola semua status SPK (Admin Full Control)"
-                                    >
-                                      Kelola Status
-                                    </button>
-                                  )}
-                                </div>
+                                {renderStatusActionButtons(spk, false)}
                               </div>
                             </td>
                             <td className="p-3 text-center space-x-3 whitespace-nowrap">
@@ -1332,13 +1577,13 @@ const MasterDashboard = ({ onSettingsSaved }) => {
               const { items: currentVehicles, currentPage: safeVehiclePage } = paginateItems(filteredVehicles, vehiclePage, ROWS_PER_PAGE);
               return (
               <div>
-                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-4 gap-4">
-                  <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 w-full sm:w-auto">
-                    <h2 className="text-xl font-bold">Data Kendaraan Dinas</h2>
+                <div className="flex flex-col gap-3 mb-4">
+                  <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3">
+                    <h2 className="text-lg sm:text-xl font-bold text-gray-800">Data Kendaraan Dinas</h2>
                     <div className="relative w-full sm:w-80">
                       <input
                         type="text"
-                        placeholder="Cari Nopol, Merek, Sopir, No. Rangka, No. Mesin..."
+                        placeholder="Cari Nopol, Merek, Sopir, Rangka, Mesin..."
                         className="border border-gray-300 rounded-lg pl-9 pr-8 py-2 text-sm w-full focus:outline-none focus:ring-2 focus:ring-blue-500"
                         value={vehicleSearchQuery}
                         onChange={(e) => {
@@ -1364,15 +1609,123 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                       )}
                     </div>
                   </div>
-                  <div className="flex gap-2 items-center w-full sm:w-auto flex-wrap sm:flex-nowrap justify-end">
-                    <button onClick={downloadVehicleTemplate} className="text-blue-600 hover:text-blue-800 text-xs font-semibold underline px-2">Template CSV</button>
-                    <button onClick={handleExportVehicleCSV} className="bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded text-sm font-medium border border-gray-300">📥 Export CSV</button>
-                    <button onClick={() => vehicleFileInputRef.current?.click()} className="bg-blue-50 hover:bg-blue-100 text-blue-700 px-3 py-1.5 rounded text-sm font-medium border border-blue-200">📤 Import CSV</button>
+                  <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 items-center justify-end">
+                    <button
+                      type="button"
+                      onClick={downloadVehicleTemplate}
+                      className="bg-white hover:bg-blue-50 text-blue-600 px-3 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm font-semibold border border-blue-200 flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <span>📄</span> Template CSV
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleExportVehicleCSV}
+                      className="bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm font-medium border border-gray-300 flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <span>📥</span> Export CSV
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => vehicleFileInputRef.current?.click()}
+                      className="col-span-2 sm:col-span-1 bg-blue-50 hover:bg-blue-100 text-blue-700 px-3 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm font-semibold border border-blue-200 flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <span>📤</span> Import CSV
+                    </button>
                     <input type="file" accept=".csv" className="hidden" ref={vehicleFileInputRef} onChange={handleImportVehicleFile} />
-                    <button onClick={() => openModal('vehicle')} className={`${btnClass} whitespace-nowrap`}>+ Tambah Kendaraan</button>
+                    <button
+                      type="button"
+                      onClick={() => openModal('vehicle')}
+                      className={`col-span-2 sm:col-span-1 ${btnClass} whitespace-nowrap flex items-center justify-center py-2.5 sm:py-2`}
+                    >
+                      + Tambah Kendaraan
+                    </button>
                   </div>
                 </div>
-                <div className="overflow-x-auto">
+
+                {/* Mobile Card List (< md) */}
+                <div className="md:hidden space-y-3">
+                  {currentVehicles.length === 0 ? (
+                    <div className="p-6 text-center text-gray-500 bg-gray-50 rounded-xl border border-gray-200">
+                      {vehicleSearchQuery ? (
+                        <div className="flex flex-col items-center justify-center gap-2">
+                          <span className="text-2xl">🔍</span>
+                          <p className="font-medium text-sm text-gray-700">
+                            Tidak ada kendaraan yang cocok dengan &quot;{vehicleSearchQuery}&quot;
+                          </p>
+                          <p className="text-xs text-gray-400">
+                            Coba periksa kata kunci Nomor Polisi, Merek, Sopir, No. Rangka, atau No. Mesin.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setVehicleSearchQuery('');
+                              setVehiclePage(1);
+                            }}
+                            className="mt-2 text-xs font-semibold text-blue-600 hover:text-blue-800 underline"
+                          >
+                            Reset Pencarian
+                          </button>
+                        </div>
+                      ) : (
+                        <p className="text-sm">Belum ada data kendaraan dinas.</p>
+                      )}
+                    </div>
+                  ) : (
+                    currentVehicles.map(v => (
+                      <div key={v.id} className="bg-white border border-gray-200 rounded-xl p-3.5 shadow-2xs space-y-2.5">
+                        <div className="flex items-start justify-between gap-2 pb-2 border-b border-gray-100">
+                          <div>
+                            <div className="font-bold text-base text-gray-900 uppercase">{v.nomor_polisi}</div>
+                            <div className="text-xs text-gray-600 capitalize">{v.merek_type?.toLowerCase()}</div>
+                          </div>
+                          <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0 ${
+                            v.status_legalitas === 'AKTIF' ? 'bg-green-100 text-green-700' :
+                            v.status_legalitas === 'WARNING' ? 'bg-yellow-100 text-yellow-700' :
+                            'bg-red-100 text-red-700'
+                          }`}>
+                            {v.status_legalitas === 'WARNING' ? 'Pajak < 30 Hari' : (v.status_legalitas || 'AKTIF')}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2 text-xs">
+                          <div>
+                            <span className="text-gray-400 block text-[11px]">Jenis Kendaraan</span>
+                            <span className="font-medium text-gray-800 capitalize">{v.jenis_kendaraan?.toLowerCase() || '-'}</span>
+                          </div>
+                          <div>
+                            <span className="text-gray-400 block text-[11px]">Pengguna / Sopir</span>
+                            <span className="font-medium text-gray-800 capitalize">{v.nama_sopir?.toLowerCase() || '-'}</span>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5 pt-2 border-t border-gray-100">
+                          <button
+                            type="button"
+                            onClick={() => { setSelectedVehicleDetail(v); setShowDetailDrawer(true); }}
+                            className="flex-1 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1"
+                          >
+                            <span>👁️</span> Detail STNK
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openModal('vehicle', v)}
+                            className="bg-gray-100 hover:bg-green-50 text-gray-700 hover:text-green-700 border border-gray-200 px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1"
+                          >
+                            <span>✏️</span> Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteVehicle(v.id)}
+                            className="bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1"
+                          >
+                            <span>🗑️</span> Hapus
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                {/* Desktop Table (>= md) */}
+                <div className="hidden md:block overflow-x-auto">
                   <table className="w-full text-left text-sm text-gray-600">
                     <thead className="bg-gray-50 border-b">
                       <tr>
@@ -1387,7 +1740,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                     <tbody>
                       {currentVehicles.length === 0 ? (
                         <tr>
-                          <td colSpan="6" className="p-8 text-center text-gray-500">
+                          <td colSpan={6} className="p-8 text-center text-gray-500">
                             {vehicleSearchQuery ? (
                               <div className="flex flex-col items-center justify-center gap-2">
                                 <span className="text-2xl">🔍</span>
@@ -1430,9 +1783,9 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                               </span>
                             </td>
                             <td className="p-3 text-center space-x-3 whitespace-nowrap">
-                              <button onClick={() => { setSelectedVehicleDetail(v); setShowDetailDrawer(true); }} className="text-gray-600 hover:text-blue-600 transition-colors p-1 hover:bg-blue-50 rounded" title="Detail Legalitas (STNK)">👁️</button>
-                              <button onClick={() => openModal('vehicle', v)} className="text-gray-600 hover:text-green-600 transition-colors p-1 hover:bg-green-50 rounded" title="Edit">✏️</button>
-                              <button onClick={() => handleDeleteVehicle(v.id)} className="text-gray-600 hover:text-red-600 transition-colors p-1 hover:bg-red-50 rounded" title="Hapus">🗑️</button>
+                              <button type="button" onClick={() => { setSelectedVehicleDetail(v); setShowDetailDrawer(true); }} className="text-gray-600 hover:text-blue-600 transition-colors p-1 hover:bg-blue-50 rounded" title="Detail Legalitas (STNK)">👁️</button>
+                              <button type="button" onClick={() => openModal('vehicle', v)} className="text-gray-600 hover:text-green-600 transition-colors p-1 hover:bg-green-50 rounded" title="Edit">✏️</button>
+                              <button type="button" onClick={() => handleDeleteVehicle(v.id)} className="text-gray-600 hover:text-red-600 transition-colors p-1 hover:bg-red-50 rounded" title="Hapus">🗑️</button>
                             </td>
                           </tr>
                         ))
@@ -1460,11 +1813,58 @@ const MasterDashboard = ({ onSettingsSaved }) => {
             {/* TAB: SIGNATORIES */}
             {activeTab === 'signatories' && (
               <div>
-                <div className="flex justify-between items-center mb-4">
-                  <h2 className="text-xl font-bold">Data Pejabat & Teknisi</h2>
-                  <button onClick={() => openModal('signatory')} className={btnClass}>+ Tambah Pejabat</button>
+                <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3 mb-4">
+                  <h2 className="text-lg sm:text-xl font-bold text-gray-800">Data Pejabat &amp; Teknisi</h2>
+                  <button type="button" onClick={() => openModal('signatory')} className={`${btnClass} w-full sm:w-auto text-center py-2.5 sm:py-2`}>
+                    + Tambah Pejabat
+                  </button>
                 </div>
-                <div className="overflow-x-auto">
+
+                {/* Mobile Card List (< md) */}
+                <div className="md:hidden space-y-3">
+                  {signatories.length === 0 ? (
+                    <div className="p-6 text-center text-sm text-gray-500 bg-gray-50 rounded-xl border border-gray-200">
+                      Belum ada data pejabat / teknisi.
+                    </div>
+                  ) : (
+                    signatories.map(s => (
+                      <div key={s.id} className="bg-white border border-gray-200 rounded-xl p-3.5 shadow-2xs space-y-2">
+                        <div className="flex items-start justify-between gap-2 pb-2 border-b border-gray-100">
+                          <div>
+                            <div className="font-bold text-sm text-gray-900">{s.nama_lengkap}</div>
+                            <div className="text-xs text-gray-500 font-mono mt-0.5">NIP/NIK: {s.nip_nik || '-'}</div>
+                          </div>
+                          <span className="bg-gray-100 border border-gray-200 text-gray-700 px-2 py-0.5 rounded-full text-[11px] font-semibold shrink-0">
+                            {s.kategori_peran}
+                          </span>
+                        </div>
+                        <div className="text-xs text-gray-700">
+                          <span className="text-gray-400 block text-[11px]">Jabatan Cetak</span>
+                          <span className="font-medium">{s.jabatan}</span>
+                        </div>
+                        <div className="flex gap-2 pt-2 border-t border-gray-100">
+                          <button
+                            type="button"
+                            onClick={() => openModal('signatory', s)}
+                            className="flex-1 bg-gray-100 hover:bg-green-50 text-gray-700 hover:text-green-700 border border-gray-200 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1"
+                          >
+                            <span>✏️</span> Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteSignatory(s.id)}
+                            className="flex-1 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1"
+                          >
+                            <span>🗑️</span> Hapus
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                {/* Desktop Table (>= md) */}
+                <div className="hidden md:block overflow-x-auto">
                   <table className="w-full text-left text-sm text-gray-600">
                     <thead className="bg-gray-50 border-b">
                       <tr>
@@ -1483,8 +1883,8 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                           <td className="p-3">{s.jabatan}</td>
                           <td className="p-3"><span className="bg-gray-200 text-gray-700 px-2 py-0.5 rounded text-xs">{s.kategori_peran}</span></td>
                           <td className="p-3 text-center space-x-4">
-                            <button onClick={() => openModal('signatory', s)} className="text-gray-600 hover:text-green-600 transition-colors" title="Edit">✏️</button>
-                            <button onClick={() => handleDeleteSignatory(s.id)} className="text-gray-600 hover:text-red-600 transition-colors" title="Hapus">🗑️</button>
+                            <button type="button" onClick={() => openModal('signatory', s)} className="text-gray-600 hover:text-green-600 transition-colors" title="Edit">✏️</button>
+                            <button type="button" onClick={() => handleDeleteSignatory(s.id)} className="text-gray-600 hover:text-red-600 transition-colors" title="Hapus">🗑️</button>
                           </td>
                         </tr>
                       ))}
@@ -1497,11 +1897,47 @@ const MasterDashboard = ({ onSettingsSaved }) => {
             {/* TAB: VENDORS */}
             {activeTab === 'vendors' && (
               <div>
-                <div className="flex justify-between items-center mb-4">
-                  <h2 className="text-xl font-bold">Data Bengkel / Vendor</h2>
-                  <button onClick={() => openModal('vendor')} className={btnClass}>+ Tambah Bengkel</button>
+                <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3 mb-4">
+                  <h2 className="text-lg sm:text-xl font-bold text-gray-800">Data Bengkel / Vendor</h2>
+                  <button type="button" onClick={() => openModal('vendor')} className={`${btnClass} w-full sm:w-auto text-center py-2.5 sm:py-2`}>
+                    + Tambah Bengkel
+                  </button>
                 </div>
-                <div className="overflow-x-auto">
+
+                {/* Mobile Card List (< md) */}
+                <div className="md:hidden space-y-3">
+                  {vendors.length === 0 ? (
+                    <div className="p-6 text-center text-sm text-gray-500 bg-gray-50 rounded-xl border border-gray-200">
+                      Belum ada data bengkel / vendor.
+                    </div>
+                  ) : (
+                    vendors.map(v => (
+                      <div key={v.id} className="bg-white border border-gray-200 rounded-xl p-3.5 shadow-2xs space-y-2">
+                        <div className="font-bold text-sm text-gray-900">{v.nama_bengkel}</div>
+                        <div className="text-xs text-gray-600 whitespace-pre-line">{v.alamat_kontak || '-'}</div>
+                        <div className="flex gap-2 pt-2 border-t border-gray-100">
+                          <button
+                            type="button"
+                            onClick={() => openModal('vendor', v)}
+                            className="flex-1 bg-gray-100 hover:bg-green-50 text-gray-700 hover:text-green-700 border border-gray-200 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1"
+                          >
+                            <span>✏️</span> Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteVendor(v.id)}
+                            className="flex-1 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1"
+                          >
+                            <span>🗑️</span> Hapus
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                {/* Desktop Table (>= md) */}
+                <div className="hidden md:block overflow-x-auto">
                   <table className="w-full text-left text-sm text-gray-600">
                     <thead className="bg-gray-50 border-b">
                       <tr>
@@ -1516,8 +1952,8 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                           <td className="p-3 font-bold">{v.nama_bengkel}</td>
                           <td className="p-3">{v.alamat_kontak}</td>
                           <td className="p-3 text-center space-x-4">
-                            <button onClick={() => openModal('vendor', v)} className="text-gray-600 hover:text-green-600 transition-colors" title="Edit">✏️</button>
-                            <button onClick={() => handleDeleteVendor(v.id)} className="text-gray-600 hover:text-red-600 transition-colors" title="Hapus">🗑️</button>
+                            <button type="button" onClick={() => openModal('vendor', v)} className="text-gray-600 hover:text-green-600 transition-colors" title="Edit">✏️</button>
+                            <button type="button" onClick={() => handleDeleteVendor(v.id)} className="text-gray-600 hover:text-red-600 transition-colors" title="Hapus">🗑️</button>
                           </td>
                         </tr>
                       ))}
@@ -1533,15 +1969,15 @@ const MasterDashboard = ({ onSettingsSaved }) => {
             {/* TAB: SETTINGS */}
             {activeTab === 'settings' && isAdmin && (
               <div>
-                <h2 className="text-xl font-bold mb-4">Pengaturan Sistem</h2>
+                <h2 className="text-lg sm:text-xl font-bold mb-4 text-gray-800">Pengaturan Sistem</h2>
                 <SuccessAlert />
                 <div className="mb-6">
                   <UserManagementPanel />
                 </div>
                 
-                <div className="bg-gray-50 p-6 rounded-lg border border-gray-200 max-w-xl">
-                  <h3 className="font-semibold text-lg text-gray-800 mb-2">Identitas Aplikasi</h3>
-                  <p className="text-sm text-gray-500 mb-4">Ubah judul aplikasi dan logo resmi yang muncul pada dokumen cetak SPK maupun navbar.</p>
+                <div className="bg-gray-50 p-4 sm:p-6 rounded-xl border border-gray-200 max-w-xl">
+                  <h3 className="font-semibold text-base sm:text-lg text-gray-800 mb-2">Identitas Aplikasi</h3>
+                  <p className="text-xs sm:text-sm text-gray-500 mb-4">Ubah judul aplikasi dan logo resmi yang muncul pada dokumen cetak SPK maupun navbar.</p>
                   
                   {kopError && (
                     <div className="bg-red-50 border-l-4 border-red-500 p-3 mb-4 text-sm text-red-700 rounded shadow-sm">
@@ -1559,8 +1995,8 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                       onChange={e => setKopSettings({...kopSettings, APP_TITLE: e.target.value})} 
                       placeholder="SPK Kendaraan UNHAS" 
                     />
-                    <div className="mt-2 text-right">
-                      <button onClick={e => handleSaveKopSettings(e, true)} className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded font-semibold text-sm transition-colors shadow-sm">
+                    <div className="mt-2 sm:text-right">
+                      <button type="button" onClick={e => handleSaveKopSettings(e, true)} className="w-full sm:w-auto bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 sm:py-2 rounded-lg font-semibold text-sm transition-colors shadow-sm">
                         💾 Simpan Judul
                       </button>
                     </div>
@@ -1577,18 +2013,18 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                     </div>
                   )}
 
-                  <div className="flex flex-wrap items-center gap-6 mb-4">
-                    <div className="w-24 h-24 shrink-0 bg-white border border-gray-300 rounded-md flex items-center justify-center overflow-hidden p-2">
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-6 mb-4">
+                    <div className="w-24 h-24 shrink-0 bg-white border border-gray-300 rounded-md flex items-center justify-center overflow-hidden p-2 mx-auto sm:mx-0">
                       {logoPreview ? <img src={logoPreview} alt="Logo Preview" className="max-w-full max-h-full object-contain" /> : <span className="text-xs text-gray-400">Tanpa Logo</span>}
                     </div>
-                    <div className="min-w-0 max-w-full flex-1 basis-48">
-                      <input ref={logoInput} aria-label="Logo Institusi" type="file" accept="image/jpeg,image/png,image/gif" disabled={savingLogo} onChange={handleLogoSelection} className="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100" />
+                    <div className="min-w-0 max-w-full flex-1">
+                      <input ref={logoInput} aria-label="Logo Institusi" type="file" accept="image/jpeg,image/png,image/gif" disabled={savingLogo} onChange={handleLogoSelection} className="block w-full text-xs sm:text-sm text-gray-500 file:mr-3 file:py-2 file:px-3.5 file:rounded-md file:border-0 file:text-xs sm:file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100" />
                     </div>
                   </div>
-                  <button onClick={handleSaveLogo} disabled={!logoFile || savingLogo} aria-busy={savingLogo} className={`${btnClass} min-w-32 disabled:opacity-50 disabled:cursor-not-allowed`}>{savingLogo ? 'Menyimpan...' : '💾 Simpan Logo'}</button>
+                  <button type="button" onClick={handleSaveLogo} disabled={!logoFile || savingLogo} aria-busy={savingLogo} className={`${btnClass} w-full sm:w-auto min-w-32 py-2.5 sm:py-2 disabled:opacity-50 disabled:cursor-not-allowed`}>{savingLogo ? 'Menyimpan...' : '💾 Simpan Logo'}</button>
                 </div>
                 
-                <div className="bg-gray-50 p-6 rounded-lg border border-gray-200 mt-6 max-w-4xl">
+                <div className="bg-gray-50 p-4 sm:p-6 rounded-xl border border-gray-200 mt-6 max-w-4xl">
                   <h3 className="font-semibold text-lg text-gray-800 mb-2">Teks & Tata Letak Kop Surat</h3>
                   <p className="text-sm text-gray-500 mb-4">Atur baris teks identitas institusi (kiri) dan kontak (kanan).</p>
                   
@@ -1648,12 +2084,12 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                       </div>
                     </div>
                     
-                    <button type="submit" className={btnClass}>💾 Simpan Pengaturan Kop</button>
+                    <button type="submit" className={`${btnClass} w-full sm:w-auto py-2.5 sm:py-2`}>💾 Simpan Pengaturan Kop</button>
                     </fieldset>
                   </form>
                 </div>
 
-                <div className="bg-gray-50 p-6 rounded-lg border border-gray-200 mt-6 max-w-4xl mb-8">
+                <div className="bg-gray-50 p-4 sm:p-6 rounded-xl border border-gray-200 mt-6 max-w-4xl mb-8">
                   <h3 className="font-semibold text-lg text-gray-800 mb-2">Pengaturan Teks Lembar Cetak (1-5)</h3>
                   <p className="text-sm text-gray-500 mb-4">Ubah teks statis pada masing-masing lembar SPK. Gunakan <code>{'{'}{'{'}tanggal_laporan{'}'}{'}'}</code> atau <code>{'{'}{'{'}tanggal_masuk_bengkel{'}'}{'}'}</code> untuk menyisipkan variabel tanggal yang dinamis.</p>
 
@@ -1757,7 +2193,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                         </div>
                       </div>
 
-                      <button type="submit" className={btnClass}>💾 Simpan Pengaturan Teks Lembar</button>
+                      <button type="submit" className={`${btnClass} w-full sm:w-auto py-2.5 sm:py-2`}>💾 Simpan Pengaturan Teks Lembar</button>
                     </fieldset>
                   </form>
                 </div>
@@ -1836,17 +2272,17 @@ const MasterDashboard = ({ onSettingsSaved }) => {
 
       {/* Modal Hapus SPK */}
       {spkToDelete && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white p-6 rounded-lg w-full max-w-md shadow-xl text-center">
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-white p-5 sm:p-6 rounded-xl w-full max-w-md shadow-xl text-center max-h-[90vh] overflow-y-auto">
             <div className="text-red-500 text-5xl mb-4">⚠️</div>
             <h3 className="text-lg font-bold mb-2">Konfirmasi Hapus</h3>
             <p className="text-gray-600 text-sm mb-6">
               Apakah Anda yakin ingin menghapus SPK Nomor <span className="font-bold">{spkToDelete.nomorSPK}</span>?<br/>
               Tindakan ini tidak dapat dibatalkan.
             </p>
-            <div className="flex justify-center gap-3">
-              <button onClick={() => setSpkToDelete(null)} className="px-5 py-2.5 text-gray-700 bg-gray-100 hover:bg-gray-200 font-semibold rounded-lg transition-colors">Batal</button>
-              <button onClick={handleDeleteSPK} className="px-5 py-2.5 text-white bg-red-600 hover:bg-red-700 font-semibold rounded-lg transition-colors shadow">Ya, Hapus</button>
+            <div className="flex flex-col-reverse sm:flex-row justify-center gap-2.5 sm:gap-3">
+              <button type="button" onClick={() => setSpkToDelete(null)} className="w-full sm:w-auto px-5 py-2.5 text-gray-700 bg-gray-100 hover:bg-gray-200 font-semibold rounded-lg transition-colors">Batal</button>
+              <button type="button" onClick={handleDeleteSPK} className="w-full sm:w-auto px-5 py-2.5 text-white bg-red-600 hover:bg-red-700 font-semibold rounded-lg transition-colors shadow">Ya, Hapus</button>
             </div>
           </div>
         </div>
@@ -2033,17 +2469,17 @@ const MasterDashboard = ({ onSettingsSaved }) => {
               </div>
 
               {/* Tombol Aksi membentang penuh di bawah */}
-              <div className="col-span-1 md:col-span-2 flex justify-end space-x-3 mt-4 pt-4 border-t">
+              <div className="col-span-1 md:col-span-2 flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 mt-4 pt-4 border-t">
                 <button
                   type="button"
                   onClick={() => setShowVehicleModal(false)}
-                  className="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg text-sm font-medium transition-colors"
+                  className="w-full sm:w-auto px-4 py-2.5 sm:py-2 text-gray-600 bg-gray-100 sm:bg-transparent hover:bg-gray-100 rounded-lg text-sm font-medium transition-colors"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className={`${btnClass} px-5 py-2 text-sm font-medium`}
+                  className={`${btnClass} w-full sm:w-auto px-5 py-2.5 sm:py-2 text-sm font-medium`}
                 >
                   Simpan Kendaraan
                 </button>
@@ -2234,8 +2670,8 @@ const MasterDashboard = ({ onSettingsSaved }) => {
 
       {/* Modal Signatory */}
       {showSignatoryModal && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white p-6 rounded-lg w-full max-w-md shadow-xl">
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-white p-5 sm:p-6 rounded-xl w-full max-w-md shadow-xl max-h-[90vh] overflow-y-auto">
             <h3 className="text-lg font-bold mb-4">{editData ? 'Edit Pejabat' : 'Tambah Pejabat Baru'}</h3>
             <ErrorAlert />
             <form onSubmit={handleSaveSignatory}>
@@ -2252,9 +2688,9 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                 <option value="KASI_TU">Kepala Seksi TU (Lembar 2)</option>
                 <option value="TEKNISI">Teknisi Otomotif (Lembar 3 & 5)</option>
               </select>
-              <div className="flex justify-end gap-3 mt-4">
-                <button type="button" onClick={() => setShowSignatoryModal(false)} className="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded">Batal</button>
-                <button type="submit" className={btnClass}>Simpan</button>
+              <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 mt-4">
+                <button type="button" onClick={() => setShowSignatoryModal(false)} className="w-full sm:w-auto px-4 py-2.5 sm:py-2 text-gray-600 bg-gray-100 sm:bg-transparent hover:bg-gray-100 rounded-lg font-medium text-sm">Batal</button>
+                <button type="submit" className={`${btnClass} w-full sm:w-auto py-2.5 sm:py-2`}>Simpan</button>
               </div>
             </form>
           </div>
@@ -2263,8 +2699,8 @@ const MasterDashboard = ({ onSettingsSaved }) => {
 
       {/* Modal Vendor */}
       {showVendorModal && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white p-6 rounded-lg w-full max-w-md shadow-xl">
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-white p-5 sm:p-6 rounded-xl w-full max-w-md shadow-xl max-h-[90vh] overflow-y-auto">
             <h3 className="text-lg font-bold mb-4">{editData ? 'Edit Bengkel' : 'Tambah Bengkel Baru'}</h3>
             <ErrorAlert />
             <form onSubmit={handleSaveVendor}>
@@ -2272,9 +2708,9 @@ const MasterDashboard = ({ onSettingsSaved }) => {
               <input type="text" required className={inputClass} value={vendorForm.nama_bengkel} onChange={e => setVendorForm({...vendorForm, nama_bengkel: e.target.value})} />
               <label className="block text-xs font-semibold mb-1 text-gray-600">Alamat & Kontak</label>
               <textarea required className={inputClass} rows="3" value={vendorForm.alamat_kontak} onChange={e => setVendorForm({...vendorForm, alamat_kontak: e.target.value})}></textarea>
-              <div className="flex justify-end gap-3 mt-4">
-                <button type="button" onClick={() => setShowVendorModal(false)} className="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded">Batal</button>
-                <button type="submit" className={btnClass}>Simpan</button>
+              <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 mt-4">
+                <button type="button" onClick={() => setShowVendorModal(false)} className="w-full sm:w-auto px-4 py-2.5 sm:py-2 text-gray-600 bg-gray-100 sm:bg-transparent hover:bg-gray-100 rounded-lg font-medium text-sm">Batal</button>
+                <button type="submit" className={`${btnClass} w-full sm:w-auto py-2.5 sm:py-2`}>Simpan</button>
               </div>
             </form>
           </div>

@@ -66,40 +66,42 @@ const AppShell = () => {
 
   return (
     <div className="min-h-screen flex flex-col bg-gray-100">
-      <nav className="bg-blue-800 text-white p-4 shadow-md print:hidden">
-        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row justify-between items-center gap-4">
-          <div className="flex items-center gap-3">
+      <nav className="bg-blue-800 text-white px-3 py-3 sm:p-4 shadow-md print:hidden">
+        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-2.5 sm:gap-4">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             {logoUrl && (
-              <div className="bg-white p-1 rounded-md shadow-sm flex items-center justify-center">
-                <img src={logoUrl} alt="Logo" className="h-8 w-8 object-contain" />
+              <div className="bg-white p-1 rounded-md shadow-sm flex items-center justify-center shrink-0">
+                <img src={logoUrl} alt="Logo" className="h-7 w-7 sm:h-8 sm:w-8 object-contain" />
               </div>
             )}
-            <Link to="/" className="text-xl font-bold tracking-wide text-center sm:text-left">{appTitle}</Link>
+            <Link to="/" className="text-base sm:text-xl font-bold tracking-wide leading-snug text-left truncate-none">
+              {appTitle}
+            </Link>
           </div>
 
           {user ? (
-            <div className="flex items-center gap-3 flex-wrap justify-center">
+            <div className="flex items-center justify-between sm:justify-end gap-2 sm:gap-3 w-full sm:w-auto pt-2 border-t border-blue-700/60 sm:pt-0 sm:border-t-0">
               <Link to="/" className="hover:text-blue-200 transition-colors text-sm font-medium hidden sm:inline">
                 Dashboard
               </Link>
-              <div className="flex items-center gap-2 bg-blue-900/60 px-3 py-1.5 rounded-lg border border-blue-700">
-                <span className="text-sm font-semibold truncate max-w-[160px]" title={user.email}>
+              <div className="flex items-center gap-2 bg-blue-900/60 px-2.5 sm:px-3 py-1.5 rounded-lg border border-blue-700 min-w-0 flex-1 sm:flex-initial justify-between sm:justify-start">
+                <span className="text-xs sm:text-sm font-semibold truncate max-w-[175px] sm:max-w-[180px]" title={`${user.nama_lengkap} (${user.email})`}>
                   {user.nama_lengkap}
                 </span>
-                <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${ROLE_BADGE_STYLES[user.role] || 'bg-gray-200 text-gray-800'}`}>
+                <span className={`text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-full shrink-0 ${ROLE_BADGE_STYLES[user.role] || 'bg-gray-200 text-gray-800'}`}>
                   {user.role}
                 </span>
               </div>
               <button
                 type="button"
                 onClick={handleLogout}
-                className="bg-white/10 hover:bg-white/20 text-white px-3 py-1.5 rounded-lg text-sm font-semibold transition-colors border border-white/20"
+                className="bg-white/10 hover:bg-white/20 active:bg-white/25 text-white px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors border border-white/20 shrink-0"
               >
                 Keluar
               </button>
             </div>
           ) : (
-            <div className="flex items-center gap-3 text-sm font-semibold">
+            <div className="flex items-center justify-end gap-2 sm:gap-3 text-sm font-semibold pt-1 sm:pt-0">
               <Link to="/login" className="hover:text-blue-200 transition-colors px-3 py-1.5">
                 Masuk
               </Link>

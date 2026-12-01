@@ -200,19 +200,19 @@ const AuditLogPanel = () => {
   const hasActiveFilter = Boolean(roleFilter || entitasFilter || aksiFilter || searchQuery || startDate || endDate);
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3">
+    <div className="space-y-4 sm:space-y-5">
+      <div className="flex flex-col md:flex-row justify-between items-stretch md:items-center gap-3">
         <div>
-          <h2 className="text-xl font-bold text-gray-800">Log Aktivitas & Audit Trail Sistem</h2>
-          <p className="text-sm text-gray-500">
+          <h2 className="text-lg sm:text-xl font-bold text-gray-800">Log Aktivitas &amp; Audit Trail Sistem</h2>
+          <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
             Rekam jejak interaksi dan perubahan oleh Admin Rektorat, Bengkel Rekanan (Vendor), dan Sopir (Client). Bersifat permanen (read-only).
           </p>
         </div>
-        <div className="flex gap-2 flex-wrap">
+        <div className="grid grid-cols-3 sm:flex gap-2 w-full md:w-auto shrink-0">
           <button
             type="button"
             onClick={() => setRefreshTick((v) => v + 1)}
-            className="bg-blue-50 hover:bg-blue-100 text-blue-700 px-3 py-1.5 rounded text-sm font-semibold border border-blue-200"
+            className="bg-blue-50 hover:bg-blue-100 text-blue-700 px-2.5 sm:px-3 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm font-semibold border border-blue-200 flex items-center justify-center gap-1"
           >
             🔄 Refresh
           </button>
@@ -220,7 +220,7 @@ const AuditLogPanel = () => {
             type="button"
             disabled={exporting}
             onClick={() => handleExport('json')}
-            className="bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded text-sm font-medium border border-gray-300 disabled:opacity-50"
+            className="bg-gray-100 hover:bg-gray-200 text-gray-700 px-2.5 sm:px-3 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm font-medium border border-gray-300 disabled:opacity-50 flex items-center justify-center"
           >
             Export JSON
           </button>
@@ -228,7 +228,7 @@ const AuditLogPanel = () => {
             type="button"
             disabled={exporting}
             onClick={() => handleExport('csv')}
-            className="bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded text-sm font-medium border border-gray-300 disabled:opacity-50"
+            className="bg-gray-100 hover:bg-gray-200 text-gray-700 px-2.5 sm:px-3 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm font-medium border border-gray-300 disabled:opacity-50 flex items-center justify-center"
           >
             Export CSV
           </button>
@@ -236,55 +236,55 @@ const AuditLogPanel = () => {
       </div>
 
       {/* Ringkasan Statistik Per Role */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 sm:gap-3">
         <button
           type="button"
           onClick={() => { setRoleFilter(''); setPage(1); }}
-          className={`text-left p-3 rounded-lg border transition-colors ${!roleFilter ? 'bg-blue-50 border-blue-300' : 'bg-gray-50 border-gray-200 hover:bg-gray-100'}`}
+          className={`col-span-2 sm:col-span-1 text-left p-3 rounded-xl border transition-colors ${!roleFilter ? 'bg-blue-50 border-blue-300' : 'bg-gray-50 border-gray-200 hover:bg-gray-100'}`}
         >
           <p className="text-xs text-gray-500 font-semibold">Total Log (Sesuai Filter)</p>
-          <p className="text-2xl font-bold text-gray-800">{summary.total}</p>
+          <p className="text-xl sm:text-2xl font-bold text-gray-800">{summary.total}</p>
         </button>
-        <div className="p-3 rounded-lg border bg-indigo-50/60 border-indigo-200">
+        <div className="p-3 rounded-xl border bg-indigo-50/60 border-indigo-200">
           <p className="text-xs text-indigo-700 font-semibold">Aktivitas Hari Ini</p>
-          <p className="text-2xl font-bold text-indigo-900">{summary.today}</p>
+          <p className="text-xl sm:text-2xl font-bold text-indigo-900">{summary.today}</p>
         </div>
         <button
           type="button"
           onClick={() => { setRoleFilter(roleFilter === 'ADMIN' ? '' : 'ADMIN'); setPage(1); }}
-          className={`text-left p-3 rounded-lg border transition-colors ${roleFilter === 'ADMIN' ? 'bg-amber-100 border-amber-400' : 'bg-amber-50/60 border-amber-200 hover:bg-amber-100/70'}`}
+          className={`text-left p-3 rounded-xl border transition-colors ${roleFilter === 'ADMIN' ? 'bg-amber-100 border-amber-400' : 'bg-amber-50/60 border-amber-200 hover:bg-amber-100/70'}`}
         >
           <p className="text-xs text-amber-800 font-semibold">Role ADMIN</p>
-          <p className="text-2xl font-bold text-amber-950">{summary.ADMIN}</p>
+          <p className="text-xl sm:text-2xl font-bold text-amber-950">{summary.ADMIN}</p>
         </button>
         <button
           type="button"
           onClick={() => { setRoleFilter(roleFilter === 'VENDOR' ? '' : 'VENDOR'); setPage(1); }}
-          className={`text-left p-3 rounded-lg border transition-colors ${roleFilter === 'VENDOR' ? 'bg-emerald-100 border-emerald-400' : 'bg-emerald-50/60 border-emerald-200 hover:bg-emerald-100/70'}`}
+          className={`text-left p-3 rounded-xl border transition-colors ${roleFilter === 'VENDOR' ? 'bg-emerald-100 border-emerald-400' : 'bg-emerald-50/60 border-emerald-200 hover:bg-emerald-100/70'}`}
         >
           <p className="text-xs text-emerald-800 font-semibold">Role VENDOR</p>
-          <p className="text-2xl font-bold text-emerald-950">{summary.VENDOR}</p>
+          <p className="text-xl sm:text-2xl font-bold text-emerald-950">{summary.VENDOR}</p>
         </button>
         <button
           type="button"
           onClick={() => { setRoleFilter(roleFilter === 'CLIENT' ? '' : 'CLIENT'); setPage(1); }}
-          className={`text-left p-3 rounded-lg border transition-colors ${roleFilter === 'CLIENT' ? 'bg-sky-100 border-sky-400' : 'bg-sky-50/60 border-sky-200 hover:bg-sky-100/70'}`}
+          className={`text-left p-3 rounded-xl border transition-colors ${roleFilter === 'CLIENT' ? 'bg-sky-100 border-sky-400' : 'bg-sky-50/60 border-sky-200 hover:bg-sky-100/70'}`}
         >
           <p className="text-xs text-sky-800 font-semibold">Role CLIENT</p>
-          <p className="text-2xl font-bold text-sky-950">{summary.CLIENT}</p>
+          <p className="text-xl sm:text-2xl font-bold text-sky-950">{summary.CLIENT}</p>
         </button>
       </div>
 
       {/* Filter Bar */}
-      <div className="bg-gray-50 p-3.5 rounded-lg border border-gray-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 items-end">
-        <div className="lg:col-span-2">
+      <div className="bg-gray-50 p-3.5 rounded-xl border border-gray-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 items-end">
+        <div className="sm:col-span-2 lg:col-span-2">
           <label className="block text-[11px] font-semibold text-gray-600 mb-1">Pencarian Cepat</label>
           <input
             type="text"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             placeholder="Cari nama, email, No. SPK, plat, IP..."
-            className="w-full p-2 border border-gray-300 rounded text-sm bg-white"
+            className="w-full p-2 border border-gray-300 rounded-lg text-sm bg-white"
           />
         </div>
         <div>
@@ -292,7 +292,7 @@ const AuditLogPanel = () => {
           <select
             value={roleFilter}
             onChange={(e) => { setRoleFilter(e.target.value); setPage(1); }}
-            className="w-full p-2 border border-gray-300 rounded text-sm bg-white"
+            className="w-full p-2 border border-gray-300 rounded-lg text-sm bg-white"
           >
             <option value="">Semua Role</option>
             <option value="ADMIN">ADMIN (Rektorat)</option>
@@ -305,7 +305,7 @@ const AuditLogPanel = () => {
           <select
             value={entitasFilter}
             onChange={(e) => { setEntitasFilter(e.target.value); setPage(1); }}
-            className="w-full p-2 border border-gray-300 rounded text-sm bg-white"
+            className="w-full p-2 border border-gray-300 rounded-lg text-sm bg-white"
           >
             <option value="">Semua Entitas</option>
             {filterMeta.entities.map((ent) => (
@@ -318,7 +318,7 @@ const AuditLogPanel = () => {
           <select
             value={aksiFilter}
             onChange={(e) => { setAksiFilter(e.target.value); setPage(1); }}
-            className="w-full p-2 border border-gray-300 rounded text-sm bg-white"
+            className="w-full p-2 border border-gray-300 rounded-lg text-sm bg-white"
           >
             <option value="">Semua Aktivitas</option>
             {filterMeta.actions.map((act) => (
@@ -326,22 +326,22 @@ const AuditLogPanel = () => {
             ))}
           </select>
         </div>
-        <div className="flex gap-1.5 items-center">
-          <div className="flex-1">
+        <div className="flex flex-col sm:flex-row gap-2 sm:items-end sm:col-span-2 lg:col-span-1">
+          <div className="flex-1 min-w-0">
             <label className="block text-[11px] font-semibold text-gray-600 mb-1">Dari - Sampai</label>
-            <div className="flex gap-1">
+            <div className="grid grid-cols-2 gap-1.5">
               <input
                 type="date"
                 value={startDate}
                 onChange={(e) => { setStartDate(e.target.value); setPage(1); }}
-                className="w-1/2 p-1.5 border border-gray-300 rounded text-xs bg-white"
+                className="w-full p-1.5 border border-gray-300 rounded-lg text-xs bg-white min-w-0"
                 title="Tanggal mulai"
               />
               <input
                 type="date"
                 value={endDate}
                 onChange={(e) => { setEndDate(e.target.value); setPage(1); }}
-                className="w-1/2 p-1.5 border border-gray-300 rounded text-xs bg-white"
+                className="w-full p-1.5 border border-gray-300 rounded-lg text-xs bg-white min-w-0"
                 title="Tanggal akhir"
               />
             </div>
@@ -350,7 +350,7 @@ const AuditLogPanel = () => {
             <button
               type="button"
               onClick={resetFilters}
-              className="px-2.5 py-2 text-xs font-semibold text-gray-700 bg-white border border-gray-300 rounded hover:bg-gray-100 mt-4"
+              className="px-3 py-2 text-xs font-semibold text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-100 shrink-0"
               title="Reset semua filter"
             >
               Reset
@@ -365,8 +365,62 @@ const AuditLogPanel = () => {
         </div>
       )}
 
-      {/* Tabel Log Aktivitas */}
-      <div className="overflow-x-auto border border-gray-200 rounded-lg">
+      {/* Mobile Card List (< md) */}
+      <div className="md:hidden space-y-3">
+        {loading ? (
+          <div className="p-6 text-center text-sm text-gray-500 bg-gray-50 rounded-xl border border-gray-200 animate-pulse">
+            Memuat riwayat aktivitas...
+          </div>
+        ) : items.length === 0 ? (
+          <div className="p-6 text-center text-sm text-gray-500 bg-gray-50 rounded-xl border border-gray-200">
+            Tidak ada catatan aktivitas yang sesuai filter.
+          </div>
+        ) : (
+          items.map((item) => (
+            <div key={item.id} className="bg-white border border-gray-200 rounded-xl p-3.5 shadow-2xs space-y-2">
+              <div className="flex items-start justify-between gap-2 pb-2 border-b border-gray-100">
+                <div className="min-w-0">
+                  <div className="font-bold text-xs text-gray-900">
+                    {ACTION_LABELS[item.aksi] || item.aksi}
+                  </div>
+                  <div className="text-[11px] text-gray-400 mt-0.5">
+                    {item.created_at ? new Date(item.created_at).toLocaleString('id-ID') : '-'}
+                  </div>
+                </div>
+                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 ${ROLE_BADGE_STYLES[item.actor?.role] || 'bg-gray-100 text-gray-700 border-gray-300'}`}>
+                  {item.actor?.role || 'UNKNOWN'}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <div>
+                  <span className="text-gray-400 block text-[11px]">Aktor</span>
+                  <span className="font-semibold text-gray-800 break-words">{item.actor?.nama_lengkap || 'Sistem'}</span>
+                </div>
+                <div>
+                  <span className="text-gray-400 block text-[11px]">Entitas</span>
+                  <span className="font-semibold text-gray-700">{item.entitas}</span>
+                </div>
+              </div>
+              <div className="text-xs text-gray-700 bg-gray-50 rounded-lg p-2 border border-gray-100 break-words">
+                {formatSummaryText(item)}
+              </div>
+              <div className="flex items-center justify-between pt-1 text-[11px] text-gray-400">
+                <span className="font-mono">IP: {item.ip_address || '-'}</span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedLog(item)}
+                  className="text-blue-600 hover:text-blue-800 text-xs font-semibold px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 border border-blue-200"
+                >
+                  🔍 Detail
+                </button>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* Tabel Log Aktivitas (>= md) */}
+      <div className="hidden md:block overflow-x-auto border border-gray-200 rounded-lg">
         <table className="w-full text-left text-sm text-gray-600">
           <thead className="bg-gray-50 border-b text-xs text-gray-700">
             <tr>

@@ -94,12 +94,12 @@ const TabelPekerjaanModal = ({ spk, initialTab = 'editor', onClose, onSaved }) =
           <button type="button" onClick={onClose} className="text-gray-400 hover:text-gray-700 font-bold text-lg">✕</button>
         </div>
 
-        <div className="flex border-b mb-4 gap-2">
+        <div className="flex border-b mb-4 gap-1 sm:gap-2 overflow-x-auto">
           {canEdit && (
             <button
               type="button"
               onClick={() => setActiveTab('editor')}
-              className={`px-4 py-2 text-sm font-semibold border-b-2 transition-colors ${
+              className={`px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold border-b-2 transition-colors whitespace-nowrap ${
                 activeTab === 'editor'
                   ? 'border-blue-600 text-blue-700 bg-blue-50/50'
                   : 'border-transparent text-gray-500 hover:text-gray-700'
@@ -111,7 +111,7 @@ const TabelPekerjaanModal = ({ spk, initialTab = 'editor', onClose, onSaved }) =
           <button
             type="button"
             onClick={() => setActiveTab('history')}
-            className={`px-4 py-2 text-sm font-semibold border-b-2 transition-colors ${
+            className={`px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold border-b-2 transition-colors whitespace-nowrap ${
               activeTab === 'history'
                 ? 'border-blue-600 text-blue-700 bg-blue-50/50'
                 : 'border-transparent text-gray-500 hover:text-gray-700'
@@ -141,7 +141,7 @@ const TabelPekerjaanModal = ({ spk, initialTab = 'editor', onClose, onSaved }) =
             </div>
 
             <div className="overflow-x-auto border border-gray-200 rounded-lg">
-              <table className="w-full text-left text-sm">
+              <table className="w-full min-w-[480px] text-left text-sm">
                 <thead className="bg-gray-50 border-b text-xs text-gray-700">
                   <tr>
                     <th className="p-2.5 text-center w-10">No.</th>
@@ -223,14 +223,14 @@ const TabelPekerjaanModal = ({ spk, initialTab = 'editor', onClose, onSaved }) =
               />
             </div>
 
-            <div className="flex justify-end gap-2 pt-3 border-t">
-              <button type="button" onClick={onClose} className="px-4 py-2 text-sm rounded-lg bg-gray-100 hover:bg-gray-200 font-medium">
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-3 border-t">
+              <button type="button" onClick={onClose} className="w-full sm:w-auto px-4 py-2.5 sm:py-2 text-sm rounded-lg bg-gray-100 hover:bg-gray-200 font-medium">
                 Tutup
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="px-5 py-2 text-sm rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-semibold disabled:opacity-60"
+                className="w-full sm:w-auto px-5 py-2.5 sm:py-2 text-sm rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-semibold disabled:opacity-60"
               >
                 {saving ? 'Menyimpan...' : 'Simpan Tabel Pekerjaan'}
               </button>

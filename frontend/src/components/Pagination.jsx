@@ -31,30 +31,30 @@ const Pagination = ({
   const pages = buildPageNumbers(safePage, totalPages);
 
   return (
-    <div className="flex flex-col sm:flex-row justify-between items-center gap-3 px-4 py-3 border-t bg-white sm:px-6 mt-2">
-      <div className="text-sm text-gray-700">
+    <div className="flex flex-col sm:flex-row justify-between items-center gap-3 px-3 py-3 border-t bg-white sm:px-6 mt-3">
+      <div className="text-xs sm:text-sm text-gray-700 text-center sm:text-left">
         Menampilkan <span className="font-medium">{startItem}</span> hingga{' '}
         <span className="font-medium">{endItem}</span> dari{' '}
         <span className="font-medium">{totalItems}</span> hasil
         {filterSuffix}
       </div>
-      <div className="flex flex-wrap items-center justify-center gap-1 sm:space-x-2">
+      <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
         <button
           type="button"
           onClick={() => onPageChange(Math.max(1, safePage - 1))}
           disabled={safePage === 1}
-          className="px-3 py-1 border rounded text-sm font-medium bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
+          className="px-2.5 sm:px-3 py-1.5 sm:py-1 border rounded-lg sm:rounded text-xs sm:text-sm font-medium bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
         >
           Sebelumnya
         </button>
-        <div className="flex space-x-1 mx-1 sm:mx-2">
+        <div className="flex flex-wrap justify-center gap-1">
           {pages.map((p, idx) => (
             <button
               key={p === '...' ? `ellipsis-${idx}` : `page-${p}`}
               type="button"
               onClick={() => p !== '...' && onPageChange(p)}
               disabled={p === '...'}
-              className={`px-3 py-1 border rounded text-sm font-medium transition-colors ${
+              className={`px-2.5 sm:px-3 py-1.5 sm:py-1 border rounded-lg sm:rounded text-xs sm:text-sm font-medium transition-colors ${
                 p === safePage
                   ? 'bg-blue-600 text-white border-blue-600'
                   : p === '...'
@@ -70,7 +70,7 @@ const Pagination = ({
           type="button"
           onClick={() => onPageChange(Math.min(totalPages, safePage + 1))}
           disabled={safePage === totalPages}
-          className="px-3 py-1 border rounded text-sm font-medium bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
+          className="px-2.5 sm:px-3 py-1.5 sm:py-1 border rounded-lg sm:rounded text-xs sm:text-sm font-medium bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
         >
           Selanjutnya
         </button>

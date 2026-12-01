@@ -219,14 +219,14 @@ const BulkStatusModal = ({ selectedSpks = [], vendors = [], onClose, onSuccess }
             />
           </div>
 
-          <div className="flex justify-end gap-2 pt-3 border-t">
-            <button type="button" onClick={onClose} className="px-4 py-2 text-sm rounded-lg bg-gray-100 hover:bg-gray-200 font-medium">
+          <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-3 border-t">
+            <button type="button" onClick={onClose} className="w-full sm:w-auto px-4 py-2.5 sm:py-2 text-sm rounded-lg bg-gray-100 hover:bg-gray-200 font-medium">
               Batal
             </button>
             <button
               type="submit"
               disabled={submitting || toChange.length === 0}
-              className="px-5 py-2 text-sm rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-semibold disabled:opacity-60"
+              className="w-full sm:w-auto px-5 py-2.5 sm:py-2 text-sm rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-semibold disabled:opacity-60"
             >
               {submitting ? 'Memproses Batch...' : `Terapkan ke ${toChange.length} SPK`}
             </button>

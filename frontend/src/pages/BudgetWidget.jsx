@@ -29,17 +29,19 @@ const BudgetWidget = () => {
   }
 
   return (
-    <div className="bg-gradient-to-r from-blue-700 to-indigo-800 text-white p-6 rounded-xl shadow-lg mb-6 flex flex-col md:flex-row items-center justify-between">
-      <div>
-        <h3 className="text-blue-100 text-sm font-bold tracking-wider uppercase mb-1">Proyeksi Anggaran Pajak Bulan Depan</h3>
-        <p className="text-3xl font-extrabold tracking-tight">
+    <div className="bg-gradient-to-r from-blue-700 to-indigo-800 text-white p-4 sm:p-6 rounded-xl shadow-lg mb-4 sm:mb-6 flex flex-row items-center justify-between gap-3">
+      <div className="min-w-0">
+        <h3 className="text-blue-100 text-[11px] sm:text-sm font-bold tracking-wider uppercase mb-1">
+          Proyeksi Anggaran Pajak Bulan Depan
+        </h3>
+        <p className="text-2xl sm:text-3xl font-extrabold tracking-tight break-words">
           Rp {data.totalBudget.toLocaleString('id-ID')}
         </p>
-        <p className="text-sm mt-1 text-blue-200">
+        <p className="text-xs sm:text-sm mt-1 text-blue-200">
           Diperlukan untuk {data.vehicleCount} kendaraan yang jatuh tempo.
         </p>
       </div>
-      <div className="mt-4 md:mt-0 text-3xl opacity-50 hover:opacity-100 transition-opacity cursor-default">
+      <div className="text-2xl sm:text-3xl opacity-60 hover:opacity-100 transition-opacity cursor-default shrink-0">
         📊
       </div>
     </div>

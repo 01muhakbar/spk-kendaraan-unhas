@@ -116,25 +116,25 @@ const UserManagementPanel = () => {
   const pendingCount = users.filter((u) => u.status_akun === 'PENDING').length;
 
   return (
-    <div className="bg-gray-50 p-6 rounded-lg border border-gray-200 mt-6 max-w-5xl">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-4">
+    <div className="bg-gray-50 p-4 sm:p-6 rounded-xl border border-gray-200 mt-4 sm:mt-6 max-w-5xl">
+      <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3 sm:gap-4 mb-4">
         <div>
-          <h3 className="font-bold text-lg text-gray-800 flex items-center gap-2">
-            Manajemen Akun & Verifikasi Pengguna
+          <h3 className="font-bold text-base sm:text-lg text-gray-800 flex flex-wrap items-center gap-2">
+            <span>Manajemen Akun &amp; Verifikasi Pengguna</span>
             {pendingCount > 0 && (
               <span className="bg-yellow-500 text-white text-xs font-bold px-2 py-0.5 rounded-full">
                 {pendingCount} Menunggu Verifikasi
               </span>
             )}
           </h3>
-          <p className="text-sm text-gray-500">
+          <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
             Setujui pendaftaran sopir baru, buat akun bengkel rekanan (Vendor) / Admin, dan reset password.
           </p>
         </div>
         <button
           type="button"
           onClick={() => setShowCreateModal(true)}
-          className="bg-blue-700 hover:bg-blue-800 text-white px-4 py-2 rounded-lg text-sm font-semibold shadow-sm shrink-0"
+          className="bg-blue-700 hover:bg-blue-800 text-white px-4 py-2.5 sm:py-2 rounded-lg text-sm font-semibold shadow-sm shrink-0 w-full sm:w-auto text-center"
         >
           + Tambah Akun Admin / Vendor
         </button>
@@ -151,11 +151,11 @@ const UserManagementPanel = () => {
         </div>
       )}
 
-      <div className="flex flex-wrap gap-3 mb-4">
+      <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2.5 sm:gap-3 mb-4">
         <select
           value={filterRole}
           onChange={(e) => setFilterRole(e.target.value)}
-          className="border border-gray-300 rounded-md px-3 py-1.5 text-sm bg-white"
+          className="border border-gray-300 rounded-lg px-3 py-2 sm:py-1.5 text-sm bg-white w-full sm:w-auto"
         >
           <option value="">Semua Role</option>
           <option value="ADMIN">ADMIN</option>
@@ -165,7 +165,7 @@ const UserManagementPanel = () => {
         <select
           value={filterStatus}
           onChange={(e) => setFilterStatus(e.target.value)}
-          className="border border-gray-300 rounded-md px-3 py-1.5 text-sm bg-white"
+          className="border border-gray-300 rounded-lg px-3 py-2 sm:py-1.5 text-sm bg-white w-full sm:w-auto"
         >
           <option value="">Semua Status</option>
           <option value="PENDING">PENDING</option>
@@ -174,7 +174,99 @@ const UserManagementPanel = () => {
         </select>
       </div>
 
-      <div className="overflow-x-auto bg-white rounded-lg border border-gray-200">
+      {/* Mobile Card List (< md) */}
+      <div className="md:hidden space-y-3">
+        {loading && (
+          <div className="p-4 text-center text-sm text-gray-500 bg-white rounded-xl border border-gray-200">
+            Memuat data pengguna...
+          </div>
+        )}
+        {!loading && filteredUsers.length === 0 && (
+          <div className="p-4 text-center text-sm text-gray-500 bg-white rounded-xl border border-gray-200">
+            Tidak ada pengguna sesuai filter.
+          </div>
+        )}
+        {!loading && filteredUsers.map((u) => (
+          <div key={u.id} className="bg-white border border-gray-200 rounded-xl p-3.5 shadow-2xs space-y-2.5">
+            <div className="flex items-start justify-between gap-2 pb-2 border-b border-gray-100">
+              <div className="min-w-0">
+                <p className="font-bold text-sm text-gray-900 break-words">{u.nama_lengkap}</p>
+                <p className="text-xs text-gray-500 break-all">{u.email} • {u.no_hp}</p>
+                {u.nip_nik && <p className="text-[11px] text-gray-400">NIP/NIK: {u.nip_nik}</p>}
+              </div>
+              <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border shrink-0 ${STATUS_BADGE[u.status_akun] || ''}`}>
+                {u.status_akun}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <div>
+                <span className="text-gray-400 block text-[11px]">Role</span>
+                <span className="font-semibold text-gray-800">{u.role}</span>
+              </div>
+              <div>
+                <span className="text-gray-400 block text-[11px]">Entitas Terkait</span>
+                <div className="text-gray-700 break-words">
+                  {u.role === 'VENDOR' && (u.bengkel?.nama_bengkel || 'Belum pilih bengkel')}
+                  {u.role === 'CLIENT' && (
+                    <>
+                      <span>{u.kendaraan ? `${u.kendaraan.nomor_polisi} (${u.kendaraan.merek_type})` : 'Kendaraan belum diikat'}</span>
+                      {u.nomor_polisi_daftar && (
+                        <span className="block text-[11px] text-gray-400">Input: {u.nomor_polisi_daftar}</span>
+                      )}
+                    </>
+                  )}
+                  {u.role === 'ADMIN' && <span className="text-gray-500">Administrator Rektorat</span>}
+                </div>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2 pt-2 border-t border-gray-100">
+              {u.status_akun === 'PENDING' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVerifyTarget(u);
+                    setVerifyVehicleId(u.kendaraan_id || '');
+                  }}
+                  className="flex-1 bg-green-600 hover:bg-green-700 text-white px-3 py-1.5 rounded-lg text-xs font-semibold"
+                >
+                  Verifikasi
+                </button>
+              )}
+              {u.status_akun === 'ACTIVE' && (
+                <button
+                  type="button"
+                  onClick={() => handleStatusUpdate(u.id, 'SUSPENDED')}
+                  className="flex-1 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 px-3 py-1.5 rounded-lg text-xs font-semibold"
+                >
+                  Nonaktifkan
+                </button>
+              )}
+              {u.status_akun === 'SUSPENDED' && (
+                <button
+                  type="button"
+                  onClick={() => handleStatusUpdate(u.id, 'ACTIVE')}
+                  className="flex-1 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 px-3 py-1.5 rounded-lg text-xs font-semibold"
+                >
+                  Aktifkan
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setResetTarget(u);
+                  setNewPassword('');
+                }}
+                className="flex-1 bg-gray-100 hover:bg-gray-200 text-gray-700 border border-gray-300 px-3 py-1.5 rounded-lg text-xs font-semibold"
+              >
+                Reset PW
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Desktop Table (>= md) */}
+      <div className="hidden md:block overflow-x-auto bg-white rounded-lg border border-gray-200">
         <table className="w-full text-left text-sm text-gray-700">
           <thead className="bg-gray-100 text-gray-700 border-b">
             <tr>
@@ -269,8 +361,8 @@ const UserManagementPanel = () => {
 
       {/* Modal Buat Akun Internal (Admin / Vendor) */}
       {showCreateModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-xl w-full max-w-md p-6 shadow-xl">
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-xl w-full max-w-md p-5 sm:p-6 shadow-xl max-h-[90vh] overflow-y-auto">
             <h4 className="text-lg font-bold text-gray-800 mb-4">Tambah Akun Internal (Langsung Aktif)</h4>
             <form onSubmit={handleCreateUser} className="space-y-3">
               <div>
@@ -322,7 +414,7 @@ const UserManagementPanel = () => {
                   className="w-full p-2 border border-gray-300 rounded text-sm"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-gray-600 mb-1">No. HP *</label>
                   <input
@@ -355,11 +447,11 @@ const UserManagementPanel = () => {
                 />
               </div>
 
-              <div className="flex justify-end gap-2 pt-3">
-                <button type="button" onClick={() => setShowCreateModal(false)} className="px-4 py-2 text-sm rounded bg-gray-100 hover:bg-gray-200">
+              <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-3 border-t">
+                <button type="button" onClick={() => setShowCreateModal(false)} className="w-full sm:w-auto px-4 py-2.5 sm:py-2 text-sm rounded-lg bg-gray-100 hover:bg-gray-200 font-medium">
                   Batal
                 </button>
-                <button type="submit" className="px-4 py-2 text-sm rounded bg-blue-700 hover:bg-blue-800 text-white font-semibold">
+                <button type="submit" className="w-full sm:w-auto px-4 py-2.5 sm:py-2 text-sm rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-semibold">
                   Buat Akun
                 </button>
               </div>
@@ -370,8 +462,8 @@ const UserManagementPanel = () => {
 
       {/* Modal Verifikasi Sopir PENDING */}
       {verifyTarget && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-xl w-full max-w-md p-6 shadow-xl">
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-xl w-full max-w-md p-5 sm:p-6 shadow-xl max-h-[90vh] overflow-y-auto">
             <h4 className="text-lg font-bold text-gray-800 mb-2">Verifikasi Akun Sopir</h4>
             <p className="text-sm text-gray-600 mb-4">
               Periksa kecocokan identitas: <strong>{verifyTarget.nama_lengkap}</strong> ({verifyTarget.nip_nik || '-'}), plat pendaftaran: <strong>{verifyTarget.nomor_polisi_daftar || '-'}</strong>.
@@ -389,21 +481,21 @@ const UserManagementPanel = () => {
                 ))}
               </select>
             </div>
-            <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setVerifyTarget(null)} className="px-4 py-2 text-sm rounded bg-gray-100 hover:bg-gray-200">
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-3 border-t">
+              <button type="button" onClick={() => setVerifyTarget(null)} className="w-full sm:w-auto px-4 py-2.5 sm:py-2 text-sm rounded-lg bg-gray-100 hover:bg-gray-200 font-medium">
                 Batal
               </button>
               <button
                 type="button"
                 onClick={() => handleStatusUpdate(verifyTarget.id, 'SUSPENDED')}
-                className="px-4 py-2 text-sm rounded bg-red-600 hover:bg-red-700 text-white font-semibold"
+                className="w-full sm:w-auto px-4 py-2.5 sm:py-2 text-sm rounded-lg bg-red-600 hover:bg-red-700 text-white font-semibold"
               >
                 Tolak / Tangguhkan
               </button>
               <button
                 type="button"
                 onClick={() => handleStatusUpdate(verifyTarget.id, 'ACTIVE', verifyVehicleId)}
-                className="px-4 py-2 text-sm rounded bg-green-600 hover:bg-green-700 text-white font-semibold"
+                className="w-full sm:w-auto px-4 py-2.5 sm:py-2 text-sm rounded-lg bg-green-600 hover:bg-green-700 text-white font-semibold"
               >
                 Setujui (ACTIVE)
               </button>
@@ -414,10 +506,10 @@ const UserManagementPanel = () => {
 
       {/* Modal Reset Password */}
       {resetTarget && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-xl w-full max-w-sm p-6 shadow-xl">
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-xl w-full max-w-sm p-5 sm:p-6 shadow-xl max-h-[90vh] overflow-y-auto">
             <h4 className="text-lg font-bold text-gray-800 mb-2">Reset Password</h4>
-            <p className="text-xs text-gray-500 mb-4">Pengguna: {resetTarget.nama_lengkap} ({resetTarget.email})</p>
+            <p className="text-xs text-gray-500 mb-4 break-all">Pengguna: {resetTarget.nama_lengkap} ({resetTarget.email})</p>
             <form onSubmit={handleResetPassword} className="space-y-4">
               <div>
                 <label className="block text-xs font-semibold text-gray-600 mb-1">Password Baru (min. 8 karakter)</label>
@@ -430,9 +522,9 @@ const UserManagementPanel = () => {
                   className="w-full p-2 border border-gray-300 rounded text-sm"
                 />
               </div>
-              <div className="flex justify-end gap-2">
-                <button type="button" onClick={() => setResetTarget(null)} className="px-4 py-2 text-sm rounded bg-gray-100">Batal</button>
-                <button type="submit" className="px-4 py-2 text-sm rounded bg-blue-700 text-white font-semibold">Simpan Password</button>
+              <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-2 border-t">
+                <button type="button" onClick={() => setResetTarget(null)} className="w-full sm:w-auto px-4 py-2.5 sm:py-2 text-sm rounded-lg bg-gray-100 hover:bg-gray-200">Batal</button>
+                <button type="submit" className="w-full sm:w-auto px-4 py-2.5 sm:py-2 text-sm rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-semibold">Simpan Password</button>
               </div>
             </form>
           </div>

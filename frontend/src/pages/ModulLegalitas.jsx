@@ -138,27 +138,31 @@ const ModulLegalitas = ({ vehicles, setVehicles, signatories = [] }) => {
     return vehicles.filter(v => v.status_legalitas === 'WARNING' || v.status_legalitas === 'EXPIRED');
   };
 
-  const tabClass = (tab) => `flex-1 py-3 px-4 text-center font-semibold text-sm transition-all border-b-2 ${activeTab === tab ? 'border-blue-600 text-blue-700 bg-blue-50' : 'border-transparent text-gray-500 hover:bg-gray-50 hover:text-gray-700'}`;
+  const tabClass = (tab) => `flex-1 py-2.5 sm:py-3 px-2 sm:px-4 text-center font-semibold text-xs sm:text-sm transition-all border-b-2 leading-tight ${activeTab === tab ? 'border-blue-600 text-blue-700 bg-blue-50' : 'border-transparent text-gray-500 hover:bg-gray-50 hover:text-gray-700'}`;
 
   return (
-    <div className="bg-white rounded-lg p-2">
-      <div className="flex justify-between items-center mb-4">
+    <div className="bg-white rounded-lg sm:p-2">
+      <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3 mb-4">
         <div>
-          <h2 className="text-xl font-bold">Papan Kerja Pengurusan Legalitas</h2>
-          <p className="text-sm text-gray-500">Kelola pajak tahunan dan pergantian plat 5 tahunan kendaraan dinas.</p>
+          <h2 className="text-lg sm:text-xl font-bold text-gray-800">Papan Kerja Pengurusan Legalitas</h2>
+          <p className="text-xs sm:text-sm text-gray-500 mt-0.5">Kelola pajak tahunan dan pergantian plat 5 tahunan kendaraan dinas.</p>
         </div>
-        <button onClick={() => openModal()} className="bg-blue-600 text-white px-4 py-2 rounded font-bold hover:bg-blue-700">
+        <button
+          type="button"
+          onClick={() => openModal()}
+          className="bg-blue-600 text-white px-4 py-2.5 sm:py-2 rounded-lg font-bold hover:bg-blue-700 text-sm w-full sm:w-auto text-center shrink-0 shadow-xs"
+        >
           + Proses Pembayaran
         </button>
       </div>
 
-      {errorMsg && <div className="bg-red-50 text-red-700 p-3 rounded mb-4">{errorMsg}</div>}
-      {successMsg && <div className="bg-green-50 text-green-700 p-3 rounded mb-4">{successMsg}</div>}
+      {errorMsg && <div className="bg-red-50 text-red-700 p-3 rounded mb-4 text-sm">{errorMsg}</div>}
+      {successMsg && <div className="bg-green-50 text-green-700 p-3 rounded mb-4 text-sm">{successMsg}</div>}
 
       <div className="flex border-b mb-4">
-        <button onClick={() => setActiveTab('jatuh-tempo')} className={tabClass('jatuh-tempo')}>Jatuh Tempo ({getUrgentVehicles().length})</button>
-        <button onClick={() => setActiveTab('selesai')} className={tabClass('selesai')}>Selesai (Riwayat)</button>
-        <button onClick={() => setActiveTab('tco')} className={tabClass('tco')}>Laporan TCO</button>
+        <button type="button" onClick={() => setActiveTab('jatuh-tempo')} className={tabClass('jatuh-tempo')}>Jatuh Tempo ({getUrgentVehicles().length})</button>
+        <button type="button" onClick={() => setActiveTab('selesai')} className={tabClass('selesai')}>Selesai (Riwayat)</button>
+        <button type="button" onClick={() => setActiveTab('tco')} className={tabClass('tco')}>Laporan TCO</button>
       </div>
 
       {activeTab === 'tco' && (() => {
@@ -176,36 +180,72 @@ const ModulLegalitas = ({ vehicles, setVehicles, signatories = [] }) => {
         const { items: paginatedTco, currentPage: safeTcoPage } = paginateItems(tcoRows, tcoPage);
 
         return (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm text-gray-600">
-              <thead className="bg-gray-50 border-b">
-                <tr>
-                  <th className="p-3">No. Polisi</th>
-                  <th className="p-3">Merek / Type</th>
-                  <th className="p-3">Total Biaya SPK (YTD)</th>
-                  <th className="p-3">Total Biaya Legalitas (YTD)</th>
-                  <th className="p-3">Grand Total Beban</th>
-                </tr>
-              </thead>
-              <tbody>
-                {paginatedTco.map(({ vehicle: v, totalLegalitas, grandTotal }) => (
-                  <tr key={v.id} className="border-b hover:bg-gray-50">
-                    <td className="p-3 font-bold">{v.nomor_polisi}</td>
-                    <td className="p-3">{v.merek_type}</td>
-                    <td className="p-3 text-gray-400">Rp 0 (Belum Tersedia)</td>
-                    <td className="p-3">Rp {totalLegalitas.toLocaleString('id-ID')}</td>
-                    <td className="p-3 font-bold text-red-600">Rp {grandTotal.toLocaleString('id-ID')}</td>
-                  </tr>
-                ))}
-                {tcoRows.length === 0 && (
+          <div>
+            {/* Mobile Card List (< md) */}
+            <div className="md:hidden space-y-3">
+              {tcoRows.length === 0 ? (
+                <div className="p-6 text-center text-sm text-gray-500 bg-gray-50 rounded-xl border border-gray-200">
+                  Belum ada beban biaya legalitas pada tahun berjalan.
+                </div>
+              ) : (
+                paginatedTco.map(({ vehicle: v, totalLegalitas, grandTotal }) => (
+                  <div key={v.id} className="bg-white border border-gray-200 rounded-xl p-3.5 shadow-2xs space-y-2">
+                    <div className="flex justify-between items-start gap-2 border-b border-gray-100 pb-2">
+                      <div>
+                        <div className="font-bold text-sm text-gray-900 uppercase">{v.nomor_polisi}</div>
+                        <div className="text-xs text-gray-500">{v.merek_type}</div>
+                      </div>
+                      <span className="text-xs font-bold text-red-600 bg-red-50 px-2 py-0.5 rounded-full border border-red-200">
+                        Rp {grandTotal.toLocaleString('id-ID')}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                      <div>
+                        <span className="text-gray-400 block text-[11px]">Biaya SPK (YTD)</span>
+                        <span className="text-gray-500">Rp 0 (Belum Tersedia)</span>
+                      </div>
+                      <div>
+                        <span className="text-gray-400 block text-[11px]">Biaya Legalitas (YTD)</span>
+                        <span className="font-semibold text-gray-800">Rp {totalLegalitas.toLocaleString('id-ID')}</span>
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* Desktop Table (>= md) */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left text-sm text-gray-600">
+                <thead className="bg-gray-50 border-b">
                   <tr>
-                    <td colSpan="5" className="p-6 text-center text-gray-500">
-                      Belum ada beban biaya legalitas pada tahun berjalan.
-                    </td>
+                    <th className="p-3">No. Polisi</th>
+                    <th className="p-3">Merek / Type</th>
+                    <th className="p-3">Total Biaya SPK (YTD)</th>
+                    <th className="p-3">Total Biaya Legalitas (YTD)</th>
+                    <th className="p-3">Grand Total Beban</th>
                   </tr>
-                )}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {paginatedTco.map(({ vehicle: v, totalLegalitas, grandTotal }) => (
+                    <tr key={v.id} className="border-b hover:bg-gray-50">
+                      <td className="p-3 font-bold">{v.nomor_polisi}</td>
+                      <td className="p-3">{v.merek_type}</td>
+                      <td className="p-3 text-gray-400">Rp 0 (Belum Tersedia)</td>
+                      <td className="p-3">Rp {totalLegalitas.toLocaleString('id-ID')}</td>
+                      <td className="p-3 font-bold text-red-600">Rp {grandTotal.toLocaleString('id-ID')}</td>
+                    </tr>
+                  ))}
+                  {tcoRows.length === 0 && (
+                    <tr>
+                      <td colSpan="5" className="p-6 text-center text-gray-500">
+                        Belum ada beban biaya legalitas pada tahun berjalan.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
             <Pagination
               currentPage={safeTcoPage}
               totalItems={tcoRows.length}
@@ -220,64 +260,119 @@ const ModulLegalitas = ({ vehicles, setVehicles, signatories = [] }) => {
         const { items: paginatedUrgent, currentPage: safeJatuhTempoPage } = paginateItems(urgentVehicles, jatuhTempoPage);
 
         return (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm text-gray-600">
-              <thead className="bg-gray-50 border-b">
-                <tr>
-                  <th className="p-3">No. Polisi</th>
-                  <th className="p-3">Merek / Type</th>
-                  <th className="p-3">Jatuh Tempo Pajak (1 Thn)</th>
-                  <th className="p-3">Jatuh Tempo STNK (5 Thn)</th>
-                  <th className="p-3">Status</th>
-                  <th className="p-3 text-center">Aksi</th>
-                </tr>
-              </thead>
-              <tbody>
-                {paginatedUrgent.map(v => (
-                  <tr key={v.id} className="border-b hover:bg-gray-50">
-                    <td className="p-3 font-bold">{v.nomor_polisi}</td>
-                    <td className="p-3">{v.merek_type}</td>
-                    <td className="p-3">{v.tgl_jatuh_tempo_pajak || '-'}</td>
-                    <td className="p-3">{v.tgl_jatuh_tempo_stnk || '-'}</td>
-                    <td className="p-3">
-                      <span className={`px-2 py-1 rounded-full text-xs font-bold ${v.status_legalitas === 'EXPIRED' ? 'bg-red-100 text-red-700' : 'bg-yellow-100 text-yellow-700'}`}>
+          <div>
+            {/* Mobile Card List (< md) */}
+            <div className="md:hidden space-y-3">
+              {urgentVehicles.length === 0 ? (
+                <div className="p-6 text-center text-sm text-gray-500 bg-gray-50 rounded-xl border border-gray-200">
+                  Semua kendaraan dalam kondisi pajak aman.
+                </div>
+              ) : (
+                paginatedUrgent.map(v => (
+                  <div key={v.id} className="bg-white border border-gray-200 rounded-xl p-3.5 shadow-2xs space-y-2.5">
+                    <div className="flex items-start justify-between gap-2 pb-2 border-b border-gray-100">
+                      <div>
+                        <div className="font-bold text-sm text-gray-900 uppercase">{v.nomor_polisi}</div>
+                        <div className="text-xs text-gray-500">{v.merek_type}</div>
+                      </div>
+                      <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold shrink-0 ${v.status_legalitas === 'EXPIRED' ? 'bg-red-100 text-red-700' : 'bg-yellow-100 text-yellow-700'}`}>
                         {v.status_legalitas}
                       </span>
-                    </td>
-                    <td className="p-3 text-center">
-                      <div className="flex items-center justify-center gap-1.5">
-                        <button 
-                          type="button"
-                          onClick={() => handleCetakSurat(v)}
-                          className="bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 px-2.5 py-1 rounded font-semibold text-xs flex items-center gap-1 transition-colors"
-                          title="Cetak Surat Rekomendasi & Kuasa SAMSAT"
-                        >
-                          <span>📄</span>
-                          <span>Cetak Surat SAMSAT</span>
-                        </button>
-                        <button 
-                          type="button"
-                          onClick={() => {
-                            openModal();
-                            setFormData(prev => ({ ...prev, vehicleId: v.id }));
-                          }}
-                          className="bg-green-100 text-green-700 hover:bg-green-200 px-3 py-1 rounded font-semibold text-xs transition-colors"
-                        >
-                          Bayar
-                        </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                      <div>
+                        <span className="text-gray-400 block text-[11px]">Jatuh Tempo Pajak (1 Thn)</span>
+                        <span className="font-semibold text-gray-800">{v.tgl_jatuh_tempo_pajak || '-'}</span>
                       </div>
-                    </td>
-                  </tr>
-                ))}
-                {urgentVehicles.length === 0 && (
+                      <div>
+                        <span className="text-gray-400 block text-[11px]">Jatuh Tempo STNK (5 Thn)</span>
+                        <span className="font-semibold text-gray-800">{v.tgl_jatuh_tempo_stnk || '-'}</span>
+                      </div>
+                    </div>
+                    <div className="flex gap-2 pt-2 border-t border-gray-100">
+                      <button
+                        type="button"
+                        onClick={() => handleCetakSurat(v)}
+                        className="flex-1 bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 px-3 py-2 rounded-lg font-semibold text-xs flex items-center justify-center gap-1 transition-colors"
+                      >
+                        <span>📄</span> Cetak Surat SAMSAT
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          openModal();
+                          setFormData(prev => ({ ...prev, vehicleId: v.id }));
+                        }}
+                        className="bg-green-600 text-white hover:bg-green-700 px-4 py-2 rounded-lg font-semibold text-xs transition-colors"
+                      >
+                        Bayar
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* Desktop Table (>= md) */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left text-sm text-gray-600">
+                <thead className="bg-gray-50 border-b">
                   <tr>
-                    <td colSpan="6" className="p-6 text-center text-gray-500">
-                      Semua kendaraan dalam kondisi pajak aman.
-                    </td>
+                    <th className="p-3">No. Polisi</th>
+                    <th className="p-3">Merek / Type</th>
+                    <th className="p-3">Jatuh Tempo Pajak (1 Thn)</th>
+                    <th className="p-3">Jatuh Tempo STNK (5 Thn)</th>
+                    <th className="p-3">Status</th>
+                    <th className="p-3 text-center">Aksi</th>
                   </tr>
-                )}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {paginatedUrgent.map(v => (
+                    <tr key={v.id} className="border-b hover:bg-gray-50">
+                      <td className="p-3 font-bold">{v.nomor_polisi}</td>
+                      <td className="p-3">{v.merek_type}</td>
+                      <td className="p-3">{v.tgl_jatuh_tempo_pajak || '-'}</td>
+                      <td className="p-3">{v.tgl_jatuh_tempo_stnk || '-'}</td>
+                      <td className="p-3">
+                        <span className={`px-2 py-1 rounded-full text-xs font-bold ${v.status_legalitas === 'EXPIRED' ? 'bg-red-100 text-red-700' : 'bg-yellow-100 text-yellow-700'}`}>
+                          {v.status_legalitas}
+                        </span>
+                      </td>
+                      <td className="p-3 text-center">
+                        <div className="flex items-center justify-center gap-1.5">
+                          <button 
+                            type="button"
+                            onClick={() => handleCetakSurat(v)}
+                            className="bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 px-2.5 py-1 rounded font-semibold text-xs flex items-center gap-1 transition-colors"
+                            title="Cetak Surat Rekomendasi & Kuasa SAMSAT"
+                          >
+                            <span>📄</span>
+                            <span>Cetak Surat SAMSAT</span>
+                          </button>
+                          <button 
+                            type="button"
+                            onClick={() => {
+                              openModal();
+                              setFormData(prev => ({ ...prev, vehicleId: v.id }));
+                            }}
+                            className="bg-green-100 text-green-700 hover:bg-green-200 px-3 py-1 rounded font-semibold text-xs transition-colors"
+                          >
+                            Bayar
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                  {urgentVehicles.length === 0 && (
+                    <tr>
+                      <td colSpan="6" className="p-6 text-center text-gray-500">
+                        Semua kendaraan dalam kondisi pajak aman.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
             <Pagination
               currentPage={safeJatuhTempoPage}
               totalItems={urgentVehicles.length}
@@ -314,7 +409,7 @@ const ModulLegalitas = ({ vehicles, setVehicles, signatories = [] }) => {
                     setRiwayatPage(1);
                   }}
                   placeholder="Cari No. Polisi atau merek kendaraan..."
-                  className="border border-gray-300 rounded-md px-3 py-1.5 text-sm w-full sm:max-w-xs focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                  className="border border-gray-300 rounded-lg px-3 py-2 text-sm w-full sm:max-w-xs focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 />
                 <select
                   value={riwayatJenisFilter}
@@ -322,7 +417,7 @@ const ModulLegalitas = ({ vehicles, setVehicles, signatories = [] }) => {
                     setRiwayatJenisFilter(e.target.value);
                     setRiwayatPage(1);
                   }}
-                  className="border border-gray-300 rounded-md px-3 py-1.5 text-sm bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                  className="border border-gray-300 rounded-lg px-3 py-2 text-sm bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 >
                   <option value="ALL">Semua Jenis Pengurusan</option>
                   {Object.entries(JENIS_PENGURUSAN_LABELS).map(([key, label]) => (
@@ -337,14 +432,69 @@ const ModulLegalitas = ({ vehicles, setVehicles, signatories = [] }) => {
                       setRiwayatJenisFilter('ALL');
                       setRiwayatPage(1);
                     }}
-                    className="px-3 py-1.5 text-xs font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-md transition-colors"
+                    className="px-3 py-2 text-xs font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-lg transition-colors"
                   >
                     Reset Filter
                   </button>
                 )}
               </div>
             </div>
-            <div className="overflow-x-auto">
+
+            {/* Mobile Card List (< md) */}
+            <div className="md:hidden space-y-3">
+              {filteredRiwayat.length === 0 ? (
+                <div className="p-6 text-center text-sm text-gray-500 bg-gray-50 rounded-xl border border-gray-200">
+                  {isFiltered ? 'Tidak ada riwayat pembayaran yang cocok dengan filter.' : 'Belum ada riwayat pembayaran.'}
+                </div>
+              ) : (
+                paginatedRiwayat.map(r => (
+                  <div key={r.id} className="bg-white border border-gray-200 rounded-xl p-3.5 shadow-2xs space-y-2">
+                    <div className="flex items-start justify-between gap-2 pb-2 border-b border-gray-100">
+                      <div>
+                        <div className="font-bold text-sm text-gray-900 uppercase">{r.vehicle?.nomor_polisi || '-'}</div>
+                        <div className="text-xs text-gray-500">{r.tanggal_pembayaran}</div>
+                      </div>
+                      <span className="font-bold text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
+                        Rp {(Number(r.biaya_pengurusan) || 0).toLocaleString('id-ID')}
+                      </span>
+                    </div>
+                    <div className="text-xs text-gray-700">
+                      <span className="text-gray-400 block text-[11px]">Jenis Pengurusan</span>
+                      <span className="font-medium">{JENIS_PENGURUSAN_LABELS[r.jenis_pengurusan] || r.jenis_pengurusan}</span>
+                    </div>
+                    <div className="flex flex-wrap gap-2 pt-2 border-t border-gray-100 items-center">
+                      {r.bukti_dokumen_url && (
+                        <a
+                          href={r.bukti_dokumen_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="bg-blue-50 text-blue-700 border border-blue-200 px-3 py-1.5 rounded-lg text-xs font-semibold"
+                        >
+                          🔗 Lihat Bukti
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => openModal(r)}
+                        className="flex-1 bg-gray-100 hover:bg-green-50 text-gray-700 hover:text-green-700 border border-gray-200 py-1.5 rounded-lg text-xs font-semibold"
+                      >
+                        ✏️ Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(r.id)}
+                        className="flex-1 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 py-1.5 rounded-lg text-xs font-semibold"
+                      >
+                        🗑️ Hapus
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            {/* Desktop Table (>= md) */}
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-left text-sm text-gray-600">
                 <thead className="bg-gray-50 border-b">
                   <tr>
@@ -369,8 +519,8 @@ const ModulLegalitas = ({ vehicles, setVehicles, signatories = [] }) => {
                         ) : '-'}
                       </td>
                       <td className="p-3 text-center space-x-2">
-                        <button onClick={() => openModal(r)} className="text-gray-600 hover:text-green-600 transition-colors" title="Edit">✏️</button>
-                        <button onClick={() => handleDelete(r.id)} className="text-gray-600 hover:text-red-600 transition-colors" title="Hapus">🗑️</button>
+                        <button type="button" onClick={() => openModal(r)} className="text-gray-600 hover:text-green-600 transition-colors" title="Edit">✏️</button>
+                        <button type="button" onClick={() => handleDelete(r.id)} className="text-gray-600 hover:text-red-600 transition-colors" title="Hapus">🗑️</button>
                       </td>
                     </tr>
                   ))}
@@ -400,8 +550,8 @@ const ModulLegalitas = ({ vehicles, setVehicles, signatories = [] }) => {
 
       {/* Modal Pembayaran */}
       {showModal && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white p-6 rounded-lg w-full max-w-md shadow-xl">
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-white p-5 sm:p-6 rounded-xl w-full max-w-md shadow-xl max-h-[90vh] overflow-y-auto">
             <h3 className="text-lg font-bold mb-4">{editId ? 'Edit Pembayaran Pajak' : 'Proses Pembayaran Pajak'}</h3>
             <form onSubmit={handleSubmit}>
               <div className="mb-3">
@@ -485,9 +635,9 @@ const ModulLegalitas = ({ vehicles, setVehicles, signatories = [] }) => {
                 <p className="text-xs text-gray-400 mt-1">Masukkan URL file jika diunggah di cloud drive.</p>
               </div>
 
-              <div className="flex justify-end gap-3 mt-4">
-                <button type="button" onClick={() => setShowModal(false)} className="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded">Batal</button>
-                <button type="submit" disabled={loading} className="bg-blue-600 text-white px-4 py-2 rounded font-bold hover:bg-blue-700 disabled:opacity-50">
+              <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 mt-4 pt-3 border-t">
+                <button type="button" onClick={() => setShowModal(false)} className="w-full sm:w-auto px-4 py-2.5 sm:py-2 text-gray-600 bg-gray-100 sm:bg-transparent hover:bg-gray-100 rounded-lg font-medium text-sm">Batal</button>
+                <button type="submit" disabled={loading} className="w-full sm:w-auto bg-blue-600 text-white px-4 py-2.5 sm:py-2 rounded-lg font-bold hover:bg-blue-700 disabled:opacity-50 text-sm">
                   {loading ? 'Menyimpan...' : 'Simpan Pembayaran'}
                 </button>
               </div>
