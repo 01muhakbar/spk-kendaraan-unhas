@@ -34,6 +34,8 @@ const MasterDashboard = ({ onSettingsSaved }) => {
 
   const [activeTab, setActiveTab] = useState('spk');
   const [transitionState, setTransitionState] = useState({ spk: null, targetStatus: null });
+  const [liveConnected, setLiveConnected] = useState(false);
+  const [liveNotice, setLiveNotice] = useState('');
   
   // States for data
   const [vehicles, setVehicles] = useState([]);
@@ -132,6 +134,70 @@ const MasterDashboard = ({ onSettingsSaved }) => {
     fetchData(activeTab);
     return () => { loadRequest.current += 1; };
   }, [activeTab]);
+
+  useEffect(() => {
+    if (!user) return undefined;
+
+    let noticeTimer = null;
+    const showLiveNotice = (msg) => {
+      setLiveNotice(msg);
+      if (noticeTimer) clearTimeout(noticeTimer);
+      noticeTimer = setTimeout(() => setLiveNotice(''), 6000);
+    };
+
+    const silentRefreshSpks = async () => {
+      try {
+        const res = await axios.get(`${API}/spk`);
+        setSpks(res.data);
+      } catch {
+        // silent fallback ignore
+      }
+    };
+
+    const es = new EventSource(`${API}/spk/events`, { withCredentials: true });
+    es.addEventListener('connected', () => setLiveConnected(true));
+    es.addEventListener('spk_update', (event) => {
+      try {
+        const data = JSON.parse(event.data);
+        if (data.type === 'CREATED' || data.type === 'UPDATED' || data.type === 'TRANSITIONED') {
+          if (data.spk) {
+            setSpks((prev) => {
+              const exists = prev.some((item) => item.id === data.spk.id);
+              return exists
+                ? prev.map((item) => (item.id === data.spk.id ? data.spk : item))
+                : [data.spk, ...prev];
+            });
+            const label = data.spk.nomorSPK || data.spk.vehicle?.nomor_polisi || 'SPK';
+            showLiveNotice(`Update real-time: ${label} berstatus ${data.spk.status}${data.actorName ? ` (oleh ${data.actorName})` : ''}.`);
+          }
+        } else if (data.type === 'DELETED') {
+          setSpks((prev) => prev.filter((item) => item.id !== data.spkId));
+          showLiveNotice(`Update real-time: SPK ${data.nomorSPK || ''} telah dihapus.`);
+        } else if (data.type === 'BULK_DELETED' || data.type === 'IMPORTED') {
+          silentRefreshSpks();
+        }
+      } catch {
+        // ignore malformed event payload
+      }
+    });
+    es.onerror = () => {
+      setLiveConnected(false);
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        silentRefreshSpks();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      if (noticeTimer) clearTimeout(noticeTimer);
+      es.close();
+      setLiveConnected(false);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [user]);
 
   useEffect(() => {
     if (!logoFile) {
@@ -915,8 +981,28 @@ const MasterDashboard = ({ onSettingsSaved }) => {
 
               return (
                 <div>
+                  <SuccessAlert />
+                  {liveNotice && (
+                    <div className="bg-blue-50 border-l-4 border-blue-600 p-3 mb-4 text-sm text-blue-800 rounded shadow-sm flex justify-between items-center">
+                      <span>🔄 {liveNotice}</span>
+                      <button type="button" onClick={() => setLiveNotice('')} className="text-blue-700 font-bold text-lg leading-none">&times;</button>
+                    </div>
+                  )}
                   <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-4 gap-4">
-                    <h2 className="text-xl font-bold">Riwayat SPK Terbaru</h2>
+                    <div className="flex items-center gap-3">
+                      <h2 className="text-xl font-bold">Riwayat SPK Terbaru</h2>
+                      <span
+                        className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${
+                          liveConnected
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-gray-100 text-gray-500 border-gray-200'
+                        }`}
+                        title={liveConnected ? 'Terhubung ke pembaruan status real-time (SSE)' : 'Menyambungkan pembaruan otomatis...'}
+                      >
+                        <span className={`w-2 h-2 rounded-full ${liveConnected ? 'bg-emerald-500 animate-pulse' : 'bg-gray-400'}`}></span>
+                        {liveConnected ? 'Live Sync' : 'Connecting...'}
+                      </span>
+                    </div>
                     <div className="flex flex-col sm:flex-row gap-3 w-full md:w-auto items-center">
                       {isAdmin && (
                         <div className="flex gap-2 w-full sm:w-auto justify-end">
@@ -1101,7 +1187,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                                       </button>
                                     </>
                                   )}
-                                  {isVendor && spk.status === 'SPK_TERBIT' && (
+                                  {(isAdmin || isVendor) && spk.status === 'SPK_TERBIT' && (
                                     <button
                                       type="button"
                                       onClick={() => setTransitionState({ spk, targetStatus: 'DALAM_PERBAIKAN' })}
@@ -1110,7 +1196,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                                       Mulai Perbaikan
                                     </button>
                                   )}
-                                  {isVendor && spk.status === 'DALAM_PERBAIKAN' && (
+                                  {(isAdmin || isVendor) && spk.status === 'DALAM_PERBAIKAN' && (
                                     <button
                                       type="button"
                                       onClick={() => setTransitionState({ spk, targetStatus: 'SELESAI' })}

@@ -1,11 +1,15 @@
 import { useState } from 'react';
 import axios from 'axios';
-import { API } from '../context/AuthContext';
+import { API, useAuth } from '../context/AuthContext';
 
 const SpkTransitionModal = ({ spk, targetStatus, vendors = [], onClose, onSuccess }) => {
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'ADMIN';
+
   const [vendorId, setVendorId] = useState(spk?.vendorId || '');
   const [tanggalPersetujuan, setTanggalPersetujuan] = useState(new Date().toISOString().slice(0, 10));
   const [alasanPenolakan, setAlasanPenolakan] = useState('');
+  const [catatanAdmin, setCatatanAdmin] = useState('');
   const [tanggalMasukBengkel, setTanggalMasukBengkel] = useState(new Date().toISOString().slice(0, 10));
   const [masaGaransi, setMasaGaransi] = useState(spk?.masaGaransi || '');
   const [fotoHasil, setFotoHasil] = useState(spk?.foto_hasil_perbaikan || '');
@@ -50,10 +54,12 @@ const SpkTransitionModal = ({ spk, targetStatus, vendors = [], onClose, onSucces
         payload.alasan_penolakan = alasanPenolakan;
       } else if (targetStatus === 'DALAM_PERBAIKAN') {
         payload.tanggalMasukBengkel = tanggalMasukBengkel;
+        if (isAdmin && catatanAdmin.trim()) payload.catatan_admin = catatanAdmin.trim();
       } else if (targetStatus === 'SELESAI') {
         payload.foto_hasil_perbaikan = fotoHasil;
         payload.nota_url = notaUrl;
         payload.masaGaransi = masaGaransi;
+        if (isAdmin && catatanAdmin.trim()) payload.catatan_admin = catatanAdmin.trim();
         if (totalBiaya) {
           payload.rincian_biaya = [{ keterangan: keteranganBiaya || 'Total Perbaikan', biaya: Number(totalBiaya) }];
         }
@@ -83,6 +89,12 @@ const SpkTransitionModal = ({ spk, targetStatus, vendors = [], onClose, onSucces
         <p className="text-xs text-gray-500 mb-4">
           Kendaraan: <strong>{spk.vehicle?.nomor_polisi || '-'}</strong> • Status saat ini: <strong>{spk.status}</strong>
         </p>
+
+        {isAdmin && ['DALAM_PERBAIKAN', 'SELESAI'].includes(targetStatus) && (
+          <div className="bg-blue-50 border-l-4 border-blue-600 text-blue-800 p-3 rounded text-xs mb-4">
+            <strong>Mode Admin Operational Override:</strong> Anda mengelola status perbaikan mewakili bengkel rekanan. Aktivitas ini dicatat ke Audit Log.
+          </div>
+        )}
 
         {error && (
           <div role="alert" className="bg-red-50 border-l-4 border-red-500 text-red-700 p-3 rounded text-sm mb-4">
@@ -138,22 +150,38 @@ const SpkTransitionModal = ({ spk, targetStatus, vendors = [], onClose, onSucces
           )}
 
           {targetStatus === 'DALAM_PERBAIKAN' && (
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">Tanggal Kendaraan Masuk Bengkel *</label>
-              <input
-                type="date"
-                required
-                value={tanggalMasukBengkel}
-                onChange={(e) => setTanggalMasukBengkel(e.target.value)}
-                className="w-full p-2.5 border border-gray-300 rounded-lg text-sm"
-              />
-            </div>
+            <>
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">Tanggal Kendaraan Masuk Bengkel *</label>
+                <input
+                  type="date"
+                  required
+                  value={tanggalMasukBengkel}
+                  onChange={(e) => setTanggalMasukBengkel(e.target.value)}
+                  className="w-full p-2.5 border border-gray-300 rounded-lg text-sm"
+                />
+              </div>
+              {isAdmin && (
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">Catatan Admin (Opsional)</label>
+                  <input
+                    type="text"
+                    value={catatanAdmin}
+                    onChange={(e) => setCatatanAdmin(e.target.value)}
+                    placeholder="Contoh: Dikonfirmasi via telepon dengan bengkel"
+                    className="w-full p-2.5 border border-gray-300 rounded-lg text-sm"
+                  />
+                </div>
+              )}
+            </>
           )}
 
           {targetStatus === 'SELESAI' && (
             <>
               <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">Foto Hasil Perbaikan (JPG/PNG/WEBP) *</label>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">
+                  Foto Hasil Perbaikan (JPG/PNG/WEBP) {isAdmin ? '(Opsional jika ada Catatan Admin)' : '*'}
+                </label>
                 <input
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
@@ -165,7 +193,9 @@ const SpkTransitionModal = ({ spk, targetStatus, vendors = [], onClose, onSucces
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">Dokumen / Foto Nota Perbaikan (JPG/PNG/PDF) *</label>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">
+                  Dokumen / Foto Nota Perbaikan (JPG/PNG/PDF) {isAdmin ? '(Opsional jika ada Catatan Admin)' : '*'}
+                </label>
                 <input
                   type="file"
                   accept="image/jpeg,image/png,image/webp,application/pdf"
@@ -175,6 +205,21 @@ const SpkTransitionModal = ({ spk, targetStatus, vendors = [], onClose, onSucces
                 {uploadingField === 'nota' && <p className="text-xs text-blue-600 mt-1">Mengunggah nota...</p>}
                 {notaUrl && <p className="text-xs text-green-700 mt-1 break-all">Nota tersimpan: {notaUrl}</p>}
               </div>
+
+              {isAdmin && (
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">
+                    Catatan Penyelesaian Admin (Wajib jika foto/nota belum diunggah)
+                  </label>
+                  <input
+                    type="text"
+                    value={catatanAdmin}
+                    onChange={(e) => setCatatanAdmin(e.target.value)}
+                    placeholder="Contoh: Nota fisik telah diterima bagian RT"
+                    className="w-full p-2 border border-gray-300 rounded-lg text-sm"
+                  />
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-3">
                 <div>

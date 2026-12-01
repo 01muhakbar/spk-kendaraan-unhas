@@ -14,6 +14,9 @@ const cloudinary = require('cloudinary').v2;
 const { authenticate, authorizeRoles } = require('../../middleware/auth');
 const { getClientIp, logAudit } = require('../../services/auditLogger');
 const { generateSpkPDF } = require('../../services/spkPdfGenerator');
+const { addClient, removeClient, broadcastSpkEvent } = require('../../services/spkEventsHub');
+
+const toPlainSpk = (record) => (record && typeof record.toJSON === 'function' ? record.toJSON() : record);
 
 if (!SPK || !Vehicle || !VendorMaster) {
   console.error('CRITICAL: One or more models are undefined upon import in spk.js');
@@ -34,11 +37,11 @@ const TRANSITION_RULES = {
     aksi: 'REJECT_SPK'
   },
   'SPK_TERBIT->DALAM_PERBAIKAN': {
-    roles: ['VENDOR'],
+    roles: ['ADMIN', 'VENDOR'],
     aksi: 'START_REPAIR'
   },
   'DALAM_PERBAIKAN->SELESAI': {
-    roles: ['VENDOR'],
+    roles: ['ADMIN', 'VENDOR'],
     aksi: 'FINISH_REPAIR'
   },
   'SELESAI->ARSIP': {
@@ -297,6 +300,22 @@ router.get('/export/json', authorizeRoles('ADMIN', 'VENDOR'), async (req, res) =
   }
 });
 
+// GET /api/v1/spk/events — Real-time Server-Sent Events (SSE) terproteksi RBAC
+router.get('/events', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  if (typeof res.flushHeaders === 'function') res.flushHeaders();
+
+  const clientId = addClient(res, req.user);
+  res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, role: req.user.role })}\n\n`);
+
+  req.on('close', () => {
+    removeClient(clientId);
+  });
+});
+
 // GET next SPK number (khusus ADMIN)
 router.get('/next-number', authorizeRoles('ADMIN'), async (req, res) => {
   try {
@@ -524,6 +543,17 @@ router.post('/', authorizeRoles('ADMIN', 'CLIENT'), async (req, res) => {
     });
 
     await t.commit();
+    const spkPayload = {
+      ...toPlainSpk(newSPK),
+      vehicle: toPlainSpk(vehicle),
+      vendor: null
+    };
+    broadcastSpkEvent({
+      type: 'CREATED',
+      spk: spkPayload,
+      actorName: req.user.nama_lengkap,
+      actorRole: req.user.role
+    });
     return res.status(201).json(newSPK);
   } catch (error) {
     await t.rollback();
@@ -666,6 +696,12 @@ router.post('/import', authorizeRoles('ADMIN'), async (req, res) => {
 
     await transaction.commit();
 
+    broadcastSpkEvent({
+      type: 'IMPORTED',
+      actorName: req.user.nama_lengkap,
+      actorRole: req.user.role
+    });
+
     let finalMessage = `Berhasil mengimpor ${processedDataArray.length} data.`;
     if (skippedRows.length > 0) {
       finalMessage += ` Terdapat ${skippedRows.length} baris gagal diabaikan (karena Nomor Polisi / Bengkel tidak terdaftar).`;
@@ -741,6 +777,14 @@ router.put('/:id', authorizeRoles('ADMIN', 'CLIENT'), async (req, res) => {
       return { status: 200, body: reloaded };
     });
 
+    if (result.status === 200) {
+      broadcastSpkEvent({
+        type: 'UPDATED',
+        spk: toPlainSpk(result.body),
+        actorName: req.user.nama_lengkap,
+        actorRole: req.user.role
+      });
+    }
     return res.status(result.status).json(result.body);
   } catch (error) {
     res.status(400).json({ error: error.message });
@@ -750,7 +794,7 @@ router.put('/:id', authorizeRoles('ADMIN', 'CLIENT'), async (req, res) => {
 // PATCH /api/v1/spk/:id/transition — State Machine Alur Status SPK
 router.patch('/:id/transition', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), async (req, res) => {
   try {
-    const { targetStatus, vendorId, alasan_penolakan, tanggalPersetujuan, tanggalMasukBengkel, rincian_biaya, nota_url, foto_hasil_perbaikan, tabelPekerjaan, masaGaransi, konfirmasi_serah_terima, isManualEdit, nomorUrutInput } = req.body || {};
+    const { targetStatus, vendorId, alasan_penolakan, catatan_admin, tanggalPersetujuan, tanggalMasukBengkel, rincian_biaya, nota_url, foto_hasil_perbaikan, tabelPekerjaan, masaGaransi, konfirmasi_serah_terima, isManualEdit, nomorUrutInput } = req.body || {};
 
     if (!targetStatus) {
       return res.status(400).json({ message: 'targetStatus wajib diisi.', error: 'targetStatus wajib diisi.' });
@@ -820,28 +864,35 @@ router.patch('/:id/transition', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), asy
         }
         updates.alasan_penolakan = String(alasan_penolakan).trim();
       } else if (key === 'SPK_TERBIT->DALAM_PERBAIKAN') {
-        if (spk.vendorId !== req.user.bengkel_id) {
+        if (req.user.role === 'VENDOR' && spk.vendorId !== req.user.bengkel_id) {
           return { status: 403, body: { message: 'Akses ditolak: Anda bukan bengkel yang ditugaskan pada SPK ini.', error: 'Akses ditolak: Anda bukan bengkel yang ditugaskan pada SPK ini.' } };
         }
         updates.tanggalMasukBengkel = tanggalMasukBengkel || spk.tanggalMasukBengkel || todayISO();
       } else if (key === 'DALAM_PERBAIKAN->SELESAI') {
-        if (spk.vendorId !== req.user.bengkel_id) {
+        if (req.user.role === 'VENDOR' && spk.vendorId !== req.user.bengkel_id) {
           return { status: 403, body: { message: 'Akses ditolak: Anda bukan bengkel yang ditugaskan pada SPK ini.', error: 'Akses ditolak: Anda bukan bengkel yang ditugaskan pada SPK ini.' } };
         }
         const finalFotoHasil = foto_hasil_perbaikan || spk.foto_hasil_perbaikan;
         const finalNota = nota_url || spk.nota_url;
         const finalBiaya = rincian_biaya !== undefined ? rincian_biaya : spk.rincian_biaya;
         const hasBiaya = finalBiaya && (Array.isArray(finalBiaya) ? finalBiaya.length > 0 : Object.keys(finalBiaya).length > 0);
+        const hasAdminOverrideNote = req.user.role === 'ADMIN' && catatan_admin && String(catatan_admin).trim() !== '';
 
-        if (!finalFotoHasil || String(finalFotoHasil).trim() === '') {
-          return { status: 400, body: { error: 'Foto hasil perbaikan wajib diunggah sebelum menyelesaikan SPK.' } };
-        }
-        if ((!finalNota || String(finalNota).trim() === '') && !hasBiaya) {
-          return { status: 400, body: { error: 'Rincian biaya atau foto/dokumen nota perbaikan wajib diisi.' } };
+        if (!hasAdminOverrideNote) {
+          if (!finalFotoHasil || String(finalFotoHasil).trim() === '') {
+            return { status: 400, body: { error: req.user.role === 'ADMIN' ? 'Unggah foto hasil perbaikan atau isi catatan penyelesaian Admin.' : 'Foto hasil perbaikan wajib diunggah sebelum menyelesaikan SPK.' } };
+          }
+          if ((!finalNota || String(finalNota).trim() === '') && !hasBiaya) {
+            return { status: 400, body: { error: req.user.role === 'ADMIN' ? 'Isi rincian biaya/nota atau lengkapi catatan penyelesaian Admin.' : 'Rincian biaya atau foto/dokumen nota perbaikan wajib diisi.' } };
+          }
         }
 
-        updates.foto_hasil_perbaikan = String(finalFotoHasil).trim();
-        if (finalNota) updates.nota_url = String(finalNota).trim();
+        if (finalFotoHasil && String(finalFotoHasil).trim() !== '') {
+          updates.foto_hasil_perbaikan = String(finalFotoHasil).trim();
+        }
+        if (finalNota && String(finalNota).trim() !== '') {
+          updates.nota_url = String(finalNota).trim();
+        }
         if (finalBiaya !== undefined) updates.rincian_biaya = finalBiaya;
         if (tabelPekerjaan !== undefined) updates.tabelPekerjaan = tabelPekerjaan;
         if (masaGaransi !== undefined) updates.masaGaransi = masaGaransi;
@@ -863,7 +914,9 @@ router.patch('/:id/transition', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), asy
           status_sesudah: targetStatus,
           nomorSPK: updates.nomorSPK || spk.nomorSPK || null,
           vendorId: updates.vendorId || spk.vendorId || null,
-          alasan_penolakan: updates.alasan_penolakan || null
+          alasan_penolakan: updates.alasan_penolakan || null,
+          executed_by_admin: req.user.role === 'ADMIN' && ['START_REPAIR', 'FINISH_REPAIR'].includes(rule.aksi),
+          catatan_admin: (req.user.role === 'ADMIN' && catatan_admin) ? String(catatan_admin).trim() : null
         },
         ipAddress: getClientIp(req),
         transaction
@@ -873,6 +926,14 @@ router.patch('/:id/transition', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), asy
       return { status: 200, body: reloaded };
     });
 
+    if (result.status === 200) {
+      broadcastSpkEvent({
+        type: 'TRANSITIONED',
+        spk: toPlainSpk(result.body),
+        actorName: req.user.nama_lengkap,
+        actorRole: req.user.role
+      });
+    }
     return res.status(result.status).json(result.body);
   } catch (error) {
     if (error.name === 'SequelizeUniqueConstraintError') {
@@ -923,6 +984,13 @@ router.post('/bulk-delete', authorizeRoles('ADMIN'), async (req, res) => {
       });
     });
 
+    broadcastSpkEvent({
+      type: 'BULK_DELETED',
+      ids,
+      actorName: req.user.nama_lengkap,
+      actorRole: req.user.role
+    });
+
     res.json({ message: `${ids.length} SPK berhasil diarsip-hapus (soft delete).` });
   } catch (error) {
     res.status(error.statusCode || 500).json({ error: error.message });
@@ -964,10 +1032,18 @@ router.delete('/:id', authorizeRoles('ADMIN', 'CLIENT'), async (req, res) => {
         transaction
       });
 
-      return { status: 204, body: null };
+      return { status: 204, body: null, deletedSpk: toPlainSpk(data) };
     });
 
-    if (result.status === 204) return res.status(204).send();
+    if (result.status === 204) {
+      broadcastSpkEvent({
+        type: 'DELETED',
+        spk: result.deletedSpk,
+        actorName: req.user.nama_lengkap,
+        actorRole: req.user.role
+      });
+      return res.status(204).send();
+    }
     return res.status(result.status).json(result.body);
   } catch (error) {
     res.status(500).json({ error: error.message });

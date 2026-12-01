@@ -14,6 +14,7 @@ backend/.env
 frontend/.env
 .env.local
 vercel.env
+*.sql
 
 # Uploads / Data (File logo dan upload lainnya)
 backend/public/uploads/

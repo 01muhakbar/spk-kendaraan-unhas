@@ -475,3 +475,55 @@ test('CLIENT can soft-delete own PENGAJUAN and ADMIN can reject PENGAJUAN with a
   assert.equal(rejected.body.status, 'DITOLAK');
   assert.equal(rejected.body.alasan_penolakan, 'Kerusakan minor belum perlu bengkel rekanan.');
 });
+
+test('ADMIN Operational Override can drive SPK_TERBIT -> DALAM_PERBAIKAN -> SELESAI with audit trail', async () => {
+  const c = await api('/spk', {
+    method: 'POST',
+    cookie: clientACookie,
+    body: { daftarKerusakan: ['Tune up'], foto_kondisi_awal: 'https://img.test/tune.jpg' }
+  });
+  const spkId = c.body.id;
+
+  const issued = await api(`/spk/${spkId}/transition`, {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: { targetStatus: 'SPK_TERBIT', vendorId: vendorIBMId }
+  });
+  assert.equal(issued.status, 200);
+
+  // ADMIN starts repair on behalf of vendor
+  const adminStart = await api(`/spk/${spkId}/transition`, {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: { targetStatus: 'DALAM_PERBAIKAN', catatan_admin: 'Konfirmasi telepon bengkel' }
+  });
+  assert.equal(adminStart.status, 200);
+  assert.equal(adminStart.body.status, 'DALAM_PERBAIKAN');
+
+  // CLIENT still blocked from finishing repair (403)
+  assert.equal((await api(`/spk/${spkId}/transition`, {
+    method: 'PATCH',
+    cookie: clientACookie,
+    body: { targetStatus: 'SELESAI', catatan_admin: 'Coba bypass' }
+  })).status, 403);
+
+  // ADMIN finishing without photo/nota AND without catatan_admin -> 400
+  assert.equal((await api(`/spk/${spkId}/transition`, {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: { targetStatus: 'SELESAI' }
+  })).status, 400);
+
+  // ADMIN finishing with catatan_admin -> 200 + executed_by_admin logged
+  const adminFinish = await api(`/spk/${spkId}/transition`, {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: { targetStatus: 'SELESAI', catatan_admin: 'Nota fisik diterima bagian RT' }
+  });
+  assert.equal(adminFinish.status, 200);
+  assert.equal(adminFinish.body.status, 'SELESAI');
+  const lastLog = auditLogs.at(-1);
+  assert.equal(lastLog.aksi, 'FINISH_REPAIR');
+  assert.equal(lastLog.detail_perubahan.executed_by_admin, true);
+  assert.equal(lastLog.detail_perubahan.catatan_admin, 'Nota fisik diterima bagian RT');
+});
