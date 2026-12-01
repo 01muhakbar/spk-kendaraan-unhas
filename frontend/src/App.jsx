@@ -39,6 +39,11 @@ const AppShell = () => {
   }, []);
 
   useEffect(() => {
+    const resolvedTitle = (appTitle || '').trim() || 'SPK Kendaraan UNHAS';
+    document.title = resolvedTitle;
+  }, [appTitle]);
+
+  useEffect(() => {
     if (!logoUrl) return;
     let link = document.querySelector("link[rel~='icon']");
     if (!link) {
