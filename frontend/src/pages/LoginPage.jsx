@@ -33,14 +33,14 @@ const LoginPage = () => {
   };
 
   return (
-    <div className="min-h-[80vh] flex items-center justify-center px-4 py-10">
-      <div className="bg-white w-full max-w-md rounded-2xl shadow-lg border border-gray-200 p-8">
-        <div className="text-center mb-6">
-          <div className="inline-flex items-center justify-center w-14 h-14 rounded-full bg-blue-50 text-blue-700 text-2xl mb-3">
+    <div className="min-h-[80vh] flex items-center justify-center px-3 sm:px-4 py-6 sm:py-10">
+      <div className="bg-white w-full max-w-md rounded-2xl shadow-lg border border-gray-200 p-5 sm:p-8">
+        <div className="text-center mb-5 sm:mb-6">
+          <div className="inline-flex items-center justify-center w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-blue-50 text-blue-700 text-2xl mb-3">
             🔐
           </div>
-          <h1 className="text-2xl font-bold text-gray-800">Masuk ke Sistem SPK</h1>
-          <p className="text-sm text-gray-500 mt-1">
+          <h1 className="text-xl sm:text-2xl font-bold text-gray-800">Masuk ke Sistem SPK</h1>
+          <p className="text-xs sm:text-sm text-gray-500 mt-1">
             Administrasi Kendaraan Dinas Universitas Hasanuddin
           </p>
         </div>

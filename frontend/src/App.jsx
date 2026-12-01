@@ -1,4 +1,4 @@
-import { HashRouter as Router, Routes, Route, Link, Navigate, useNavigate } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Link, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { useState, useEffect } from 'react';
 import { fetchLogo, fetchKop, resolveLogoUrl } from './settings';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -19,8 +19,16 @@ const ROLE_BADGE_STYLES = {
 const AppShell = () => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const [logoUrl, setLogoUrl] = useState(null);
   const [appTitle, setAppTitle] = useState('SPK Kendaraan UNHAS');
+
+  useEffect(() => {
+    if (window.location.hash && window.location.hash.startsWith('#/')) {
+      const targetPath = window.location.hash.slice(1) || '/';
+      navigate(targetPath, { replace: true });
+    }
+  }, [location.pathname, location.search, location.hash, navigate]);
 
   useEffect(() => {
     const controller = new AbortController();
