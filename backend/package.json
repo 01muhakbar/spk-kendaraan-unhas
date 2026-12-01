@@ -10,6 +10,8 @@
     "db:prepare": "node scripts/prepare-schema.js",
     "db:migrate": "node scripts/run-migrations.js",
     "db:seed-admin": "node scripts/seed-admin.js",
+    "db:export-legalitas": "node scripts/export-legalitas-to-hostinger.js",
+    "db:import-legalitas": "node scripts/import-legalitas-sql.js",
     "postinstall": "node scripts/ensure-fonts.js"
   },
   "keywords": [],

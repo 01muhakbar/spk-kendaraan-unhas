@@ -2,8 +2,7 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import Select from 'react-select';
 import ModalCetakSuratSamsat from '../components/ModalCetakSuratSamsat';
-
-const API = import.meta.env.VITE_API_URL || 'http://localhost:5000/api/v1';
+import { API } from '../context/AuthContext';
 
 const ModulLegalitas = ({ vehicles, setVehicles, signatories = [] }) => {
   const [activeTab, setActiveTab] = useState('jatuh-tempo');
