@@ -536,3 +536,99 @@ test('ADMIN Operational Override can drive SPK_TERBIT -> DALAM_PERBAIKAN -> SELE
   assert.equal(lastLog.detail_perubahan.executed_by_admin, true);
   assert.equal(lastLog.detail_perubahan.catatan_admin, 'Nota fisik diterima bagian RT');
 });
+
+test('ADMIN Full Status Control supports stage jumping, rollback, reopen DITOLAK/ARSIP while blocking non-admins', async () => {
+  const c = await api('/spk', {
+    method: 'POST',
+    cookie: clientACookie,
+    body: { daftarKerusakan: ['Cek kelistrikan'] }
+  });
+  assert.equal(c.status, 201);
+  const spkId = c.body.id;
+
+  // Non-admin attempting adminOverride: true is blocked
+  const clientAttempt = await api(`/spk/${spkId}/transition`, {
+    method: 'PATCH',
+    cookie: clientACookie,
+    body: { targetStatus: 'SELESAI', adminOverride: true, vendorId: vendorIBMId, catatan_admin: 'Bypass' }
+  });
+  assert.equal(clientAttempt.status, 400);
+
+  // ADMIN jumping PENGAJUAN -> SELESAI requires catatan_admin and vendorId
+  assert.equal((await api(`/spk/${spkId}/transition`, {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: { targetStatus: 'SELESAI', adminOverride: true, vendorId: vendorIBMId }
+  })).status, 400);
+
+  const jumpComplete = await api(`/spk/${spkId}/transition`, {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: {
+      targetStatus: 'SELESAI',
+      adminOverride: true,
+      vendorId: vendorIBMId,
+      catatan_admin: 'Data susulan perbaikan darurat'
+    }
+  });
+  assert.equal(jumpComplete.status, 200);
+  assert.equal(jumpComplete.body.status, 'SELESAI');
+  assert.ok(jumpComplete.body.nomorSPK);
+  assert.equal(jumpComplete.body.vendorId, vendorIBMId);
+  assert.equal(auditLogs.at(-1).aksi, 'ADMIN_STATUS_OVERRIDE');
+  assert.equal(auditLogs.at(-1).detail_perubahan.admin_full_override, true);
+
+  // ADMIN archives, then verifies normal transition still returns 403 without adminOverride
+  const archived = await api(`/spk/${spkId}/transition`, {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: { targetStatus: 'ARSIP', konfirmasi_serah_terima: true }
+  });
+  assert.equal(archived.status, 200);
+
+  assert.equal((await api(`/spk/${spkId}/transition`, {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: { targetStatus: 'SELESAI', catatan_admin: 'Tanpa flag override' }
+  })).status, 403);
+
+  // ADMIN reopens ARSIP -> DALAM_PERBAIKAN with adminOverride: true
+  const reopened = await api(`/spk/${spkId}/transition`, {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: {
+      targetStatus: 'DALAM_PERBAIKAN',
+      adminOverride: true,
+      catatan_admin: 'Perbaikan garansi ulang'
+    }
+  });
+  assert.equal(reopened.status, 200);
+  assert.equal(reopened.body.status, 'DALAM_PERBAIKAN');
+
+  // ADMIN rejects then reopens DITOLAK -> PENGAJUAN (clears alasan_penolakan)
+  const rejected = await api(`/spk/${spkId}/transition`, {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: {
+      targetStatus: 'DITOLAK',
+      adminOverride: true,
+      alasan_penolakan: 'Pengajuan duplikat',
+      catatan_admin: 'Koreksi status ke ditolak'
+    }
+  });
+  assert.equal(rejected.status, 200);
+  assert.equal(rejected.body.alasan_penolakan, 'Pengajuan duplikat');
+
+  const backToPending = await api(`/spk/${spkId}/transition`, {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: {
+      targetStatus: 'PENGAJUAN',
+      adminOverride: true,
+      catatan_admin: 'Dibuka kembali setelah klarifikasi'
+    }
+  });
+  assert.equal(backToPending.status, 200);
+  assert.equal(backToPending.body.status, 'PENGAJUAN');
+  assert.equal(backToPending.body.alasan_penolakan, null);
+});

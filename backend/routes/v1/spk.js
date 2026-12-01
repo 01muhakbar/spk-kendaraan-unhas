@@ -27,6 +27,22 @@ const SPK_INCLUDES = [
   { model: VendorMaster, as: 'vendor' }
 ];
 
+const VALID_SPK_STATUSES = [
+  'PENGAJUAN',
+  'SPK_TERBIT',
+  'DALAM_PERBAIKAN',
+  'SELESAI',
+  'ARSIP',
+  'DITOLAK'
+];
+
+const STATUS_REQUIRES_ISSUED_SPK = new Set([
+  'SPK_TERBIT',
+  'DALAM_PERBAIKAN',
+  'SELESAI',
+  'ARSIP'
+]);
+
 const TRANSITION_RULES = {
   'PENGAJUAN->SPK_TERBIT': {
     roles: ['ADMIN'],
@@ -790,13 +806,29 @@ router.put('/:id', authorizeRoles('ADMIN', 'CLIENT'), async (req, res) => {
   }
 });
 
-// PATCH /api/v1/spk/:id/transition — State Machine Alur Status SPK
+// PATCH /api/v1/spk/:id/transition — State Machine Alur Status SPK (+ Admin Full Status Override)
 router.patch('/:id/transition', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), async (req, res) => {
   try {
-    const { targetStatus, vendorId, alasan_penolakan, catatan_admin, tanggalPersetujuan, tanggalMasukBengkel, rincian_biaya, nota_url, foto_hasil_perbaikan, tabelPekerjaan, masaGaransi, konfirmasi_serah_terima, isManualEdit, nomorUrutInput } = req.body || {};
+    const {
+      targetStatus,
+      adminOverride,
+      vendorId,
+      alasan_penolakan,
+      catatan_admin,
+      tanggalPersetujuan,
+      tanggalMasukBengkel,
+      rincian_biaya,
+      nota_url,
+      foto_hasil_perbaikan,
+      tabelPekerjaan,
+      masaGaransi,
+      konfirmasi_serah_terima,
+      isManualEdit,
+      nomorUrutInput
+    } = req.body || {};
 
-    if (!targetStatus) {
-      return res.status(400).json({ message: 'targetStatus wajib diisi.', error: 'targetStatus wajib diisi.' });
+    if (!targetStatus || !VALID_SPK_STATUSES.includes(targetStatus)) {
+      return res.status(400).json({ message: 'targetStatus tidak valid atau wajib diisi.', error: 'targetStatus tidak valid atau wajib diisi.' });
     }
 
     const result = await sequelize.transaction(async (transaction) => {
@@ -808,26 +840,46 @@ router.patch('/:id/transition', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), asy
         return { status: 404, body: { error: 'SPK tidak ditemukan' } };
       }
 
-      if (spk.status === 'ARSIP') {
+      const isAdmin = req.user.role === 'ADMIN';
+      const allowAdminFullOverride = isAdmin && adminOverride === true;
+
+      if (spk.status === 'ARSIP' && !allowAdminFullOverride) {
         return {
           status: 403,
           body: { message: 'Data SPK sudah berstatus ARSIP dan terkunci permanen.', error: 'Data SPK sudah berstatus ARSIP dan terkunci permanen.' }
         };
       }
 
+      if (targetStatus === spk.status) {
+        return {
+          status: 400,
+          body: { message: `Status SPK sudah berada pada ${spk.status}.`, error: `Status SPK sudah berada pada ${spk.status}.` }
+        };
+      }
+
       const key = `${spk.status}->${targetStatus}`;
       const rule = TRANSITION_RULES[key];
-      if (!rule) {
+
+      if (!rule && !allowAdminFullOverride) {
         return {
           status: 400,
           body: { message: `Transisi status dari ${spk.status} ke ${targetStatus} tidak valid.`, error: `Transisi status dari ${spk.status} ke ${targetStatus} tidak valid.` }
         };
       }
 
-      if (!rule.roles.includes(req.user.role)) {
+      if (rule && !rule.roles.includes(req.user.role) && !allowAdminFullOverride) {
         return {
           status: 403,
           body: { message: `Akses ditolak: Role ${req.user.role} tidak diizinkan mengubah status ke ${targetStatus}.`, error: `Akses ditolak: Role ${req.user.role} tidak diizinkan mengubah status ke ${targetStatus}.` }
+        };
+      }
+
+      const trimmedAdminNote = (isAdmin && catatan_admin) ? String(catatan_admin).trim() : '';
+      const isNonLinearOverride = allowAdminFullOverride && (!rule || spk.status === 'ARSIP');
+      if (isNonLinearOverride && !trimmedAdminNote && !(targetStatus === 'DITOLAK' && alasan_penolakan && String(alasan_penolakan).trim())) {
+        return {
+          status: 400,
+          body: { error: 'Catatan Admin wajib diisi untuk perubahan status override atau membuka kembali arsip.' }
         };
       }
 
@@ -837,37 +889,44 @@ router.patch('/:id/transition', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), asy
         updated_by: req.user.id
       };
 
-      if (key === 'PENGAJUAN->SPK_TERBIT') {
+      if (STATUS_REQUIRES_ISSUED_SPK.has(targetStatus) && (key === 'PENGAJUAN->SPK_TERBIT' || allowAdminFullOverride)) {
         const chosenVendorId = vendorId || spk.vendorId;
         if (!chosenVendorId) {
-          return { status: 400, body: { error: 'Penetapan bengkel (vendorId) wajib diisi sebelum menerbitkan SPK.' } };
+          return { status: 400, body: { error: 'Penetapan bengkel (vendorId) wajib diisi sebelum menetapkan status ini.' } };
         }
-        const vendor = await VendorMaster.findByPk(chosenVendorId, { transaction });
-        if (!vendor) {
-          return { status: 404, body: { error: 'Bengkel tidak ditemukan di Master Bengkel.' } };
+        if (chosenVendorId !== spk.vendorId || !spk.nomorSPK) {
+          const vendor = await VendorMaster.findByPk(chosenVendorId, { transaction });
+          if (!vendor) {
+            return { status: 404, body: { error: 'Bengkel tidak ditemukan di Master Bengkel.' } };
+          }
+          updates.vendorId = chosenVendorId;
         }
+        if (!spk.nomorSPK) {
+          const numberInfo = await allocateSPKNumber(transaction, { isManualEdit, nomorUrutInput });
+          updates.nomorSPK = numberInfo.nomorSPK;
+          updates.nomorUrut = numberInfo.nomorUrut;
+          updates.tahun = numberInfo.tahun;
+          updates.approved_by = spk.approved_by || req.user.id;
+        }
+        if (tanggalPersetujuan || !spk.tanggalPersetujuan) {
+          updates.tanggalPersetujuan = tanggalPersetujuan || spk.tanggalPersetujuan || todayISO();
+        }
+      }
 
-        const numberInfo = spk.nomorSPK
-          ? { nomorSPK: spk.nomorSPK, nomorUrut: spk.nomorUrut, tahun: spk.tahun }
-          : await allocateSPKNumber(transaction, { isManualEdit, nomorUrutInput });
-
-        updates.vendorId = chosenVendorId;
-        updates.nomorSPK = numberInfo.nomorSPK;
-        updates.nomorUrut = numberInfo.nomorUrut;
-        updates.tahun = numberInfo.tahun;
-        updates.approved_by = req.user.id;
-        updates.tanggalPersetujuan = tanggalPersetujuan || spk.tanggalPersetujuan || todayISO();
-      } else if (key === 'PENGAJUAN->DITOLAK') {
-        if (!alasan_penolakan || String(alasan_penolakan).trim() === '') {
+      if (targetStatus === 'PENGAJUAN') {
+        updates.alasan_penolakan = null;
+      } else if (targetStatus === 'DITOLAK') {
+        const finalReason = (alasan_penolakan && String(alasan_penolakan).trim()) || trimmedAdminNote;
+        if (!finalReason) {
           return { status: 400, body: { error: 'Alasan penolakan wajib diisi.' } };
         }
-        updates.alasan_penolakan = String(alasan_penolakan).trim();
-      } else if (key === 'SPK_TERBIT->DALAM_PERBAIKAN') {
+        updates.alasan_penolakan = finalReason;
+      } else if (targetStatus === 'DALAM_PERBAIKAN') {
         if (req.user.role === 'VENDOR' && spk.vendorId !== req.user.bengkel_id) {
           return { status: 403, body: { message: 'Akses ditolak: Anda bukan bengkel yang ditugaskan pada SPK ini.', error: 'Akses ditolak: Anda bukan bengkel yang ditugaskan pada SPK ini.' } };
         }
         updates.tanggalMasukBengkel = tanggalMasukBengkel || spk.tanggalMasukBengkel || todayISO();
-      } else if (key === 'DALAM_PERBAIKAN->SELESAI') {
+      } else if (targetStatus === 'SELESAI') {
         if (req.user.role === 'VENDOR' && spk.vendorId !== req.user.bengkel_id) {
           return { status: 403, body: { message: 'Akses ditolak: Anda bukan bengkel yang ditugaskan pada SPK ini.', error: 'Akses ditolak: Anda bukan bengkel yang ditugaskan pada SPK ini.' } };
         }
@@ -875,14 +934,14 @@ router.patch('/:id/transition', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), asy
         const finalNota = nota_url || spk.nota_url;
         const finalBiaya = rincian_biaya !== undefined ? rincian_biaya : spk.rincian_biaya;
         const hasBiaya = finalBiaya && (Array.isArray(finalBiaya) ? finalBiaya.length > 0 : Object.keys(finalBiaya).length > 0);
-        const hasAdminOverrideNote = req.user.role === 'ADMIN' && catatan_admin && String(catatan_admin).trim() !== '';
+        const hasAdminOverrideNote = isAdmin && trimmedAdminNote !== '';
 
         if (!hasAdminOverrideNote) {
           if (!finalFotoHasil || String(finalFotoHasil).trim() === '') {
-            return { status: 400, body: { error: req.user.role === 'ADMIN' ? 'Unggah foto hasil perbaikan atau isi catatan penyelesaian Admin.' : 'Foto hasil perbaikan wajib diunggah sebelum menyelesaikan SPK.' } };
+            return { status: 400, body: { error: isAdmin ? 'Unggah foto hasil perbaikan atau isi catatan penyelesaian Admin.' : 'Foto hasil perbaikan wajib diunggah sebelum menyelesaikan SPK.' } };
           }
           if ((!finalNota || String(finalNota).trim() === '') && !hasBiaya) {
-            return { status: 400, body: { error: req.user.role === 'ADMIN' ? 'Isi rincian biaya/nota atau lengkapi catatan penyelesaian Admin.' : 'Rincian biaya atau foto/dokumen nota perbaikan wajib diisi.' } };
+            return { status: 400, body: { error: isAdmin ? 'Isi rincian biaya/nota atau lengkapi catatan penyelesaian Admin.' : 'Rincian biaya atau foto/dokumen nota perbaikan wajib diisi.' } };
           }
         }
 
@@ -895,17 +954,27 @@ router.patch('/:id/transition', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), asy
         if (finalBiaya !== undefined) updates.rincian_biaya = finalBiaya;
         if (tabelPekerjaan !== undefined) updates.tabelPekerjaan = tabelPekerjaan;
         if (masaGaransi !== undefined) updates.masaGaransi = masaGaransi;
-      } else if (key === 'SELESAI->ARSIP') {
-        if (konfirmasi_serah_terima !== true) {
+        if (!spk.tanggalMasukBengkel) {
+          updates.tanggalMasukBengkel = tanggalMasukBengkel || todayISO();
+        }
+      } else if (targetStatus === 'ARSIP') {
+        if (konfirmasi_serah_terima !== true && !allowAdminFullOverride) {
           return { status: 400, body: { error: 'Konfirmasi serah terima sopir/pengguna wajib dicentang sebelum mengarsipkan SPK.' } };
+        }
+        if (!spk.tanggalMasukBengkel) {
+          updates.tanggalMasukBengkel = tanggalMasukBengkel || todayISO();
         }
       }
 
       await spk.update(updates, { transaction });
 
+      const auditAction = isNonLinearOverride
+        ? 'ADMIN_STATUS_OVERRIDE'
+        : (rule?.aksi || 'ADMIN_STATUS_OVERRIDE');
+
       await logAudit({
         userId: req.user.id,
-        aksi: rule.aksi,
+        aksi: auditAction,
         entitas: 'SPK',
         entitasId: spk.id,
         detailPerubahan: {
@@ -914,8 +983,9 @@ router.patch('/:id/transition', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), asy
           nomorSPK: updates.nomorSPK || spk.nomorSPK || null,
           vendorId: updates.vendorId || spk.vendorId || null,
           alasan_penolakan: updates.alasan_penolakan || null,
-          executed_by_admin: req.user.role === 'ADMIN' && ['START_REPAIR', 'FINISH_REPAIR'].includes(rule.aksi),
-          catatan_admin: (req.user.role === 'ADMIN' && catatan_admin) ? String(catatan_admin).trim() : null
+          executed_by_admin: isAdmin && (isNonLinearOverride || ['START_REPAIR', 'FINISH_REPAIR'].includes(auditAction)),
+          admin_full_override: Boolean(allowAdminFullOverride),
+          catatan_admin: trimmedAdminNote || null
         },
         ipAddress: getClientIp(req),
         transaction

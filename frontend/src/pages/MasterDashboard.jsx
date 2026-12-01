@@ -35,7 +35,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
   const isClient = user?.role === 'CLIENT';
 
   const [activeTab, setActiveTab] = useState('spk');
-  const [transitionState, setTransitionState] = useState({ spk: null, targetStatus: null });
+  const [transitionState, setTransitionState] = useState({ spk: null, targetStatus: null, adminFullMode: false });
   const [liveConnected, setLiveConnected] = useState(false);
   const [liveNotice, setLiveNotice] = useState('');
   
@@ -1172,10 +1172,20 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                                   {isAdmin && spk.status === 'SELESAI' && (
                                     <button
                                       type="button"
-                                      onClick={() => setTransitionState({ spk, targetStatus: 'ARSIP' })}
+                                      onClick={() => setTransitionState({ spk, targetStatus: 'ARSIP', adminFullMode: false })}
                                       className="bg-purple-600 hover:bg-purple-700 text-white text-[11px] font-semibold px-2 py-0.5 rounded"
                                     >
                                       Arsipkan
+                                    </button>
+                                  )}
+                                  {isAdmin && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setTransitionState({ spk, targetStatus: spk.status, adminFullMode: true })}
+                                      className="bg-slate-700 hover:bg-slate-800 text-white text-[11px] font-semibold px-2 py-0.5 rounded"
+                                      title="Kelola semua status SPK (Admin Full Control)"
+                                    >
+                                      Kelola Status
                                     </button>
                                   )}
                                 </div>
@@ -1680,11 +1690,12 @@ const MasterDashboard = ({ onSettingsSaved }) => {
         <SpkTransitionModal
           spk={transitionState.spk}
           targetStatus={transitionState.targetStatus}
+          adminFullMode={Boolean(transitionState.adminFullMode)}
           vendors={vendors}
-          onClose={() => setTransitionState({ spk: null, targetStatus: null })}
+          onClose={() => setTransitionState({ spk: null, targetStatus: null, adminFullMode: false })}
           onSuccess={(updatedSpk) => {
             setSpks((prev) => prev.map((item) => (item.id === updatedSpk.id ? updatedSpk : item)));
-            setTransitionState({ spk: null, targetStatus: null });
+            setTransitionState({ spk: null, targetStatus: null, adminFullMode: false });
             setSuccessMsg(`Status SPK berhasil diubah menjadi ${updatedSpk.status}.`);
             setTimeout(() => setSuccessMsg(''), 5000);
           }}

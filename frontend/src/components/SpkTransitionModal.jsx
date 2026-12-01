@@ -2,15 +2,37 @@ import { useState } from 'react';
 import axios from 'axios';
 import { API, useAuth } from '../context/AuthContext';
 
-const SpkTransitionModal = ({ spk, targetStatus, vendors = [], onClose, onSuccess }) => {
+const ALL_STATUS_OPTIONS = [
+  { value: 'PENGAJUAN', label: 'PENGAJUAN — Menunggu Verifikasi' },
+  { value: 'SPK_TERBIT', label: 'SPK_TERBIT — Disetujui / Terbit Surat' },
+  { value: 'DALAM_PERBAIKAN', label: 'DALAM_PERBAIKAN — Sedang Dikerjakan Bengkel' },
+  { value: 'SELESAI', label: 'SELESAI — Perbaikan Selesai' },
+  { value: 'ARSIP', label: 'ARSIP — Selesai & Terkunci' },
+  { value: 'DITOLAK', label: 'DITOLAK — Pengajuan Ditolak' }
+];
+
+const STATUS_REQUIRES_VENDOR = new Set(['SPK_TERBIT', 'DALAM_PERBAIKAN', 'SELESAI', 'ARSIP']);
+
+const SEQUENTIAL_NEXT = new Set([
+  'PENGAJUAN->SPK_TERBIT',
+  'PENGAJUAN->DITOLAK',
+  'SPK_TERBIT->DALAM_PERBAIKAN',
+  'DALAM_PERBAIKAN->SELESAI',
+  'SELESAI->ARSIP'
+]);
+
+/** Modal handling standard role transitions as well as Admin Full Status Override. */
+const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors = [], onClose, onSuccess }) => {
   const { user } = useAuth();
   const isAdmin = user?.role === 'ADMIN';
+  const isFullControl = isAdmin && adminFullMode;
 
+  const [selectedStatus, setSelectedStatus] = useState(targetStatus || spk?.status || 'PENGAJUAN');
   const [vendorId, setVendorId] = useState(spk?.vendorId || '');
-  const [tanggalPersetujuan, setTanggalPersetujuan] = useState(new Date().toISOString().slice(0, 10));
-  const [alasanPenolakan, setAlasanPenolakan] = useState('');
+  const [tanggalPersetujuan, setTanggalPersetujuan] = useState(spk?.tanggalPersetujuan || new Date().toISOString().slice(0, 10));
+  const [alasanPenolakan, setAlasanPenolakan] = useState(spk?.alasan_penolakan || '');
   const [catatanAdmin, setCatatanAdmin] = useState('');
-  const [tanggalMasukBengkel, setTanggalMasukBengkel] = useState(new Date().toISOString().slice(0, 10));
+  const [tanggalMasukBengkel, setTanggalMasukBengkel] = useState(spk?.tanggalMasukBengkel || new Date().toISOString().slice(0, 10));
   const [masaGaransi, setMasaGaransi] = useState(spk?.masaGaransi || '');
   const [fotoHasil, setFotoHasil] = useState(spk?.foto_hasil_perbaikan || '');
   const [notaUrl, setNotaUrl] = useState(spk?.nota_url || '');
@@ -23,6 +45,15 @@ const SpkTransitionModal = ({ spk, targetStatus, vendors = [], onClose, onSucces
   const [error, setError] = useState('');
 
   if (!spk || !targetStatus) return null;
+
+  const effectiveTarget = isFullControl ? selectedStatus : targetStatus;
+  const isNonLinear = isFullControl && (
+    spk.status === 'ARSIP' ||
+    !SEQUENTIAL_NEXT.has(`${spk.status}->${effectiveTarget}`)
+  );
+  const needsVendorSelection =
+    effectiveTarget === 'SPK_TERBIT' ||
+    (isFullControl && STATUS_REQUIRES_VENDOR.has(effectiveTarget));
 
   const uploadEvidence = async (file, type, setter) => {
     if (!file) return;
@@ -42,29 +73,40 @@ const SpkTransitionModal = ({ spk, targetStatus, vendors = [], onClose, onSucces
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (effectiveTarget === spk.status) {
+      setError(`Status SPK sudah berada pada ${spk.status}. Pilih status tujuan yang berbeda.`);
+      return;
+    }
     setError('');
     setSubmitting(true);
     try {
-      const payload = { targetStatus };
+      const payload = {
+        targetStatus: effectiveTarget,
+        ...(isFullControl ? { adminOverride: true } : {})
+      };
 
-      if (targetStatus === 'SPK_TERBIT') {
-        payload.vendorId = vendorId;
-        payload.tanggalPersetujuan = tanggalPersetujuan;
-      } else if (targetStatus === 'DITOLAK') {
+      if (needsVendorSelection) {
+        if (vendorId) payload.vendorId = vendorId;
+        if (tanggalPersetujuan) payload.tanggalPersetujuan = tanggalPersetujuan;
+      }
+
+      if (effectiveTarget === 'DITOLAK') {
         payload.alasan_penolakan = alasanPenolakan;
-      } else if (targetStatus === 'DALAM_PERBAIKAN') {
+      } else if (effectiveTarget === 'DALAM_PERBAIKAN') {
         payload.tanggalMasukBengkel = tanggalMasukBengkel;
-        if (isAdmin && catatanAdmin.trim()) payload.catatan_admin = catatanAdmin.trim();
-      } else if (targetStatus === 'SELESAI') {
+      } else if (effectiveTarget === 'SELESAI') {
         payload.foto_hasil_perbaikan = fotoHasil;
         payload.nota_url = notaUrl;
         payload.masaGaransi = masaGaransi;
-        if (isAdmin && catatanAdmin.trim()) payload.catatan_admin = catatanAdmin.trim();
         if (totalBiaya) {
           payload.rincian_biaya = [{ keterangan: keteranganBiaya || 'Total Perbaikan', biaya: Number(totalBiaya) }];
         }
-      } else if (targetStatus === 'ARSIP') {
-        payload.konfirmasi_serah_terima = konfirmasiSerahTerima;
+      } else if (effectiveTarget === 'ARSIP') {
+        payload.konfirmasi_serah_terima = isFullControl ? true : konfirmasiSerahTerima;
+      }
+
+      if (isAdmin && catatanAdmin.trim()) {
+        payload.catatan_admin = catatanAdmin.trim();
       }
 
       const { data } = await axios.patch(`${API}/spk/${spk.id}/transition`, payload);
@@ -81,7 +123,11 @@ const SpkTransitionModal = ({ spk, targetStatus, vendors = [], onClose, onSucces
       <div className="bg-white rounded-xl w-full max-w-lg p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
         <div className="flex justify-between items-center pb-3 border-b mb-4">
           <h3 className="text-lg font-bold text-gray-800">
-            Ubah Status SPK → <span className="text-blue-700">{targetStatus}</span>
+            {isFullControl ? (
+              <>Kelola Status SPK (Full Control)</>
+            ) : (
+              <>Ubah Status SPK → <span className="text-blue-700">{effectiveTarget}</span></>
+            )}
           </h3>
           <button type="button" onClick={onClose} className="text-gray-400 hover:text-gray-700 font-bold text-lg">✕</button>
         </div>
@@ -90,10 +136,16 @@ const SpkTransitionModal = ({ spk, targetStatus, vendors = [], onClose, onSucces
           Kendaraan: <strong>{spk.vehicle?.nomor_polisi || '-'}</strong> • Status saat ini: <strong>{spk.status}</strong>
         </p>
 
-        {isAdmin && ['DALAM_PERBAIKAN', 'SELESAI'].includes(targetStatus) && (
-          <div className="bg-blue-50 border-l-4 border-blue-600 text-blue-800 p-3 rounded text-xs mb-4">
-            <strong>Mode Admin Operational Override:</strong> Anda mengelola status perbaikan mewakili bengkel rekanan. Aktivitas ini dicatat ke Audit Log.
+        {isFullControl ? (
+          <div className="bg-slate-50 border-l-4 border-slate-700 text-slate-800 p-3 rounded text-xs mb-4">
+            <strong>Mode Admin Full Status Control:</strong> Admin dapat mengubah ke status mana pun (maju, loncat tahap, revisi mundur, atau buka kembali arsip/ditolak). Semua perubahan dicatat ke Audit Log dan tersinkron real-time.
           </div>
+        ) : (
+          isAdmin && ['DALAM_PERBAIKAN', 'SELESAI'].includes(effectiveTarget) && (
+            <div className="bg-blue-50 border-l-4 border-blue-600 text-blue-800 p-3 rounded text-xs mb-4">
+              <strong>Mode Admin Operational Override:</strong> Anda mengelola status perbaikan mewakili bengkel rekanan. Aktivitas ini dicatat ke Audit Log.
+            </div>
+          )
         )}
 
         {error && (
@@ -103,12 +155,33 @@ const SpkTransitionModal = ({ spk, targetStatus, vendors = [], onClose, onSucces
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          {targetStatus === 'SPK_TERBIT' && (
+          {isFullControl && (
+            <div>
+              <label className="block text-xs font-semibold text-gray-700 mb-1">Pilih Target Status SPK *</label>
+              <select
+                required
+                value={selectedStatus}
+                onChange={(e) => {
+                  setSelectedStatus(e.target.value);
+                  setError('');
+                }}
+                className="w-full p-2.5 border border-gray-300 rounded-lg text-sm font-medium bg-white"
+              >
+                {ALL_STATUS_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {needsVendorSelection && (
             <>
               <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">Tetapkan Bengkel Rekanan *</label>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">
+                  Bengkel Rekanan {(!spk.vendorId || effectiveTarget === 'SPK_TERBIT') ? '*' : '(Opsional ubah bengkel)'}
+                </label>
                 <select
-                  required
+                  required={!spk.vendorId || effectiveTarget === 'SPK_TERBIT'}
                   value={vendorId}
                   onChange={(e) => setVendorId(e.target.value)}
                   className="w-full p-2.5 border border-gray-300 rounded-lg text-sm"
@@ -119,23 +192,27 @@ const SpkTransitionModal = ({ spk, targetStatus, vendors = [], onClose, onSucces
                   ))}
                 </select>
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">Tanggal Persetujuan *</label>
-                <input
-                  type="date"
-                  required
-                  value={tanggalPersetujuan}
-                  onChange={(e) => setTanggalPersetujuan(e.target.value)}
-                  className="w-full p-2.5 border border-gray-300 rounded-lg text-sm"
-                />
-              </div>
-              <p className="text-xs text-blue-700 bg-blue-50 p-2.5 rounded">
-                Nomor SPK resmi akan digenerate otomatis oleh server saat disetujui.
-              </p>
+              {(!spk.nomorSPK || effectiveTarget === 'SPK_TERBIT') && (
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">Tanggal Persetujuan *</label>
+                  <input
+                    type="date"
+                    required
+                    value={tanggalPersetujuan}
+                    onChange={(e) => setTanggalPersetujuan(e.target.value)}
+                    className="w-full p-2.5 border border-gray-300 rounded-lg text-sm"
+                  />
+                </div>
+              )}
+              {!spk.nomorSPK && (
+                <p className="text-xs text-blue-700 bg-blue-50 p-2.5 rounded">
+                  Nomor SPK resmi akan digenerate otomatis oleh server saat status diaktifkan.
+                </p>
+              )}
             </>
           )}
 
-          {targetStatus === 'DITOLAK' && (
+          {effectiveTarget === 'DITOLAK' && (
             <div>
               <label className="block text-xs font-semibold text-gray-700 mb-1">Alasan Penolakan *</label>
               <textarea
@@ -149,34 +226,20 @@ const SpkTransitionModal = ({ spk, targetStatus, vendors = [], onClose, onSucces
             </div>
           )}
 
-          {targetStatus === 'DALAM_PERBAIKAN' && (
-            <>
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">Tanggal Kendaraan Masuk Bengkel *</label>
-                <input
-                  type="date"
-                  required
-                  value={tanggalMasukBengkel}
-                  onChange={(e) => setTanggalMasukBengkel(e.target.value)}
-                  className="w-full p-2.5 border border-gray-300 rounded-lg text-sm"
-                />
-              </div>
-              {isAdmin && (
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">Catatan Admin (Opsional)</label>
-                  <input
-                    type="text"
-                    value={catatanAdmin}
-                    onChange={(e) => setCatatanAdmin(e.target.value)}
-                    placeholder="Contoh: Dikonfirmasi via telepon dengan bengkel"
-                    className="w-full p-2.5 border border-gray-300 rounded-lg text-sm"
-                  />
-                </div>
-              )}
-            </>
+          {effectiveTarget === 'DALAM_PERBAIKAN' && (
+            <div>
+              <label className="block text-xs font-semibold text-gray-700 mb-1">Tanggal Kendaraan Masuk Bengkel *</label>
+              <input
+                type="date"
+                required
+                value={tanggalMasukBengkel}
+                onChange={(e) => setTanggalMasukBengkel(e.target.value)}
+                className="w-full p-2.5 border border-gray-300 rounded-lg text-sm"
+              />
+            </div>
           )}
 
-          {targetStatus === 'SELESAI' && (
+          {effectiveTarget === 'SELESAI' && (
             <>
               <div>
                 <label className="block text-xs font-semibold text-gray-700 mb-1">
@@ -205,21 +268,6 @@ const SpkTransitionModal = ({ spk, targetStatus, vendors = [], onClose, onSucces
                 {uploadingField === 'nota' && <p className="text-xs text-blue-600 mt-1">Mengunggah nota...</p>}
                 {notaUrl && <p className="text-xs text-green-700 mt-1 break-all">Nota tersimpan: {notaUrl}</p>}
               </div>
-
-              {isAdmin && (
-                <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">
-                    Catatan Penyelesaian Admin (Wajib jika foto/nota belum diunggah)
-                  </label>
-                  <input
-                    type="text"
-                    value={catatanAdmin}
-                    onChange={(e) => setCatatanAdmin(e.target.value)}
-                    placeholder="Contoh: Nota fisik telah diterima bagian RT"
-                    className="w-full p-2 border border-gray-300 rounded-lg text-sm"
-                  />
-                </div>
-              )}
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -257,7 +305,7 @@ const SpkTransitionModal = ({ spk, targetStatus, vendors = [], onClose, onSucces
             </>
           )}
 
-          {targetStatus === 'ARSIP' && (
+          {effectiveTarget === 'ARSIP' && !isFullControl && (
             <label className="flex items-start gap-2.5 p-3 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-900 cursor-pointer">
               <input
                 type="checkbox"
@@ -271,13 +319,37 @@ const SpkTransitionModal = ({ spk, targetStatus, vendors = [], onClose, onSucces
             </label>
           )}
 
+          {isAdmin && (isFullControl || ['DALAM_PERBAIKAN', 'SELESAI'].includes(effectiveTarget)) && (
+            <div>
+              <label className="block text-xs font-semibold text-gray-700 mb-1">
+                {isNonLinear && effectiveTarget !== 'DITOLAK'
+                  ? 'Catatan / Alasan Override Admin *'
+                  : effectiveTarget === 'SELESAI'
+                  ? 'Catatan Penyelesaian Admin (Wajib jika foto/nota belum diunggah)'
+                  : 'Catatan Admin (Opsional)'}
+              </label>
+              <input
+                type="text"
+                required={Boolean(isNonLinear && effectiveTarget !== 'DITOLAK')}
+                value={catatanAdmin}
+                onChange={(e) => setCatatanAdmin(e.target.value)}
+                placeholder={
+                  isNonLinear
+                    ? 'Contoh: Koreksi status atau penyesuaian alur administrasi'
+                    : 'Contoh: Dikonfirmasi / diterima bagian RT'
+                }
+                className="w-full p-2.5 border border-gray-300 rounded-lg text-sm"
+              />
+            </div>
+          )}
+
           <div className="flex justify-end gap-2 pt-3 border-t">
             <button type="button" onClick={onClose} className="px-4 py-2 text-sm rounded-lg bg-gray-100 hover:bg-gray-200 font-medium">
               Batal
             </button>
             <button
               type="submit"
-              disabled={submitting || Boolean(uploadingField)}
+              disabled={submitting || Boolean(uploadingField) || effectiveTarget === spk.status}
               className="px-5 py-2 text-sm rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-semibold disabled:opacity-60"
             >
               {submitting ? 'Memproses...' : 'Simpan Status'}
