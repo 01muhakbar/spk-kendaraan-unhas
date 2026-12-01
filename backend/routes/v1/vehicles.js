@@ -1,20 +1,23 @@
 const express = require('express');
 const router = express.Router();
 const vehicleController = require('../../controllers/vehicleController');
+const { authenticate, authorizeRoles } = require('../../middleware/auth');
 
-// GET all vehicles with search filter
-router.get('/', vehicleController.getVehicles);
+router.use(authenticate);
 
-// POST bulk import vehicles
-router.post('/bulk', vehicleController.bulkImportVehicles);
+// GET all vehicles with search filter (CLIENT terikat hanya melihat kendaraannya)
+router.get('/', authorizeRoles('ADMIN', 'CLIENT'), vehicleController.getVehicles);
 
-// POST new vehicle
-router.post('/', vehicleController.createVehicle);
+// POST bulk import vehicles (ADMIN only)
+router.post('/bulk', authorizeRoles('ADMIN'), vehicleController.bulkImportVehicles);
 
-// PUT update vehicle
-router.put('/:id', vehicleController.updateVehicle);
+// POST new vehicle (ADMIN only)
+router.post('/', authorizeRoles('ADMIN'), vehicleController.createVehicle);
 
-// DELETE vehicle
-router.delete('/:id', vehicleController.deleteVehicle);
+// PUT update vehicle (ADMIN only)
+router.put('/:id', authorizeRoles('ADMIN'), vehicleController.updateVehicle);
+
+// DELETE vehicle (ADMIN only)
+router.delete('/:id', authorizeRoles('ADMIN'), vehicleController.deleteVehicle);
 
 module.exports = router;

@@ -2,6 +2,9 @@ const express = require('express');
 const router = express.Router();
 const { Vehicle, RiwayatLegalitas } = require('../../models');
 const { Op } = require('sequelize');
+const { authenticate, authorizeRoles } = require('../../middleware/auth');
+
+router.use(authenticate, authorizeRoles('ADMIN'));
 
 // GET /api/v1/analytics/budget-proyeksi
 router.get('/budget-proyeksi', async (req, res) => {

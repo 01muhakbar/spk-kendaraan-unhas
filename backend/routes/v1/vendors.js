@@ -1,11 +1,15 @@
 const express = require('express');
 const router = express.Router();
 const VendorMaster = require('../../models/VendorMaster');
+const { authenticate, authorizeRoles } = require('../../middleware/auth');
 
-// GET all vendors
-router.get('/', async (req, res) => {
+router.use(authenticate);
+
+// GET all vendors (VENDOR hanya melihat datanya sendiri)
+router.get('/', authorizeRoles('ADMIN', 'VENDOR'), async (req, res) => {
   try {
-    const vendors = await VendorMaster.findAll();
+    const where = req.user.role === 'VENDOR' ? { id: req.user.bengkel_id } : {};
+    const vendors = await VendorMaster.findAll({ where });
     res.json(vendors);
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -13,7 +17,7 @@ router.get('/', async (req, res) => {
 });
 
 // POST new vendor
-router.post('/', async (req, res) => {
+router.post('/', authorizeRoles('ADMIN'), async (req, res) => {
   try {
     const newVendor = await VendorMaster.create(req.body);
     res.status(201).json(newVendor);
@@ -23,7 +27,7 @@ router.post('/', async (req, res) => {
 });
 
 // PUT update vendor
-router.put('/:id', async (req, res) => {
+router.put('/:id', authorizeRoles('ADMIN'), async (req, res) => {
   try {
     const [updated] = await VendorMaster.update(req.body, { where: { id: req.params.id } });
     if (updated) {
@@ -37,7 +41,7 @@ router.put('/:id', async (req, res) => {
 });
 
 // DELETE vendor
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', authorizeRoles('ADMIN'), async (req, res) => {
   try {
     const deleted = await VendorMaster.destroy({ where: { id: req.params.id } });
     if (deleted) {

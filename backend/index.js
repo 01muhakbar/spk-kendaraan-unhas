@@ -3,29 +3,48 @@ require('./services/pdfkitFontResolver');
 
 const express = require('express');
 const cors = require('cors');
+const cookieParser = require('cookie-parser');
+const fs = require('fs');
 const path = require('path');
 // (Hapus import awal syncDatabase yang rusak di Vercel)
 
 // Import rute v1
+const authRoutes = require('./routes/v1/auth');
+const adminUsersRoutes = require('./routes/v1/adminUsers');
 const vehicleRoutes = require('./routes/v1/vehicles');
 const signatoryRoutes = require('./routes/v1/signatories');
 const vendorRoutes = require('./routes/v1/vendors');
 const spkRoutes = require('./routes/v1/spk');
 const settingsRoutes = require('./routes/v1/settings');
 const legalitasRoutes = require('./routes/v1/legalitas');
+const { authenticate, authorizeRoles } = require('./middleware/auth');
 
 // Setup Cron Jobs
 require('./cron/legalitasCron');
 
 const app = express();
+app.set('trust proxy', 1);
 
-app.use(cors());
+const allowedOrigins = (process.env.CORS_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173')
+  .split(',')
+  .map(o => o.trim())
+  .filter(Boolean);
+
+app.use(cors({
+  origin: (origin, callback) => {
+    if (!origin || process.env.NODE_ENV === 'production' || allowedOrigins.includes(origin)) {
+      return callback(null, true);
+    }
+    return callback(new Error('Not allowed by CORS'));
+  },
+  credentials: true
+}));
+app.use(cookieParser());
 app.use(express.json());
 
-// Public folder untuk uploads
-app.use('/uploads', express.static(path.join(__dirname, 'public/uploads')));
-
 // API Routes v1
+app.use('/api/v1/auth', authRoutes);
+app.use('/api/v1/admin/users', adminUsersRoutes);
 app.use('/api/v1/vehicles', vehicleRoutes);
 app.use('/api/v1/signatories', signatoryRoutes);
 app.use('/api/v1/vendors', vendorRoutes);
@@ -34,15 +53,16 @@ app.use('/api/v1/settings', settingsRoutes);
 app.use('/api/v1/legalitas', legalitasRoutes);
 app.use('/api/v1/analytics', require('./routes/v1/analytics'));
 
-// Endpoint khusus untuk Sinkronisasi Database di Production
-// Membantu membuat tabel yang kurang tanpa perlu CLI
-app.get('/api/v1/force-sync', async (req, res) => {
+// Endpoint khusus untuk Sinkronisasi Database di Production (Eksklusif ADMIN)
+app.get('/api/v1/force-sync', authenticate, authorizeRoles('ADMIN'), async (req, res) => {
   try {
     // Muat langsung tanpa melalui models/index.js (Vercel workaround)
     require('./models/SystemSetting');
     require('./models/Vehicle');
     require('./models/VendorMaster');
     require('./models/Signatory');
+    require('./models/User');
+    require('./models/AuditLog');
     require('./models/SPK');
     require('./models/RiwayatLegalitas');
     const sequelize = require('./config/database');
@@ -65,7 +85,7 @@ app.get('/api/v1/force-sync', async (req, res) => {
   }
 });
 
-app.get('/api/v1/db-indexes', async (req, res) => {
+app.get('/api/v1/db-indexes', authenticate, authorizeRoles('ADMIN'), async (req, res) => {
   try {
     const sequelize = require('./config/database');
     const [results] = await sequelize.query('SHOW INDEX FROM master_vehicles');
@@ -75,7 +95,7 @@ app.get('/api/v1/db-indexes', async (req, res) => {
   }
 });
 
-app.get('/api/v1/debug', (req, res) => {
+app.get('/api/v1/debug', authenticate, authorizeRoles('ADMIN'), (req, res) => {
   try {
     const SystemSetting = require('./models/SystemSetting');
     res.json({
@@ -92,16 +112,22 @@ app.get('/api/v1/debug', (req, res) => {
 });
 const PORT = process.env.PORT || 5000;
 
-if (process.env.NODE_ENV !== 'production') {
+// Sajikan build frontend (dist) untuk deployment Node.js tunggal (seperti Hostinger / VPS)
+const frontendDistPath = path.resolve(__dirname, '../frontend/dist');
+if (!process.env.VERCEL && fs.existsSync(frontendDistPath)) {
+  app.use(express.static(frontendDistPath));
+  app.get(/^(?!\/api(?:\/|$)).*/, (req, res) => {
+    res.sendFile(path.join(frontendDistPath, 'index.html'));
+  });
+}
+
+if (!process.env.VERCEL && (require.main === module || typeof PhusionPassenger !== 'undefined')) {
   app.listen(PORT, async (err) => {
     if (err) {
       console.error(`Gagal memulai server di port ${PORT}:`, err.message);
       process.exit(1);
     }
     console.log(`Server is running on port ${PORT}`);
-    // In development, we can automatically sync database (with force:false or true)
-    // Warning: doing sync() in production can be dangerous
-    // await syncDatabase(); // Dipanggil lewat seed.js saja
   });
 }
 

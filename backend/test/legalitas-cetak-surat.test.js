@@ -7,11 +7,13 @@ const sequelize = new Sequelize('test', 'test', 'test', { dialect: 'mysql', logg
 const databasePath = require.resolve('../config/database');
 require.cache[databasePath] = { id: databasePath, filename: databasePath, loaded: true, exports: sequelize };
 process.env.NODE_ENV = 'production';
+process.env.JWT_SECRET = 'test-rbac-jwt-secret-key-2026';
 
-const { Vehicle, Signatory, SystemSetting } = require('../models');
+const { Vehicle, Signatory, SystemSetting, User } = require('../models');
+const { signAccessToken } = require('../middleware/auth');
 const app = require('../index');
 
-let server, base;
+let server, base, adminCookie;
 
 before(async () => {
   server = app.listen(0, '127.0.0.1');
@@ -27,12 +29,21 @@ after(async () => {
 
 beforeEach(() => {
   mock.restoreAll();
+  const adminUser = {
+    id: 'admin-legalitas-id',
+    nama_lengkap: 'Admin Legalitas',
+    email: 'admin.legal@test.local',
+    role: 'ADMIN',
+    status_akun: 'ACTIVE'
+  };
+  adminCookie = `access_token=${signAccessToken(adminUser)}`;
+  mock.method(User, 'findByPk', async (id) => (id === adminUser.id ? adminUser : null));
 });
 
 test('POST /legalitas/cetak-surat returns 400 if required parameters are missing', async () => {
   const res = await fetch(`${base}/legalitas/cetak-surat`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
     body: JSON.stringify({ vehicleId: 'v-1' })
   });
 
@@ -47,7 +58,7 @@ test('POST /legalitas/cetak-surat returns 404 if vehicle is not found', async ()
 
   const res = await fetch(`${base}/legalitas/cetak-surat`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
     body: JSON.stringify({
       vehicleId: 'v-404',
       pemberiKuasaId: 'p-1',
@@ -102,7 +113,7 @@ test('POST /legalitas/cetak-surat successfully returns PDF binary with correct h
 
   const res = await fetch(`${base}/legalitas/cetak-surat`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
     body: JSON.stringify({
       vehicleId: 'v-100',
       pemberiKuasaId: 'p-1',
@@ -127,7 +138,7 @@ test('POST /legalitas/cetak-surat successfully returns PDF binary with correct h
 test('POST /legalitas/cetak-surat returns 400 if penerimaKuasaId is missing', async () => {
   const res = await fetch(`${base}/legalitas/cetak-surat`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
     body: JSON.stringify({
       vehicleId: 'v-100',
       pemberiKuasaId: 'p-1',
@@ -212,7 +223,7 @@ test('POST /legalitas/cetak-surat accepts explicit jumlahRoda parameter', async 
 
   const res = await fetch(`${base}/legalitas/cetak-surat`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
     body: JSON.stringify({
       vehicleId: 'v-200',
       pemberiKuasaId: 'p-1',

@@ -1,0 +1,322 @@
+const { test, before, after, beforeEach, mock } = require('node:test');
+const assert = require('node:assert/strict');
+const { once } = require('node:events');
+const { randomUUID } = require('node:crypto');
+const bcrypt = require('bcryptjs');
+const { Sequelize } = require('sequelize');
+
+const sequelize = new Sequelize('test', 'test', 'test', { dialect: 'mysql', logging: false });
+const databasePath = require.resolve('../config/database');
+require.cache[databasePath] = { id: databasePath, filename: databasePath, loaded: true, exports: sequelize };
+
+process.env.NODE_ENV = 'production';
+process.env.JWT_SECRET = 'test-rbac-jwt-secret-key-2026';
+
+const models = require('../models');
+const app = require('../index');
+
+let server;
+let base;
+let usersStore;
+let auditLogsStore;
+let vehiclesStore;
+let vendorsStore;
+
+const makeUserRecord = (raw) => {
+  const record = { ...raw };
+  return Object.assign(record, {
+    async update(values) {
+      Object.assign(record, values, { updated_at: new Date() });
+      usersStore.set(record.id, record);
+      return record;
+    }
+  });
+};
+
+before(async () => {
+  server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  base = `http://127.0.0.1:${server.address().port}/api/v1`;
+});
+
+after(async () => {
+  mock.restoreAll();
+  await new Promise((resolve) => server.close(resolve));
+  await sequelize.close();
+});
+
+beforeEach(async () => {
+  mock.restoreAll();
+  usersStore = new Map();
+  auditLogsStore = [];
+  vehiclesStore = new Map();
+  vendorsStore = new Map();
+
+  const vehicleId = randomUUID();
+  vehiclesStore.set(vehicleId, { id: vehicleId, nomor_polisi: 'DD 1234 AH', merek_type: 'Toyota Innova' });
+
+  const vendorId = randomUUID();
+  vendorsStore.set(vendorId, { id: vendorId, nama_bengkel: 'PT Inovasi Benua Maritim' });
+
+  const adminId = randomUUID();
+  const adminHash = await bcrypt.hash('AdminPass123!', 10);
+  usersStore.set(adminId, {
+    id: adminId,
+    nama_lengkap: 'Admin Rektorat',
+    email: 'admin@unhas.ac.id',
+    no_hp: '081111111111',
+    nip_nik: '197001012000011001',
+    password_hash: adminHash,
+    role: 'ADMIN',
+    status_akun: 'ACTIVE',
+    bengkel_id: null,
+    kendaraan_id: null,
+    created_at: new Date(),
+    updated_at: new Date()
+  });
+
+  mock.method(sequelize, 'transaction', async (callback) => callback({ id: 'tx-1' }));
+
+  mock.method(models.Vehicle, 'findOne', async ({ where }) => {
+    for (const v of vehiclesStore.values()) {
+      if (v.nomor_polisi === where?.nomor_polisi) return v;
+    }
+    return null;
+  });
+
+  mock.method(models.Vehicle, 'findByPk', async (id) => vehiclesStore.get(id) || null);
+  mock.method(models.VendorMaster, 'findByPk', async (id) => vendorsStore.get(id) || null);
+
+  mock.method(models.User, 'findOne', async ({ where }) => {
+    for (const u of usersStore.values()) {
+      if (u.email === where?.email) {
+        return makeUserRecord({
+          ...u,
+          bengkel: u.bengkel_id ? vendorsStore.get(u.bengkel_id) : null,
+          kendaraan: u.kendaraan_id ? vehiclesStore.get(u.kendaraan_id) : null
+        });
+      }
+    }
+    return null;
+  });
+
+  mock.method(models.User, 'findByPk', async (id) => {
+    const u = usersStore.get(id);
+    if (!u) return null;
+    return makeUserRecord({
+      ...u,
+      bengkel: u.bengkel_id ? vendorsStore.get(u.bengkel_id) : null,
+      kendaraan: u.kendaraan_id ? vehiclesStore.get(u.kendaraan_id) : null
+    });
+  });
+
+  mock.method(models.User, 'findAll', async ({ where } = {}) => {
+    const list = [];
+    for (const u of usersStore.values()) {
+      if (where?.status_akun && u.status_akun !== where.status_akun) continue;
+      if (where?.role && u.role !== where.role) continue;
+      list.push({
+        ...u,
+        bengkel: u.bengkel_id ? vendorsStore.get(u.bengkel_id) : null,
+        kendaraan: u.kendaraan_id ? vehiclesStore.get(u.kendaraan_id) : null
+      });
+    }
+    return list;
+  });
+
+  mock.method(models.User, 'create', async (payload) => {
+    const id = randomUUID();
+    const row = {
+      id,
+      ...payload,
+      created_at: new Date(),
+      updated_at: new Date()
+    };
+    usersStore.set(id, row);
+    return makeUserRecord(row);
+  });
+
+  mock.method(models.AuditLog, 'create', async (payload) => {
+    const entry = { id: auditLogsStore.length + 1, ...payload, created_at: new Date() };
+    auditLogsStore.push(entry);
+    return entry;
+  });
+});
+
+async function requestJson(path, { method = 'GET', body, cookie } = {}) {
+  const headers = {};
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (cookie) headers.Cookie = cookie;
+  const response = await fetch(`${base}${path}`, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined
+  });
+  const setCookie = response.headers.get('set-cookie');
+  return {
+    status: response.status,
+    body: await response.json(),
+    setCookie
+  };
+}
+
+function extractAccessCookie(setCookieHeader) {
+  assert.ok(setCookieHeader, 'Expected Set-Cookie header');
+  return setCookieHeader.split(';')[0];
+}
+
+test('POST /auth/register enforces CLIENT + PENDING even when privilege escalation payload is sent', async () => {
+  const res = await requestJson('/auth/register', {
+    method: 'POST',
+    body: {
+      nama_lengkap: 'Budi Sopir',
+      email: 'Budi@Unhas.ac.id',
+      no_hp: '081234567890',
+      nip_nik: '199001012020011001',
+      nomor_polisi: 'dd 1234 ah',
+      password: 'Password123!',
+      role: 'ADMIN',
+      status_akun: 'ACTIVE'
+    }
+  });
+
+  assert.equal(res.status, 201);
+  assert.match(res.body.message, /menunggu verifikasi Admin/i);
+  assert.equal(res.body.user.role, 'CLIENT');
+  assert.equal(res.body.user.status_akun, 'PENDING');
+  assert.equal(res.body.user.email, 'budi@unhas.ac.id');
+  assert.ok(res.body.user.kendaraan_id);
+  assert.equal(res.body.user.password_hash, undefined);
+
+  const stored = [...usersStore.values()].find((u) => u.email === 'budi@unhas.ac.id');
+  assert.ok(stored.password_hash.startsWith('$2'));
+  assert.equal(auditLogsStore[0].aksi, 'REGISTER_CLIENT');
+});
+
+test('POST /auth/login rejects PENDING and SUSPENDED accounts with 403', async () => {
+  await requestJson('/auth/register', {
+    method: 'POST',
+    body: {
+      nama_lengkap: 'Sopir Pending',
+      email: 'pending@unhas.ac.id',
+      no_hp: '081234567891',
+      nip_nik: '199001012020011002',
+      nomor_polisi: 'DD 1234 AH',
+      password: 'Password123!'
+    }
+  });
+
+  const pendingLogin = await requestJson('/auth/login', {
+    method: 'POST',
+    body: { email: 'pending@unhas.ac.id', password: 'Password123!' }
+  });
+  assert.equal(pendingLogin.status, 403);
+  assert.match(pendingLogin.body.message, /belum diverifikasi Admin/i);
+
+  const pendingUser = [...usersStore.values()].find((u) => u.email === 'pending@unhas.ac.id');
+  pendingUser.status_akun = 'SUSPENDED';
+
+  const suspendedLogin = await requestJson('/auth/login', {
+    method: 'POST',
+    body: { email: 'pending@unhas.ac.id', password: 'Password123!' }
+  });
+  assert.equal(suspendedLogin.status, 403);
+  assert.match(suspendedLogin.body.message, /dinonaktifkan/i);
+});
+
+test('Admin login sets HttpOnly Secure SameSite=Strict cookie and enables admin onboarding & verification', async () => {
+  const loginRes = await requestJson('/auth/login', {
+    method: 'POST',
+    body: { email: 'admin@unhas.ac.id', password: 'AdminPass123!' }
+  });
+  assert.equal(loginRes.status, 200);
+  assert.ok(loginRes.setCookie.includes('HttpOnly'));
+  assert.ok(loginRes.setCookie.includes('Secure'));
+  assert.ok(/SameSite=Strict/i.test(loginRes.setCookie));
+
+  const adminCookie = extractAccessCookie(loginRes.setCookie);
+  const vendorId = [...vendorsStore.keys()][0];
+
+  // Unauthenticated access to admin/users is rejected with 401
+  const unauthRes = await requestJson('/admin/users');
+  assert.equal(unauthRes.status, 401);
+
+  // Admin creates an ACTIVE VENDOR account
+  const createVendorRes = await requestJson('/admin/users', {
+    method: 'POST',
+    cookie: adminCookie,
+    body: {
+      nama_lengkap: 'Operator Bengkel IBM',
+      email: 'bengkel@ibm.co.id',
+      no_hp: '081299998888',
+      password: 'VendorPass123!',
+      role: 'VENDOR',
+      bengkel_id: vendorId
+    }
+  });
+  assert.equal(createVendorRes.status, 201);
+  assert.equal(createVendorRes.body.user.role, 'VENDOR');
+  assert.equal(createVendorRes.body.user.status_akun, 'ACTIVE');
+
+  // VENDOR cannot access /admin/users (403)
+  const vendorLogin = await requestJson('/auth/login', {
+    method: 'POST',
+    body: { email: 'bengkel@ibm.co.id', password: 'VendorPass123!' }
+  });
+  assert.equal(vendorLogin.status, 200);
+  const vendorCookie = extractAccessCookie(vendorLogin.setCookie);
+
+  const forbiddenAdminRes = await requestJson('/admin/users', { cookie: vendorCookie });
+  assert.equal(forbiddenAdminRes.status, 403);
+
+  // Driver registers -> Admin activates -> Driver logs in -> Admin suspends -> Driver blocked
+  const regRes = await requestJson('/auth/register', {
+    method: 'POST',
+    body: {
+      nama_lengkap: 'Sopir Uji',
+      email: 'sopir.uji@unhas.ac.id',
+      no_hp: '081344445555',
+      nip_nik: '198801012015011001',
+      nomor_polisi: 'DD 1234 AH',
+      password: 'SopirPass123!'
+    }
+  });
+  const driverId = regRes.body.user.id;
+
+  const activateRes = await requestJson(`/admin/users/${driverId}/status`, {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: { status_akun: 'ACTIVE' }
+  });
+  assert.equal(activateRes.status, 200);
+
+  const driverLogin = await requestJson('/auth/login', {
+    method: 'POST',
+    body: { email: 'sopir.uji@unhas.ac.id', password: 'SopirPass123!' }
+  });
+  assert.equal(driverLogin.status, 200);
+  const driverCookie = extractAccessCookie(driverLogin.setCookie);
+
+  const meRes = await requestJson('/auth/me', { cookie: driverCookie });
+  assert.equal(meRes.status, 200);
+  assert.equal(meRes.body.user.role, 'CLIENT');
+
+  // Admin resets password & suspends user
+  const resetRes = await requestJson(`/admin/users/${driverId}/reset-password`, {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: { password: 'NewSopirPass123!' }
+  });
+  assert.equal(resetRes.status, 200);
+
+  const suspendRes = await requestJson(`/admin/users/${driverId}/status`, {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: { status_akun: 'SUSPENDED' }
+  });
+  assert.equal(suspendRes.status, 200);
+
+  // Existing token is immediately rejected once user is SUSPENDED
+  const meAfterSuspend = await requestJson('/auth/me', { cookie: driverCookie });
+  assert.equal(meAfterSuspend.status, 403);
+});

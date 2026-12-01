@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import Select from 'react-select';
+import { useAuth } from '../context/AuthContext';
 
 const API_BASE = import.meta.env.VITE_API_BASE || (import.meta.env.PROD ? '' : 'http://localhost:5000');
 const API = import.meta.env.VITE_API_URL || `${API_BASE}/api/v1`;
@@ -89,54 +90,44 @@ const RowPekerjaan = ({ row, index, onChange, onRemove }) => (
 );
 
 const CreateSPK = () => {
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'ADMIN';
   const navigate = useNavigate();
   const [kendaraans, setKendaraans] = useState([]);
-  const [vendors, setVendors] = useState([]);
-  const [signatories, setSignatories] = useState([]);
-  const [nomorUrut, setNomorUrut] = useState('');
-  const [estimasiNomorAwal, setEstimasiNomorAwal] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
 
   const [formData, setFormData] = useState({
-    kendaraanId: '',
-    vendorId: '',
+    kendaraanId: user?.kendaraan_id || '',
     tanggalLaporan: new Date().toISOString().split('T')[0],
     daftarKerusakan: [''],
+    foto_kondisi_awal: '',
     // Lembar 3
     tanggalPengecekan: '',
     tabelPengecekan: [{ komponenRusak: '', rekomendasi: '', keterangan: '' }],
-    // Lembar 4
-    tanggalPersetujuan: '',
     // Lembar 5
-    tanggalMasukBengkel: '',
-    masaGaransi: '',
     penerimaType: 'Otomatis',
     pelaporType: 'Otomatis',
     tabelPekerjaanType: 'Otomatis',
-    tabelPekerjaan: [{ jenisPekerjaan: '', satuan: '', kuantitas: '' }],
+    tabelPekerjaan: [{ jenisPekerjaan: '', satuan: '', kuantitas: '' }]
   });
 
   useEffect(() => {
     const fetchMasterData = async () => {
       try {
-        const [resK, resV, resS, resNext] = await Promise.all([
-          axios.get(`${API}/vehicles`),
-          axios.get(`${API}/vendors`),
-          axios.get(`${API}/signatories`),
-          axios.get(`${API}/spk/next-number`)
-        ]);
+        const resK = await axios.get(`${API}/vehicles`);
         setKendaraans(resK.data);
-        setVendors(resV.data);
-        setSignatories(resS.data);
-        const nextNum = resNext.data.nextUrut.toString();
-        setNomorUrut(nextNum);
-        setEstimasiNomorAwal(nextNum);
+        if (user?.kendaraan_id) {
+          setFormData(prev => ({ ...prev, kendaraanId: user.kendaraan_id }));
+        } else if (resK.data.length === 1) {
+          setFormData(prev => ({ ...prev, kendaraanId: prev.kendaraanId || resK.data[0].id }));
+        }
       } catch (error) {
         console.error('Error fetching master data:', error);
       }
     };
     fetchMasterData();
-  }, []);
+  }, [user?.kendaraan_id]);
 
   const selectedKendaraan = kendaraans.find(k => k.id.toString() === formData.kendaraanId);
 
@@ -234,33 +225,42 @@ const CreateSPK = () => {
 
   const [errorMsg, setErrorMsg] = useState('');
 
+  const handlePhotoUpload = async (file) => {
+    if (!file) return;
+    setUploadingPhoto(true);
+    setErrorMsg('');
+    const body = new FormData();
+    body.append('file', file);
+    try {
+      const { data } = await axios.post(`${API}/spk/upload-evidence?type=kondisi_awal`, body);
+      setFormData(prev => ({ ...prev, foto_kondisi_awal: data.url }));
+    } catch (err) {
+      setErrorMsg(err?.response?.data?.error || err?.response?.data?.message || 'Gagal mengunggah foto kondisi awal.');
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (!formData.foto_kondisi_awal) {
+      setErrorMsg('Foto kondisi awal wajib diunggah sebelum mengirim pengajuan SPK.');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
     setSubmitting(true);
     setErrorMsg('');
     try {
-      const isManualEdit = nomorUrut !== estimasiNomorAwal;
-      const payload = { ...formData, vehicleId: formData.kendaraanId, nomorUrutInput: nomorUrut, isManualEdit };
-      const res = await axios.post(`${API}/spk`, payload);
-      navigate(`/print/${res.data.id}`);
+      const payload = { ...formData, vehicleId: formData.kendaraanId };
+      await axios.post(`${API}/spk`, payload);
+      navigate('/', { replace: true });
     } catch (error) {
-      if (error.response && error.response.status === 409) {
-        const rek = error.response.data.rekomendasi_nomor;
-        if (rek) {
-          const rekStr = rek.toString().padStart(3, '0');
-          setErrorMsg(`Gagal menyimpan! Nomor SPK telah dipakai sistem. Nomor Anda otomatis diperbarui menjadi ${rekStr}. Silakan periksa dan klik Simpan kembali.`);
-          setNomorUrut(rekStr);
-          setEstimasiNomorAwal(rekStr);
-        } else {
-          setErrorMsg(error.response.data.error || 'Nomor SPK sudah digunakan.');
-        }
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      } else if (!error.response) {
+      if (!error.response) {
         setErrorMsg('Gagal terhubung ke server (Network Error). Pastikan backend aktif.');
         window.scrollTo({ top: 0, behavior: 'smooth' });
       } else {
         const dataErr = error.response?.data?.error || error.response?.data?.message;
-        setErrorMsg(`Gagal membuat SPK: ${typeof dataErr === 'string' ? dataErr : JSON.stringify(dataErr) || error.message}`);
+        setErrorMsg(`Gagal membuat pengajuan SPK: ${typeof dataErr === 'string' ? dataErr : JSON.stringify(dataErr) || error.message}`);
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
       console.error(error);
@@ -268,8 +268,6 @@ const CreateSPK = () => {
       setSubmitting(false);
     }
   };
-
-  const kasubdit = signatories.find(s => s.kategori_peran === 'KASUBDIT');
 
   const inputClass = "w-full p-2.5 border border-gray-300 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors";
   const readonlyClass = "w-full p-2.5 bg-blue-50 border border-blue-200 rounded-md text-sm text-blue-700 font-medium";
@@ -389,8 +387,28 @@ const CreateSPK = () => {
               + Tambah Kerusakan
             </button>
           )}
+
+          <div className="mt-6 pt-5 border-t border-gray-200">
+            <label className={labelClass}>Foto Kondisi Awal Kendaraan <span className="text-red-500">*</span></label>
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              disabled={uploadingPhoto}
+              onChange={(e) => handlePhotoUpload(e.target.files?.[0])}
+              className="block w-full text-sm text-gray-600 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
+            />
+            {uploadingPhoto && <p className="text-xs text-blue-600 mt-2">Mengunggah foto kondisi awal...</p>}
+            {formData.foto_kondisi_awal && (
+              <div className="mt-3">
+                <img src={formData.foto_kondisi_awal} alt="Foto kondisi awal" className="h-32 w-auto rounded-lg border border-gray-300 object-cover" />
+              </div>
+            )}
+          </div>
         </div>
 
+        {/* SECTION 3 & 5 khusus ADMIN (opsional saat pengajuan awal) */}
+        {isAdmin && (
+        <>
         {/* SECTION 3: Pengecekan Fisik (Lembar 3) */}
         <div className={sectionClass}>
           <div className="flex items-center gap-2 mb-5">
@@ -428,50 +446,12 @@ const CreateSPK = () => {
           </div>
         </div>
 
-        {/* SECTION 4: Persetujuan & Bengkel (Lembar 4) */}
-        <div className={sectionClass}>
-          <div className="flex items-center gap-2 mb-5">
-            <span className="bg-blue-600 text-white text-xs font-bold rounded-full w-6 h-6 flex items-center justify-center">4</span>
-            <h3 className="text-lg font-bold text-gray-800">Persetujuan & Penunjukan Bengkel</h3>
-            <span className="ml-auto text-xs text-gray-500">Lembar 4</span>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            <div className="md:col-span-2">
-              <label className={labelClass}>Nomor Surat Perintah Kerja (SPK) <span className="text-red-500">*</span></label>
-              <div className="flex border border-gray-300 rounded-md overflow-hidden shadow-sm">
-                <input
-                  type="text"
-                  className="w-24 p-2.5 text-sm font-mono text-center focus:outline-none focus:ring-0"
-                  value={nomorUrut}
-                  onChange={e => setNomorUrut(e.target.value)}
-                  required
-                />
-                <div className="bg-gray-200 text-gray-600 px-4 py-2.5 text-sm flex-1 font-mono border-l border-gray-300">
-                  /RT/P-Kend/{new Date().getFullYear()}
-                </div>
-              </div>
-            </div>
-            <div>
-              <label className={labelClass}>Tujuan Bengkel / Vendor <span className="text-red-500">*</span></label>
-              <select className={inputClass} value={formData.vendorId} onChange={e => setFormData({ ...formData, vendorId: e.target.value })} required>
-                <option value="">-- Pilih Bengkel --</option>
-                {vendors.map(v => (
-                  <option key={v.id} value={v.id}>{v.nama_bengkel}</option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className={labelClass}>Tanggal Persetujuan</label>
-              <input type="date" className={inputClass} value={formData.tanggalPersetujuan} onChange={e => setFormData({ ...formData, tanggalPersetujuan: e.target.value })} />
-            </div>
-            <div>
-              <label className={labelClass}>Penandatangan Kolom "Disetujui" <span className="text-xs font-normal text-blue-500">(Auto)</span></label>
-              <div className="p-3 bg-blue-50 border border-blue-200 rounded-md text-sm text-blue-700 space-y-1">
-                <p className="font-semibold">{kasubdit?.nama_lengkap || 'Baharuddin, S.S., M. Si.'}</p>
-                <p className="text-xs">{kasubdit?.jabatan || 'Kepala Subdit. Kerumahtanggaan dan Keprotokolan'}</p>
-              </div>
-            </div>
-          </div>
+        {/* SECTION 4: Info Alur Persetujuan (Ditetapkan saat transisi PENGAJUAN -> SPK_TERBIT) */}
+        <div className="bg-blue-50 border border-blue-200 rounded-xl p-5 text-sm text-blue-800">
+          <p className="font-bold mb-1">Alur Penerbitan Nomor SPK & Penunjukan Bengkel</p>
+          <p>
+            Pengajuan baru akan tersimpan dengan status <strong>PENGAJUAN</strong>. Penunjukan bengkel rekanan dan penerbitan Nomor SPK resmi dilakukan oleh Administrator melalui tombol <em>Terbitkan SPK</em> di Dashboard.
+          </p>
         </div>
 
         {/* SECTION 5: Tanda Terima Pekerjaan (Lembar 5) */}
@@ -481,23 +461,15 @@ const CreateSPK = () => {
             <h3 className="text-lg font-bold text-gray-800">Tanda Terima Pekerjaan Perbaikan</h3>
             <span className="ml-auto text-xs text-gray-500">Lembar 5</span>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mb-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mb-5">
             <div>
-              <label className={labelClass}>Masuk Tanggal</label>
-              <input type="date" className={inputClass} value={formData.tanggalMasukBengkel} onChange={e => setFormData({ ...formData, tanggalMasukBengkel: e.target.value })} />
-            </div>
-            <div className="md:col-span-2">
-              <label className={labelClass}>Garansi Perbaikan / Pemeliharaan</label>
-              <input type="text" className={inputClass} placeholder="Contoh: 1 (satu) bulan" value={formData.masaGaransi} onChange={e => setFormData({ ...formData, masaGaransi: e.target.value })} />
-            </div>
-            <div className="md:col-span-3">
               <label className={labelClass}>Pengisian Nama "Yang Menerima" (Sopir/Pengguna)</label>
               <select className={inputClass} value={formData.penerimaType} onChange={e => setFormData({ ...formData, penerimaType: e.target.value })}>
                 <option value="Otomatis">Otomatis (Tercetak Nama Sopir)</option>
                 <option value="Manual">Manual (.........................................)</option>
               </select>
             </div>
-            <div className="md:col-span-3">
+            <div>
               <label className={labelClass}>Pengisian Tabel Pekerjaan</label>
               <select className={inputClass} value={formData.tabelPekerjaanType} onChange={e => setFormData({ ...formData, tabelPekerjaanType: e.target.value })}>
                 <option value="Otomatis">Otomatis (Sesuai Daftar Kerusakan)</option>
@@ -538,6 +510,8 @@ const CreateSPK = () => {
             )}
           </div>
         </div>
+        </>
+        )}
 
         {/* Submit */}
         <div className="flex justify-end gap-4 pb-8">
@@ -550,10 +524,10 @@ const CreateSPK = () => {
           </button>
           <button
             type="submit"
-            disabled={submitting || selectedKendaraan?.status_legalitas === 'EXPIRED'}
+            disabled={submitting || uploadingPhoto || selectedKendaraan?.status_legalitas === 'EXPIRED'}
             className="bg-blue-600 text-white px-10 py-3.5 rounded-xl font-bold text-base hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed transition-all shadow-lg hover:shadow-xl hover:-translate-y-0.5 transform"
           >
-            {submitting ? 'Menyimpan...' : '💾 Simpan & Lihat Pratinjau Cetak'}
+            {submitting ? 'Mengirim Pengajuan...' : '📨 Kirim Pengajuan SPK'}
           </button>
         </div>
 

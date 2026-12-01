@@ -7,11 +7,14 @@ const sequelize = new Sequelize('test', 'test', 'test', { dialect: 'mysql', logg
 const databasePath = require.resolve('../config/database');
 require.cache[databasePath] = { id: databasePath, filename: databasePath, loaded: true, exports: sequelize };
 process.env.NODE_ENV = 'production';
+process.env.JWT_SECRET = 'test-rbac-jwt-secret-key-2026';
 
 const Vehicle = require('../models/Vehicle');
+const User = require('../models/User');
+const { signAccessToken } = require('../middleware/auth');
 const app = require('../index');
 
-let server, base;
+let server, base, adminCookie;
 
 before(async () => {
   server = app.listen(0, '127.0.0.1');
@@ -27,10 +30,20 @@ after(async () => {
 
 beforeEach(() => {
   mock.restoreAll();
+  const adminUser = {
+    id: 'admin-vehicles-id',
+    nama_lengkap: 'Admin Kendaraan',
+    email: 'admin.veh@test.local',
+    role: 'ADMIN',
+    status_akun: 'ACTIVE'
+  };
+  adminCookie = `access_token=${signAccessToken(adminUser)}`;
+  mock.method(User, 'findByPk', async (id) => (id === adminUser.id ? adminUser : null));
 });
 
 async function json(path, options = {}) {
-  const response = await fetch(`${base}${path}`, options);
+  const headers = { ...(options.headers || {}), Cookie: adminCookie };
+  const response = await fetch(`${base}${path}`, { ...options, headers });
   const data = response.status === 204 ? null : await response.json();
   return { status: response.status, body: data };
 }

@@ -4,6 +4,9 @@ const { Vehicle, RiwayatLegalitas, Signatory, SystemSetting } = require('../../m
 const { generateSamsatLetterPDF } = require('../../services/samsatPdfGenerator');
 const sequelize = require('../../config/database');
 const moment = require('moment');
+const { authenticate, authorizeRoles } = require('../../middleware/auth');
+
+router.use(authenticate, authorizeRoles('ADMIN'));
 
 // POST /api/v1/legalitas - Proses transaksi pembayaran pajak
 router.post('/', async (req, res) => {

@@ -4,9 +4,12 @@
   "description": "",
   "main": "index.js",
   "scripts": {
+    "start": "node index.js",
     "test": "node --test",
     "db:check": "node scripts/check-schema.js",
     "db:prepare": "node scripts/prepare-schema.js",
+    "db:migrate": "node scripts/run-migrations.js",
+    "db:seed-admin": "node scripts/seed-admin.js",
     "postinstall": "node scripts/ensure-fonts.js"
   },
   "keywords": [],
@@ -14,10 +17,13 @@
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "bcryptjs": "^3.0.3",
     "cloudinary": "^1.41.3",
+    "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
+    "jsonwebtoken": "^9.0.3",
     "moment": "^2.31.0",
     "multer": "^2.3.0",
     "multer-storage-cloudinary": "^4.0.0",

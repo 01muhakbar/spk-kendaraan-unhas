@@ -68,6 +68,12 @@ const getVehicles = async (req, res) => {
       };
     }
 
+    if (req.user?.role === 'CLIENT' && req.user?.kendaraan_id) {
+      whereClause = Object.keys(whereClause).length > 0
+        ? { [Op.and]: [{ id: req.user.kendaraan_id }, whereClause] }
+        : { id: req.user.kendaraan_id };
+    }
+
     const vehicles = await Vehicle.findAll({ where: whereClause });
 
     // Sorting di level server (Numerik Plat Nomor)

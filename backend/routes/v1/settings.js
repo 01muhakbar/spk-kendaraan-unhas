@@ -3,6 +3,7 @@ const router = express.Router();
 const multer = require('multer');
 const SystemSetting = require('../../models/SystemSetting');
 const sequelize = require('../../config/database');
+const { authenticate, authorizeRoles } = require('../../middleware/auth');
 
 if (!SystemSetting) {
   console.error('CRITICAL: SystemSetting model is undefined upon import in settings.js');
@@ -58,7 +59,7 @@ router.get('/logo', async (req, res) => {
 });
 
 // POST /api/v1/settings/logo
-router.post('/logo', async (req, res, next) => {
+router.post('/logo', authenticate, authorizeRoles('ADMIN'), async (req, res, next) => {
   // Check the settings table before creating an asset in Cloudinary.
   try {
     if (!SystemSetting) throw new Error('SystemSetting model is not loaded');
@@ -152,7 +153,7 @@ router.get('/kop', async (req, res) => {
 });
 
 // POST /api/v1/settings/kop
-router.post('/kop', async (req, res) => {
+router.post('/kop', authenticate, authorizeRoles('ADMIN'), async (req, res) => {
   try {
     if (!SystemSetting) throw new Error('SystemSetting model is not loaded');
     const keys = [
@@ -181,7 +182,7 @@ router.post('/kop', async (req, res) => {
 });
 
 // GET /api/v1/settings/lembar
-router.get('/lembar', async (req, res) => {
+router.get('/lembar', authenticate, authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), async (req, res) => {
   try {
     if (!SystemSetting) throw new Error('SystemSetting model is not loaded');
     const keys = [
@@ -224,7 +225,7 @@ router.get('/lembar', async (req, res) => {
 });
 
 // POST /api/v1/settings/lembar
-router.post('/lembar', async (req, res) => {
+router.post('/lembar', authenticate, authorizeRoles('ADMIN'), async (req, res) => {
   try {
     if (!SystemSetting) throw new Error('SystemSetting model is not loaded');
     const keys = [

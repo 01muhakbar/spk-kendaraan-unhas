@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import Select from 'react-select';
+import { useAuth } from '../context/AuthContext';
 
 const API_BASE = import.meta.env.VITE_API_BASE || (import.meta.env.PROD ? '' : 'http://localhost:5000');
 const API = import.meta.env.VITE_API_URL || `${API_BASE}/api/v1`;
@@ -90,18 +91,23 @@ const RowPekerjaan = ({ row, index, onChange, onRemove }) => (
 
 const EditSPK = () => {
   const { id } = useParams();
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'ADMIN';
   const navigate = useNavigate();
   const [kendaraans, setKendaraans] = useState([]);
   const [vendors, setVendors] = useState([]);
   const [signatories, setSignatories] = useState([]);
   const [nomorUrut, setNomorUrut] = useState('');
+  const [spkStatus, setSpkStatus] = useState('PENGAJUAN');
   const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
   const [formData, setFormData] = useState({
     kendaraanId: '',
     vendorId: '',
     tanggalLaporan: new Date().toISOString().split('T')[0],
     daftarKerusakan: [''],
+    foto_kondisi_awal: '',
     // Lembar 3
     tanggalPengecekan: '',
     tabelPengecekan: [{ komponenRusak: '', rekomendasi: '', keterangan: '' }],
@@ -113,21 +119,22 @@ const EditSPK = () => {
     pelaporType: 'Otomatis',
     penerimaType: 'Otomatis',
     tabelPekerjaanType: 'Otomatis',
-    tabelPekerjaan: [{ jenisPekerjaan: '', satuan: '', kuantitas: '' }],
+    tabelPekerjaan: [{ jenisPekerjaan: '', satuan: '', kuantitas: '' }]
   });
 
   useEffect(() => {
     const fetchMasterData = async () => {
       try {
-        const [resK, resV, resS, resSPK] = await Promise.all([
+        const requests = [
           axios.get(`${API}/vehicles`),
-          axios.get(`${API}/vendors`),
           axios.get(`${API}/signatories`),
           axios.get(`${API}/spk/${id}`)
-        ]);
+        ];
+        if (isAdmin) requests.push(axios.get(`${API}/vendors`));
+        const [resK, resS, resSPK, resV] = await Promise.all(requests);
         setKendaraans(resK.data);
-        setVendors(resV.data);
         setSignatories(resS.data);
+        if (resV) setVendors(resV.data);
         
         const spk = resSPK.data;
         const parseJSON = (str, fallback) => {
@@ -138,12 +145,14 @@ const EditSPK = () => {
           return str;
         };
         
-        setNomorUrut(spk.nomorUrut.toString());
+        setNomorUrut(spk.nomorUrut != null ? spk.nomorUrut.toString() : '');
+        setSpkStatus(spk.status || 'PENGAJUAN');
         setFormData({
-          kendaraanId: spk.vehicleId.toString(),
-          vendorId: spk.vendorId.toString(),
-          tanggalLaporan: spk.tanggalLaporan,
+          kendaraanId: spk.vehicleId ? spk.vehicleId.toString() : '',
+          vendorId: spk.vendorId ? spk.vendorId.toString() : '',
+          tanggalLaporan: spk.tanggalLaporan || new Date().toISOString().split('T')[0],
           daftarKerusakan: parseJSON(spk.daftarKerusakan, ['']),
+          foto_kondisi_awal: spk.foto_kondisi_awal || '',
           tanggalPengecekan: spk.tanggalPengecekan || '',
           tabelPengecekan: parseJSON(spk.tabelPengecekan, [{ komponenRusak: '', rekomendasi: '', keterangan: '' }]),
           tanggalPersetujuan: spk.tanggalPersetujuan || '',
@@ -156,11 +165,11 @@ const EditSPK = () => {
         });
       } catch (error) {
         console.error('Error fetching master data:', error);
-        setErrorMsg('Gagal memuat data SPK.');
+        setErrorMsg(error?.response?.data?.message || error?.response?.data?.error || 'Gagal memuat data SPK.');
       }
     };
     fetchMasterData();
-  }, [id]);
+  }, [id, isAdmin]);
 
   const selectedKendaraan = kendaraans.find(k => k.id.toString() === formData.kendaraanId);
 
@@ -256,22 +265,26 @@ const EditSPK = () => {
     });
   };
 
-  const [errorMsg, setErrorMsg] = useState('');
-
   const handleSubmit = async (e) => {
     e.preventDefault();
     setSubmitting(true);
     setErrorMsg('');
     try {
-      const payload = { ...formData, vehicleId: formData.kendaraanId, nomorUrutInput: nomorUrut };
+      const { vendorId, ...restForm } = formData;
+      const payload = { ...restForm, vehicleId: formData.kendaraanId };
+      if (isAdmin && vendorId) payload.vendorId = vendorId;
       await axios.put(`${API}/spk/${id}`, payload);
-      navigate(`/print/${id}`);
+      if (['PENGAJUAN', 'DITOLAK'].includes(spkStatus)) {
+        navigate('/', { replace: true });
+      } else {
+        navigate(`/print/${id}`);
+      }
     } catch (error) {
       if (!error.response) {
         setErrorMsg('Gagal terhubung ke server (Network Error). Pastikan backend aktif.');
       } else {
         const dataErr = error.response?.data?.error || error.response?.data?.message;
-        setErrorMsg(`Gagal membuat SPK: ${typeof dataErr === 'string' ? dataErr : JSON.stringify(dataErr) || error.message}`);
+        setErrorMsg(`Gagal memperbarui SPK: ${typeof dataErr === 'string' ? dataErr : JSON.stringify(dataErr) || error.message}`);
       }
       console.error(error);
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -433,29 +446,30 @@ const EditSPK = () => {
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             <div className="md:col-span-2">
-              <label className={labelClass}>Nomor Surat Perintah Kerja (SPK) <span className="text-red-500">*</span></label>
+              <label className={labelClass}>Nomor Surat Perintah Kerja (SPK)</label>
               <div className="flex border border-gray-300 rounded-md overflow-hidden shadow-sm">
                 <input
                   type="text"
-                  className="w-24 p-2.5 text-sm font-mono text-center focus:outline-none focus:ring-0"
-                  value={nomorUrut}
-                  onChange={e => setNomorUrut(e.target.value)}
-                  required
+                  readOnly
+                  className="w-24 p-2.5 text-sm font-mono text-center bg-gray-100 text-gray-600 focus:outline-none"
+                  value={nomorUrut || '—'}
                 />
                 <div className="bg-gray-200 text-gray-600 px-4 py-2.5 text-sm flex-1 font-mono border-l border-gray-300">
                   /RT/P-Kend/{new Date().getFullYear()}
                 </div>
               </div>
             </div>
-            <div>
-              <label className={labelClass}>Tujuan Bengkel / Vendor <span className="text-red-500">*</span></label>
-              <select className={inputClass} value={formData.vendorId} onChange={e => setFormData({ ...formData, vendorId: e.target.value })} required>
-                <option value="">-- Pilih Bengkel --</option>
-                {vendors.map(v => (
-                  <option key={v.id} value={v.id}>{v.nama_bengkel}</option>
-                ))}
-              </select>
-            </div>
+            {isAdmin && (
+              <div>
+                <label className={labelClass}>Tujuan Bengkel / Vendor</label>
+                <select className={inputClass} value={formData.vendorId} onChange={e => setFormData({ ...formData, vendorId: e.target.value })}>
+                  <option value="">-- Belum Ditetapkan --</option>
+                  {vendors.map(v => (
+                    <option key={v.id} value={v.id}>{v.nama_bengkel}</option>
+                  ))}
+                </select>
+              </div>
+            )}
             <div>
               <label className={labelClass}>Tanggal Persetujuan</label>
               <input type="date" className={inputClass} value={formData.tanggalPersetujuan} onChange={e => setFormData({ ...formData, tanggalPersetujuan: e.target.value })} />

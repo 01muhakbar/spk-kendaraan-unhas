@@ -2,6 +2,7 @@ const { DataTypes } = require('sequelize');
 const sequelize = require('../config/database');
 const Vehicle = require('./Vehicle');
 const VendorMaster = require('./VendorMaster');
+const User = require('./User');
 
 const SPK = sequelize.define('SPK', {
   id: {
@@ -11,17 +12,17 @@ const SPK = sequelize.define('SPK', {
   },
   nomorUrut: {
     type: DataTypes.INTEGER,
-    allowNull: false,
-    defaultValue: 1
+    allowNull: true,
+    defaultValue: null
   },
   tahun: {
     type: DataTypes.INTEGER,
-    allowNull: false,
-    defaultValue: new Date().getFullYear()
+    allowNull: true,
+    defaultValue: () => new Date().getFullYear()
   },
   nomorSPK: {
     type: DataTypes.STRING,
-    allowNull: false,
+    allowNull: true,
     unique: true
   },
   tanggalLaporan: {
@@ -60,8 +61,9 @@ const SPK = sequelize.define('SPK', {
     allowNull: true
   },
   status: {
-    type: DataTypes.ENUM('DRAFT', 'CHECKED', 'APPROVED', 'COMPLETED'),
-    defaultValue: 'DRAFT'
+    type: DataTypes.ENUM('PENGAJUAN', 'SPK_TERBIT', 'DALAM_PERBAIKAN', 'SELESAI', 'ARSIP', 'DITOLAK'),
+    allowNull: false,
+    defaultValue: 'PENGAJUAN'
   },
   penerimaType: {
     type: DataTypes.ENUM('Otomatis', 'Manual'),
@@ -86,11 +88,56 @@ const SPK = sequelize.define('SPK', {
   },
   vendorId: {
     type: DataTypes.UUID,
-    allowNull: false,
+    allowNull: true,
     references: {
       model: 'master_vendors',
       key: 'id'
     }
+  },
+  // RBAC Ownership, Workflow & Evidence Columns
+  created_by: {
+    type: DataTypes.UUID,
+    allowNull: true,
+    references: {
+      model: 'users',
+      key: 'id'
+    }
+  },
+  approved_by: {
+    type: DataTypes.UUID,
+    allowNull: true,
+    references: {
+      model: 'users',
+      key: 'id'
+    }
+  },
+  updated_by: {
+    type: DataTypes.UUID,
+    allowNull: true,
+    references: {
+      model: 'users',
+      key: 'id'
+    }
+  },
+  alasan_penolakan: {
+    type: DataTypes.TEXT,
+    allowNull: true
+  },
+  foto_kondisi_awal: {
+    type: DataTypes.STRING,
+    allowNull: true
+  },
+  foto_hasil_perbaikan: {
+    type: DataTypes.STRING,
+    allowNull: true
+  },
+  nota_url: {
+    type: DataTypes.STRING,
+    allowNull: true
+  },
+  rincian_biaya: {
+    type: DataTypes.JSON,
+    allowNull: true
   }
 }, {
   tableName: 'spk_perbaikan',
@@ -108,5 +155,8 @@ const SPK = sequelize.define('SPK', {
 // Relationships
 SPK.belongsTo(Vehicle, { as: 'vehicle', foreignKey: 'vehicleId' });
 SPK.belongsTo(VendorMaster, { as: 'vendor', foreignKey: 'vendorId' });
+SPK.belongsTo(User, { as: 'creator', foreignKey: 'created_by' });
+SPK.belongsTo(User, { as: 'approver', foreignKey: 'approved_by' });
+SPK.belongsTo(User, { as: 'updater', foreignKey: 'updated_by' });
 
 module.exports = SPK;

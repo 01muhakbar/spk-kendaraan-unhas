@@ -4,18 +4,36 @@ import { createRoot } from 'react-dom/client';
 import axios from 'axios';
 import Papa from 'papaparse';
 import { fetchLogo, fetchKop, resolveLogoUrl, MAX_LOGO_BYTES, LOGO_TYPES, fetchLembar } from '../settings';
+import { useAuth } from '../context/AuthContext';
 import PrintSPK from './PrintSPK';
 import ModulLegalitas from './ModulLegalitas';
 import BudgetWidget from './BudgetWidget';
 import ModalCetakSuratSamsat from '../components/ModalCetakSuratSamsat';
+import UserManagementPanel from '../components/UserManagementPanel';
+import SpkTransitionModal from '../components/SpkTransitionModal';
 import JSZip from 'jszip';
 import html2pdf from 'html2pdf.js';
 
 const API_BASE = import.meta.env.VITE_API_BASE || (import.meta.env.PROD ? '' : 'http://localhost:5000');
 const API = import.meta.env.VITE_API_URL || `${API_BASE}/api/v1`;
 
+const SPK_STATUS_BADGE = {
+  PENGAJUAN: 'bg-gray-100 text-gray-800 border-gray-300',
+  SPK_TERBIT: 'bg-blue-100 text-blue-800 border-blue-300',
+  DALAM_PERBAIKAN: 'bg-amber-100 text-amber-800 border-amber-300',
+  SELESAI: 'bg-emerald-100 text-emerald-800 border-emerald-300',
+  ARSIP: 'bg-purple-100 text-purple-800 border-purple-300',
+  DITOLAK: 'bg-red-100 text-red-800 border-red-300'
+};
+
 const MasterDashboard = ({ onSettingsSaved }) => {
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'ADMIN';
+  const isVendor = user?.role === 'VENDOR';
+  const isClient = user?.role === 'CLIENT';
+
   const [activeTab, setActiveTab] = useState('spk');
+  const [transitionState, setTransitionState] = useState({ spk: null, targetStatus: null });
   
   // States for data
   const [vehicles, setVehicles] = useState([]);
@@ -132,9 +150,12 @@ const MasterDashboard = ({ onSettingsSaved }) => {
     if (tab === 'settings') setKopLoaded(false);
     try {
       if (tab === 'spk') {
-        const res = await axios.get(`${API}/spk`);
+        const requests = [axios.get(`${API}/spk`)];
+        if (isAdmin) requests.push(axios.get(`${API}/vendors`));
+        const [spkRes, vendorRes] = await Promise.all(requests);
         if (request !== loadRequest.current) return;
-        setSpks(res.data);
+        setSpks(spkRes.data);
+        if (vendorRes) setVendors(vendorRes.data);
       } else if (tab === 'vehicles' || tab === 'legalitas') {
         const res = await axios.get(`${API}/vehicles`);
         if (request !== loadRequest.current) return;
@@ -326,70 +347,39 @@ const MasterDashboard = ({ onSettingsSaved }) => {
     }
   };
 
-  const handleStatusChange = async (id, newStatus) => {
+  const handleServerExport = async (format) => {
     try {
-      await axios.put(`${API}/spk/${id}`, { status: newStatus });
-      setSpks(prevSpks => prevSpks.map(spk => 
-        spk.id === id ? { ...spk, status: newStatus } : spk
-      ));
-      setSuccessMsg('Status SPK berhasil diperbarui.');
-      setTimeout(() => setSuccessMsg(''), 5000);
+      setErrorMsg('');
+      const response = await axios.get(`${API}/spk/export/${format}`, { responseType: 'blob' });
+      const blobUrl = window.URL.createObjectURL(new Blob([response.data]));
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = `spk-export-${new Date().toISOString().slice(0, 10)}.${format}`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(blobUrl);
     } catch (err) {
-      setErrorMsg(`Gagal mengubah status: ${getErrorMessage(err)}`);
+      setErrorMsg(`Gagal mengekspor ${format.toUpperCase()}: ${getErrorMessage(err)}`);
     }
   };
 
-  const handleExportJSON = (dataToExport) => {
-    const jsonString = JSON.stringify(dataToExport, null, 2);
-    const blob = new Blob([jsonString], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `Riwayat_SPK_${new Date().toISOString().slice(0, 10)}.json`;
-    link.click();
-  };
-
-  const handleExportCSV = (dataToExport) => {
-    const flattenJSON = (field, key) => {
-      if (!field) return '';
-      try {
-        const parsed = typeof field === 'string' ? JSON.parse(field) : field;
-        if (!Array.isArray(parsed)) return '';
-        if (key) return parsed.map(k => k[key]).filter(Boolean).join(', ');
-        return parsed.join(', ');
-      } catch (e) {
-        return '';
-      }
-    };
-
-    const flattenedData = dataToExport.map(item => {
-      const { 
-        id, createdAt, updatedAt, deletedAt, vehicleId, vendorId, 
-        vehicle, vendor, signatoryPejabat, signatoryTeknisi,
-        daftarKerusakan, tabelPengecekan, tabelPekerjaan,
-        nomorSPK, tanggalLaporan, status,
-        ...rest 
-      } = item;
-
-      return {
-        Nomor_SPK: nomorSPK || '-',
-        Tanggal_Laporan: tanggalLaporan || '-',
-        Nomor_Polisi: vehicle?.nomor_polisi || '-',
-        Nama_Bengkel: vendor?.nama_bengkel || '-',
-        Status: status || '-',
-        Daftar_Kerusakan: flattenJSON(daftarKerusakan),
-        Tabel_Pengecekan: flattenJSON(tabelPengecekan, 'komponenRusak'),
-        Tabel_Pekerjaan: flattenJSON(tabelPekerjaan, 'jenisPekerjaan'),
-        ...rest 
-      };
-    });
-    const csvString = Papa.unparse(flattenedData);
-    const blob = new Blob([csvString], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `Riwayat_SPK_${new Date().toISOString().slice(0, 10)}.csv`;
-    link.click();
+  const handleDownloadProtectedPdf = async (spk) => {
+    try {
+      setErrorMsg('');
+      const response = await axios.get(`${API}/spk/${spk.id}/download-pdf`, { responseType: 'blob' });
+      const blobUrl = window.URL.createObjectURL(new Blob([response.data], { type: 'application/pdf' }));
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      const safeNum = (spk.nomorSPK || spk.id).replace(/[^a-zA-Z0-9_-]/g, '-');
+      link.download = `SPK_${safeNum}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(blobUrl);
+    } catch (err) {
+      setErrorMsg(`Gagal mengunduh PDF: ${getErrorMessage(err)}`);
+    }
   };
 
   const downloadSpkTemplate = () => {
@@ -853,29 +843,47 @@ const MasterDashboard = ({ onSettingsSaved }) => {
     </div>
   ) : null;
 
+  const dashboardTitle = isAdmin
+    ? 'Dashboard Rektorat (Admin)'
+    : isVendor
+    ? 'Portal Bengkel Rekanan (Vendor)'
+    : 'Portal Pengemudi (Client)';
+
+  const dashboardSubtitle = isAdmin
+    ? 'Kelola data master, verifikasi pengguna, dan alur persetujuan SPK secara terpusat.'
+    : isVendor
+    ? 'Pantau SPK yang ditugaskan ke bengkel Anda dan unggah bukti penyelesaian.'
+    : 'Ajukan permohonan perbaikan kendaraan dinas dan pantau progres SPK Anda.';
+
   return (
-    <div className="max-w-6xl mx-auto py-8">
+    <div className="max-w-6xl mx-auto py-8 px-4">
       
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-8 gap-6">
         <div>
-          <h1 className="text-3xl font-bold text-gray-800">Administrator Dashboard</h1>
-          <p className="text-gray-500 text-sm mt-1">Kelola data master dan riwayat SPK secara terpusat.</p>
+          <h1 className="text-3xl font-bold text-gray-800">{dashboardTitle}</h1>
+          <p className="text-gray-500 text-sm mt-1">{dashboardSubtitle}</p>
         </div>
-        <Link to="/create-spk" className="bg-green-600 text-white px-5 py-2.5 rounded-lg font-bold hover:bg-green-700 transition-colors shadow w-full sm:w-auto text-center">
-          + Buat SPK Baru
-        </Link>
+        {(isAdmin || isClient) && (
+          <Link to="/create-spk" className="bg-green-600 text-white px-5 py-2.5 rounded-lg font-bold hover:bg-green-700 transition-colors shadow w-full sm:w-auto text-center">
+            {isClient ? '+ Ajukan Perbaikan SPK' : '+ Buat SPK Baru'}
+          </Link>
+        )}
       </div>
 
-      <BudgetWidget />
+      {isAdmin && <BudgetWidget />}
 
       {/* Tabs */}
       <div className="bg-white rounded-t-lg shadow-sm border-b border-gray-200 flex overflow-x-auto [&::-webkit-scrollbar]:hidden">
         <button onClick={() => setActiveTab('spk')} className={tabClass('spk')}>Riwayat SPK</button>
-        <button onClick={() => setActiveTab('vehicles')} className={tabClass('vehicles')}>Master Kendaraan</button>
-        <button onClick={() => setActiveTab('signatories')} className={tabClass('signatories')}>Master Pejabat & Teknisi</button>
-        <button onClick={() => setActiveTab('vendors')} className={tabClass('vendors')}>Master Bengkel</button>
-        <button onClick={() => setActiveTab('legalitas')} className={tabClass('legalitas')}>Manajemen Legalitas</button>
-        <button onClick={() => setActiveTab('settings')} className={tabClass('settings')}>Pengaturan Sistem</button>
+        {isAdmin && (
+          <>
+            <button onClick={() => setActiveTab('vehicles')} className={tabClass('vehicles')}>Master Kendaraan</button>
+            <button onClick={() => setActiveTab('signatories')} className={tabClass('signatories')}>Master Pejabat & Teknisi</button>
+            <button onClick={() => setActiveTab('vendors')} className={tabClass('vendors')}>Master Bengkel</button>
+            <button onClick={() => setActiveTab('legalitas')} className={tabClass('legalitas')}>Manajemen Legalitas</button>
+            <button onClick={() => setActiveTab('settings')} className={tabClass('settings')}>Pengaturan Sistem</button>
+          </>
+        )}
       </div>
 
       {/* Content Area */}
@@ -910,15 +918,17 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                   <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-4 gap-4">
                     <h2 className="text-xl font-bold">Riwayat SPK Terbaru</h2>
                     <div className="flex flex-col sm:flex-row gap-3 w-full md:w-auto items-center">
-                      <div className="flex gap-2 w-full sm:w-auto justify-end">
-                        <button onClick={downloadSpkTemplate} className="text-blue-600 hover:text-blue-800 text-xs font-semibold underline px-2">Template CSV</button>
-                        <button onClick={() => handleExportJSON(filteredSpks)} className="bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded text-sm font-medium border border-gray-300">Export JSON</button>
-                        <button onClick={() => handleExportCSV(filteredSpks)} className="bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded text-sm font-medium border border-gray-300">Export CSV</button>
-                        <button onClick={() => fileInputRef.current?.click()} disabled={loading} className="bg-blue-50 hover:bg-blue-100 text-blue-700 px-3 py-1.5 rounded text-sm font-medium border border-blue-200 disabled:opacity-50">
-                          {loading ? 'Mengimpor...' : 'Import Data'}
-                        </button>
-                        <input type="file" accept=".csv, .json" className="hidden" ref={fileInputRef} onChange={handleImportFile} disabled={loading} />
-                      </div>
+                      {isAdmin && (
+                        <div className="flex gap-2 w-full sm:w-auto justify-end">
+                          <button onClick={downloadSpkTemplate} className="text-blue-600 hover:text-blue-800 text-xs font-semibold underline px-2">Template CSV</button>
+                          <button onClick={() => handleServerExport('json')} className="bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded text-sm font-medium border border-gray-300">Export JSON</button>
+                          <button onClick={() => handleServerExport('csv')} className="bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded text-sm font-medium border border-gray-300">Export CSV</button>
+                          <button onClick={() => fileInputRef.current?.click()} disabled={loading} className="bg-blue-50 hover:bg-blue-100 text-blue-700 px-3 py-1.5 rounded text-sm font-medium border border-blue-200 disabled:opacity-50">
+                            {loading ? 'Mengimpor...' : 'Import Data'}
+                          </button>
+                          <input type="file" accept=".csv, .json" className="hidden" ref={fileInputRef} onChange={handleImportFile} disabled={loading} />
+                        </div>
+                      )}
                       <input 
                         type="text" 
                         placeholder="Cari No. SPK atau Plat..." 
@@ -970,14 +980,16 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                         )}
                       </div>
                       <div className="flex items-center gap-2 w-full sm:w-auto justify-end flex-wrap">
-                        <button
-                          type="button"
-                          onClick={handleBulkDeleteSPK}
-                          disabled={isDownloading || loading}
-                          className="bg-white hover:bg-red-50 text-red-600 border border-red-200 px-3.5 py-1.5 rounded-lg text-sm font-semibold flex items-center gap-1.5 shadow-2xs hover:shadow-xs transition-all disabled:opacity-50"
-                        >
-                          <span>🗑️</span> Hapus ({selectedSpkIds.length})
-                        </button>
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            onClick={handleBulkDeleteSPK}
+                            disabled={isDownloading || loading}
+                            className="bg-white hover:bg-red-50 text-red-600 border border-red-200 px-3.5 py-1.5 rounded-lg text-sm font-semibold flex items-center gap-1.5 shadow-2xs hover:shadow-xs transition-all disabled:opacity-50"
+                          >
+                            <span>🗑️</span> Hapus ({selectedSpkIds.length})
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={handleBulkDownload}
@@ -1036,7 +1048,11 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                       </thead>
                       <tbody>
                         {filteredSpks.length === 0 && <tr><td colSpan="6" className="p-4 text-center">Belum ada data SPK yang sesuai.</td></tr>}
-                        {currentSpks.map(spk => (
+                        {currentSpks.map(spk => {
+                          const canDownloadPdf = !['PENGAJUAN', 'DITOLAK'].includes(spk.status);
+                          const canEdit = (isAdmin && spk.status !== 'ARSIP') || (isClient && spk.status === 'PENGAJUAN');
+                          const canDelete = (isAdmin && spk.status !== 'ARSIP') || (isClient && spk.status === 'PENGAJUAN');
+                          return (
                           <tr key={spk.id} className={`border-b hover:bg-gray-50 ${selectedSpkIds.includes(spk.id) ? 'bg-blue-50/50' : ''}`}>
                             <td className="p-3 text-center">
                               <input 
@@ -1052,34 +1068,93 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                                 }}
                               />
                             </td>
-                            <td className="p-3 font-semibold">{spk.nomorSPK}</td>
+                            <td className="p-3 font-semibold">{spk.nomorSPK || <span className="text-xs italic text-gray-400">Menunggu Terbit</span>}</td>
                             <td className="p-3 hidden md:table-cell">{spk.tanggalLaporan}</td>
-                            <td className="p-3">{spk.vehicle?.nomor_polisi}</td>
-                            <td className="p-3">{spk.vendor?.nama_bengkel}</td>
+                            <td className="p-3">{spk.vehicle?.nomor_polisi || '-'}</td>
+                            <td className="p-3">{spk.vendor?.nama_bengkel || <span className="text-xs italic text-gray-400">Belum ditetapkan</span>}</td>
                             <td className="p-3 text-center">
-                              <select
-                                value={spk.status || 'DRAFT'}
-                                onChange={(e) => handleStatusChange(spk.id, e.target.value)}
-                                className={`px-2 py-1.5 text-xs rounded-full font-bold text-center appearance-none cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-400
-                                  ${spk.status === 'DRAFT' ? 'bg-gray-200 text-gray-800' : 
-                                    spk.status === 'CHECKED' ? 'bg-yellow-100 text-yellow-800' : 
-                                    spk.status === 'APPROVED' ? 'bg-blue-100 text-blue-800' : 
-                                    spk.status === 'COMPLETED' ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800'}`}
-                              >
-                                <option value="DRAFT" className="bg-white text-black font-normal">DRAFT</option>
-                                <option value="CHECKED" className="bg-white text-black font-normal">CHECKED</option>
-                                <option value="APPROVED" className="bg-white text-black font-normal">APPROVED</option>
-                                <option value="COMPLETED" className="bg-white text-black font-normal">COMPLETED</option>
-                              </select>
+                              <div className="flex flex-col items-center gap-1.5">
+                                <span className={`px-2.5 py-0.5 text-xs rounded-full font-bold border ${SPK_STATUS_BADGE[spk.status] || 'bg-gray-100 text-gray-800 border-gray-300'}`}>
+                                  {spk.status}
+                                </span>
+                                {spk.status === 'DITOLAK' && spk.alasan_penolakan && (
+                                  <span className="text-[11px] text-red-600 max-w-[160px] truncate" title={spk.alasan_penolakan}>
+                                    Alasan: {spk.alasan_penolakan}
+                                  </span>
+                                )}
+                                <div className="flex gap-1 flex-wrap justify-center">
+                                  {isAdmin && spk.status === 'PENGAJUAN' && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => setTransitionState({ spk, targetStatus: 'SPK_TERBIT' })}
+                                        className="bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold px-2 py-0.5 rounded"
+                                      >
+                                        Terbitkan SPK
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setTransitionState({ spk, targetStatus: 'DITOLAK' })}
+                                        className="bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-[11px] font-semibold px-2 py-0.5 rounded"
+                                      >
+                                        Tolak
+                                      </button>
+                                    </>
+                                  )}
+                                  {isVendor && spk.status === 'SPK_TERBIT' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setTransitionState({ spk, targetStatus: 'DALAM_PERBAIKAN' })}
+                                      className="bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-semibold px-2 py-0.5 rounded"
+                                    >
+                                      Mulai Perbaikan
+                                    </button>
+                                  )}
+                                  {isVendor && spk.status === 'DALAM_PERBAIKAN' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setTransitionState({ spk, targetStatus: 'SELESAI' })}
+                                      className="bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold px-2 py-0.5 rounded"
+                                    >
+                                      Selesaikan
+                                    </button>
+                                  )}
+                                  {isAdmin && spk.status === 'SELESAI' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setTransitionState({ spk, targetStatus: 'ARSIP' })}
+                                      className="bg-purple-600 hover:bg-purple-700 text-white text-[11px] font-semibold px-2 py-0.5 rounded"
+                                    >
+                                      Arsipkan
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
                             </td>
-                            <td className="p-3 text-center space-x-4">
-                              <Link to={`/print/${spk.id}`} className="text-gray-600 hover:text-blue-600 transition-colors" title="Pratinjau">👁️</Link>
-                              <Link to={`/edit-spk/${spk.id}`} className="text-gray-600 hover:text-green-600 transition-colors" title="Edit">✏️</Link>
-                              <Link to={`/print/${spk.id}?autoDownload=true`} target="_blank" className="text-gray-600 hover:text-purple-600 transition-colors" title="Download PDF Langsung">📥</Link>
-                              <button onClick={() => setSpkToDelete(spk)} className="text-gray-600 hover:text-red-600 transition-colors" title="Hapus">🗑️</button>
+                            <td className="p-3 text-center space-x-3 whitespace-nowrap">
+                              {(canDownloadPdf || isAdmin) && (
+                                <Link to={`/print/${spk.id}`} className="text-gray-600 hover:text-blue-600 transition-colors" title="Pratinjau">👁️</Link>
+                              )}
+                              {canEdit && (
+                                <Link to={`/edit-spk/${spk.id}`} className="text-gray-600 hover:text-green-600 transition-colors" title="Edit">✏️</Link>
+                              )}
+                              {canDownloadPdf && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDownloadProtectedPdf(spk)}
+                                  className="text-gray-600 hover:text-purple-600 transition-colors"
+                                  title="Download PDF Resmi"
+                                >
+                                  📥
+                                </button>
+                              )}
+                              {canDelete && (
+                                <button type="button" onClick={() => setSpkToDelete(spk)} className="text-gray-600 hover:text-red-600 transition-colors" title="Hapus">🗑️</button>
+                              )}
                             </td>
                           </tr>
-                        ))}
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -1351,10 +1426,13 @@ const MasterDashboard = ({ onSettingsSaved }) => {
               <ModulLegalitas vehicles={vehicles} setVehicles={setVehicles} signatories={signatories} />
             )}
             {/* TAB: SETTINGS */}
-            {activeTab === 'settings' && (
+            {activeTab === 'settings' && isAdmin && (
               <div>
                 <h2 className="text-xl font-bold mb-4">Pengaturan Sistem</h2>
                 <SuccessAlert />
+                <div className="mb-6">
+                  <UserManagementPanel />
+                </div>
                 
                 <div className="bg-gray-50 p-6 rounded-lg border border-gray-200 max-w-xl">
                   <h3 className="font-semibold text-lg text-gray-800 mb-2">Identitas Aplikasi</h3>
@@ -1583,6 +1661,22 @@ const MasterDashboard = ({ onSettingsSaved }) => {
           </>
         )}
       </div>
+
+      {/* Modal Transisi Status SPK */}
+      {transitionState.spk && (
+        <SpkTransitionModal
+          spk={transitionState.spk}
+          targetStatus={transitionState.targetStatus}
+          vendors={vendors}
+          onClose={() => setTransitionState({ spk: null, targetStatus: null })}
+          onSuccess={(updatedSpk) => {
+            setSpks((prev) => prev.map((item) => (item.id === updatedSpk.id ? updatedSpk : item)));
+            setTransitionState({ spk: null, targetStatus: null });
+            setSuccessMsg(`Status SPK berhasil diubah menjadi ${updatedSpk.status}.`);
+            setTimeout(() => setSuccessMsg(''), 5000);
+          }}
+        />
+      )}
 
       {/* Modal Hapus SPK */}
       {spkToDelete && (

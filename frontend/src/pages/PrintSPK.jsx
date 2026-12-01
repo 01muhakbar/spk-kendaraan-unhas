@@ -133,7 +133,15 @@ const PrintSPK = ({ onReady }) => {
       if (kop.status === 'fulfilled') setKopSettings(kop.value);
       if (lembar.status === 'fulfilled') setLembarSettings(lembar.value);
       const failed = [];
-      if (spkResult.status === 'rejected') failed.push('data SPK');
+      if (spkResult.status === 'rejected') {
+        const errStatus = spkResult.reason?.response?.status;
+        if (errStatus === 403) {
+          setLoadError(spkResult.reason?.response?.data?.message || 'Akses ditolak: Anda tidak memiliki izin melihat dokumen SPK ini.');
+          setLoading(false);
+          return;
+        }
+        failed.push('data SPK');
+      }
       if (sdm.status === 'rejected') failed.push('data pejabat');
       
       if (failed.length) {
@@ -182,10 +190,22 @@ const PrintSPK = ({ onReady }) => {
     }
   }, [loading, spk, loadError, location.search]);
 
-  const handleDownloadPDF = () => {
-    // Karena html2pdf.js tidak mendukung oklch (Tailwind v4),
-    // kita memanggil fungsi print bawaan sebagai fallback.
-    window.print();
+  const handleDownloadPDF = async () => {
+    try {
+      const response = await axios.get(`${API}/spk/${id}/download-pdf`, { responseType: 'blob' });
+      const blobUrl = window.URL.createObjectURL(new Blob([response.data], { type: 'application/pdf' }));
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      const safeNum = spk?.nomorSPK ? spk.nomorSPK.replace(/\//g, '-') : id;
+      link.download = `SPK_${safeNum}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(blobUrl);
+    } catch (err) {
+      const msg = err?.response?.data?.message || err?.response?.data?.error || 'Gagal mengunduh PDF resmi. Pastikan status SPK minimal SPK_TERBIT.';
+      alert(msg);
+    }
   };
 
   if (loading) return (

@@ -1,8 +1,12 @@
 {
   "name": "spk-unhas",
   "version": "1.0.0",
+  "main": "backend/index.js",
   "scripts": {
-    "dev": "npx concurrently \"cd backend && npx nodemon index.js\" \"cd frontend && npm run dev\""
+    "dev": "npx concurrently \"cd backend && npx nodemon index.js\" \"cd frontend && npm run dev\"",
+    "build": "npm --prefix backend install && npm --prefix frontend install --include=dev && npm --prefix frontend run build",
+    "start": "node backend/index.js",
+    "test": "npm --prefix backend test"
   },
   "dependencies": {
     "mysql2": "^3.24.4"

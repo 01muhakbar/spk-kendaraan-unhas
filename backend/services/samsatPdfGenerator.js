@@ -386,5 +386,6 @@ const generateSamsatLetterPDF = async (data) => {
 module.exports = {
   generateSamsatLetterPDF,
   formatTanggalIndo,
-  formatWheelDescription
+  formatWheelDescription,
+  getLogoBuffer
 };

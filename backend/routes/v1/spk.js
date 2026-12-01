@@ -3,58 +3,332 @@ const router = express.Router();
 const SPK = require('../../models/SPK');
 const Vehicle = require('../../models/Vehicle');
 const VendorMaster = require('../../models/VendorMaster');
+const Signatory = require('../../models/Signatory');
+const SystemSetting = require('../../models/SystemSetting');
 const sequelize = require('../../config/database');
 const { Op } = require('sequelize');
 const { z } = require('zod');
+const multer = require('multer');
+const { CloudinaryStorage } = require('multer-storage-cloudinary');
+const cloudinary = require('cloudinary').v2;
+const { authenticate, authorizeRoles } = require('../../middleware/auth');
+const { getClientIp, logAudit } = require('../../services/auditLogger');
+const { generateSpkPDF } = require('../../services/spkPdfGenerator');
 
 if (!SPK || !Vehicle || !VendorMaster) {
   console.error('CRITICAL: One or more models are undefined upon import in spk.js');
 }
 
-/**
- * Generate nomor SPK dengan format: {urut}/RT/P-Kend/2026
- * Nomor urut di-reset setiap tahun dan di-pad menjadi 3 digit.
- */
-const generateSPKNumber = async () => {
-  const tahun = new Date().getFullYear();
+const SPK_INCLUDES = [
+  { model: Vehicle, as: 'vehicle' },
+  { model: VendorMaster, as: 'vendor' }
+];
 
-  const lastSPK = await SPK.findOne({
-    where: {
-      nomorSPK: {
-        [Op.like]: `%/RT/P-Kend/${tahun}`
-      }
-    },
-    order: [['nomorUrut', 'DESC']]
-  });
-
-  const nextUrut = lastSPK ? lastSPK.nomorUrut + 1 : 1;
-  const paddedUrut = nextUrut.toString().padStart(3, '0');
-  const nomorSPK = `${paddedUrut}/RT/P-Kend/${tahun}`;
-
-  return { nomorSPK, nomorUrut: nextUrut };
+const TRANSITION_RULES = {
+  'PENGAJUAN->SPK_TERBIT': {
+    roles: ['ADMIN'],
+    aksi: 'APPROVE_SPK'
+  },
+  'PENGAJUAN->DITOLAK': {
+    roles: ['ADMIN'],
+    aksi: 'REJECT_SPK'
+  },
+  'SPK_TERBIT->DALAM_PERBAIKAN': {
+    roles: ['VENDOR'],
+    aksi: 'START_REPAIR'
+  },
+  'DALAM_PERBAIKAN->SELESAI': {
+    roles: ['VENDOR'],
+    aksi: 'FINISH_REPAIR'
+  },
+  'SELESAI->ARSIP': {
+    roles: ['ADMIN'],
+    aksi: 'ARCHIVE_SPK'
+  }
 };
 
-// GET next SPK number
-router.get('/next-number', async (req, res) => {
+const EDITABLE_FIELDS = [
+  'tanggalLaporan',
+  'daftarKerusakan',
+  'tabelPengecekan',
+  'tanggalPengecekan',
+  'tanggalPersetujuan',
+  'tabelPekerjaan',
+  'masaGaransi',
+  'tanggalMasukBengkel',
+  'penerimaType',
+  'pelaporType',
+  'tabelPekerjaanType',
+  'vehicleId',
+  'vendorId',
+  'foto_kondisi_awal',
+  'foto_hasil_perbaikan',
+  'nota_url',
+  'rincian_biaya'
+];
+
+const todayISO = () => new Date().toISOString().slice(0, 10);
+
+/**
+ * Hitung nomor urut SPK berikutnya untuk tahun berjalan.
+ * Menggunakan paranoid: false agar nomor SPK yang pernah di-soft-delete tidak bentrok.
+ */
+const allocateSPKNumber = async (transaction = null, { isManualEdit = false, nomorUrutInput = null } = {}) => {
+  const tahun = new Date().getFullYear();
+  let finalNomorUrut;
+
+  if (isManualEdit && nomorUrutInput) {
+    finalNomorUrut = parseInt(nomorUrutInput, 10);
+    if (!Number.isInteger(finalNomorUrut) || finalNomorUrut < 1) {
+      throw new Error('Nomor urut SPK manual tidak valid.');
+    }
+  } else {
+    const queryOptions = {
+      attributes: [[sequelize.fn('MAX', sequelize.col('nomorUrut')), 'max_nomor']],
+      where: { tahun },
+      paranoid: false
+    };
+    if (transaction) {
+      queryOptions.transaction = transaction;
+      queryOptions.lock = transaction.LOCK.UPDATE;
+    }
+    const maxSpk = await SPK.findOne(queryOptions);
+    const maxNumber = maxSpk?.getDataValue?.('max_nomor') || maxSpk?.max_nomor || 0;
+    finalNomorUrut = Number(maxNumber) + 1;
+  }
+
+  const paddedUrut = finalNomorUrut.toString().padStart(3, '0');
+  const nomorSPK = `${paddedUrut}/RT/P-Kend/${tahun}`;
+  return { nomorSPK, nomorUrut: finalNomorUrut, tahun };
+};
+
+const hasNonEmptyDamageList = (daftarKerusakan) => {
+  if (!Array.isArray(daftarKerusakan)) return false;
+  return daftarKerusakan.some((item) => typeof item === 'string' && item.trim().length > 0);
+};
+
+const EVIDENCE_ALLOWED_MIME = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+const evidenceStorage = new CloudinaryStorage({
+  cloudinary,
+  params: {
+    folder: 'spk_unhas/evidence',
+    resource_type: 'auto',
+    allowed_formats: ['jpg', 'jpeg', 'png', 'webp', 'pdf']
+  }
+});
+
+const uploadEvidenceMiddleware = multer({
+  storage: evidenceStorage,
+  limits: { fileSize: 4 * 1024 * 1024, files: 1, fields: 2 },
+  fileFilter: (req, file, callback) => {
+    const type = String(req.query.type || 'kondisi_awal');
+    if (type !== 'nota' && file.mimetype === 'application/pdf') {
+      const err = new Error('Foto kondisi/hasil perbaikan hanya mendukung format JPG, PNG, atau WEBP.');
+      err.code = 'INVALID_EVIDENCE_FORMAT';
+      return callback(err);
+    }
+    if (!EVIDENCE_ALLOWED_MIME.includes(file.mimetype)) {
+      const err = new Error('Format file bukti harus JPG, PNG, WEBP, atau PDF.');
+      err.code = 'INVALID_EVIDENCE_FORMAT';
+      return callback(err);
+    }
+    callback(null, true);
+  }
+}).single('file');
+
+const sanitizeCsvCell = (val) => {
+  const str = val == null ? '' : String(val);
+  const neutralized = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+  return `"${neutralized.replace(/"/g, '""')}"`;
+};
+
+const buildExportRows = (list) => list.map((spk) => ({
+  id: spk.id,
+  nomorSPK: spk.nomorSPK || '-',
+  status: spk.status,
+  tanggalLaporan: spk.tanggalLaporan || '',
+  tanggalPersetujuan: spk.tanggalPersetujuan || '',
+  tanggalMasukBengkel: spk.tanggalMasukBengkel || '',
+  nomorPolisi: spk.vehicle?.nomor_polisi || '-',
+  merekType: spk.vehicle?.merek_type || '-',
+  namaBengkel: spk.vendor?.nama_bengkel || '-',
+  daftarKerusakan: Array.isArray(spk.daftarKerusakan) ? spk.daftarKerusakan.join('; ') : '',
+  masaGaransi: spk.masaGaransi || ''
+}));
+
+const buildScopedExportWhere = (req) => {
+  const where = {};
+  if (req.user.role === 'VENDOR') {
+    if (!req.user.bengkel_id) {
+      const err = new Error('Akun vendor belum terhubung dengan Master Bengkel.');
+      err.statusCode = 403;
+      throw err;
+    }
+    where.vendorId = req.user.bengkel_id;
+    where.status = { [Op.notIn]: ['PENGAJUAN', 'DITOLAK'] };
+  } else if (req.query.status) {
+    where.status = String(req.query.status).toUpperCase();
+  }
+  return where;
+};
+
+// Semua endpoint SPK wajib terautentikasi
+router.use(authenticate);
+
+// POST /api/v1/spk/upload-evidence?type=kondisi_awal|hasil_perbaikan|nota
+router.post('/upload-evidence', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), (req, res, next) => {
+  const evidenceType = String(req.query.type || 'kondisi_awal');
+  if (!['kondisi_awal', 'hasil_perbaikan', 'nota'].includes(evidenceType)) {
+    return res.status(400).json({ error: 'Tipe bukti tidak valid (gunakan kondisi_awal, hasil_perbaikan, atau nota).' });
+  }
+  if (req.user.role === 'CLIENT' && evidenceType !== 'kondisi_awal') {
+    return res.status(403).json({ message: 'Akses ditolak: Sopir hanya dapat mengunggah foto kondisi awal.', error: 'Akses ditolak: Sopir hanya dapat mengunggah foto kondisi awal.' });
+  }
+  if (req.user.role === 'VENDOR' && !['hasil_perbaikan', 'nota'].includes(evidenceType)) {
+    return res.status(403).json({ message: 'Akses ditolak: Bengkel hanya dapat mengunggah foto hasil perbaikan atau nota.', error: 'Akses ditolak: Bengkel hanya dapat mengunggah foto hasil perbaikan atau nota.' });
+  }
+
+  uploadEvidenceMiddleware(req, res, (error) => {
+    if (!error) return next();
+    if (error.code === 'LIMIT_FILE_SIZE') {
+      return res.status(413).json({ error: 'Ukuran file bukti maksimal 4 MB.' });
+    }
+    if (error.code === 'INVALID_EVIDENCE_FORMAT') {
+      return res.status(400).json({ error: error.message });
+    }
+    if (error instanceof multer.MulterError) {
+      return res.status(400).json({ error: 'Unggah satu file bukti melalui field "file".' });
+    }
+    const status = error.http_code === 400 ? 400 : 502;
+    return res.status(status).json({ error: status === 400 ? 'File bukti tidak valid.' : 'Layanan unggah bukti tidak tersedia. Silakan coba lagi.' });
+  });
+}, async (req, res) => {
   try {
-    const { nomorUrut } = await generateSPKNumber();
+    if (!req.file) {
+      return res.status(400).json({ error: 'Tidak ada file bukti yang diunggah.' });
+    }
+    const evidenceType = String(req.query.type || 'kondisi_awal');
+    await logAudit({
+      userId: req.user.id,
+      aksi: 'UPLOAD_EVIDENCE',
+      entitas: 'SPK',
+      entitasId: 'UPLOAD',
+      detailPerubahan: { type: evidenceType, public_id: req.file.filename || null },
+      ipAddress: getClientIp(req)
+    });
+    return res.status(201).json({
+      url: req.file.path,
+      public_id: req.file.filename || null,
+      type: evidenceType
+    });
+  } catch (error) {
+    return res.status(500).json({ error: 'Gagal menyimpan metadata bukti.' });
+  }
+});
+
+// GET /api/v1/spk/export/csv — ADMIN atau VENDOR (terfilter ketat ke bengkel_id miliknya)
+router.get('/export/csv', authorizeRoles('ADMIN', 'VENDOR'), async (req, res) => {
+  try {
+    const where = buildScopedExportWhere(req);
+    const list = await SPK.findAll({
+      where,
+      include: SPK_INCLUDES,
+      order: [['tahun', 'DESC'], ['nomorUrut', 'DESC'], ['createdAt', 'DESC']]
+    });
+
+    const rows = buildExportRows(list);
+    const headers = [
+      'ID', 'Nomor SPK', 'Status', 'Tanggal Laporan', 'Tanggal Persetujuan',
+      'Tanggal Masuk Bengkel', 'No. Polisi', 'Merek/Type', 'Bengkel', 'Daftar Kerusakan', 'Masa Garansi'
+    ];
+    const csvLines = [
+      headers.map(sanitizeCsvCell).join(','),
+      ...rows.map((r) => [
+        r.id, r.nomorSPK, r.status, r.tanggalLaporan, r.tanggalPersetujuan,
+        r.tanggalMasukBengkel, r.nomorPolisi, r.merekType, r.namaBengkel, r.daftarKerusakan, r.masaGaransi
+      ].map(sanitizeCsvCell).join(','))
+    ];
+
+    await logAudit({
+      userId: req.user.id,
+      aksi: 'EXPORT_CSV',
+      entitas: 'SPK',
+      entitasId: 'BULK',
+      detailPerubahan: { count: rows.length, role: req.user.role },
+      ipAddress: getClientIp(req)
+    });
+
+    const filename = `spk-export-${todayISO()}.csv`;
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    return res.status(200).send(csvLines.join('\r\n'));
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({ error: error.message });
+  }
+});
+
+// GET /api/v1/spk/export/json — ADMIN atau VENDOR (terfilter ketat ke bengkel_id miliknya)
+router.get('/export/json', authorizeRoles('ADMIN', 'VENDOR'), async (req, res) => {
+  try {
+    const where = buildScopedExportWhere(req);
+    const list = await SPK.findAll({
+      where,
+      include: SPK_INCLUDES,
+      order: [['tahun', 'DESC'], ['nomorUrut', 'DESC'], ['createdAt', 'DESC']]
+    });
+
+    const rows = buildExportRows(list);
+
+    await logAudit({
+      userId: req.user.id,
+      aksi: 'EXPORT_JSON',
+      entitas: 'SPK',
+      entitasId: 'BULK',
+      detailPerubahan: { count: rows.length, role: req.user.role },
+      ipAddress: getClientIp(req)
+    });
+
+    const filename = `spk-export-${todayISO()}.json`;
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    return res.status(200).send(JSON.stringify(rows, null, 2));
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({ error: error.message });
+  }
+});
+
+// GET next SPK number (khusus ADMIN)
+router.get('/next-number', authorizeRoles('ADMIN'), async (req, res) => {
+  try {
+    const { nomorUrut } = await allocateSPKNumber();
     res.json({ nextUrut: nomorUrut.toString().padStart(3, '0') });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
 });
 
-// GET semua SPK
-router.get('/', async (req, res) => {
+// GET semua SPK dengan Data Scoping otomatis per Role (Lapis 2)
+router.get('/', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), async (req, res) => {
   try {
+    const where = {};
+
+    if (req.user.role === 'VENDOR') {
+      if (!req.user.bengkel_id) {
+        return res.status(403).json({ message: 'Akun vendor belum terhubung dengan Master Bengkel.', error: 'Akun vendor belum terhubung dengan Master Bengkel.' });
+      }
+      where.vendorId = req.user.bengkel_id;
+      where.status = { [Op.notIn]: ['PENGAJUAN', 'DITOLAK'] };
+    } else if (req.user.role === 'CLIENT') {
+      where.created_by = req.user.id;
+    }
+
     const data = await SPK.findAll({
-      include: [
-        { model: Vehicle, as: 'vehicle' },
-        { model: VendorMaster, as: 'vendor' }
-      ],
+      where,
+      include: SPK_INCLUDES,
       order: [
         ['tahun', 'DESC'],
-        ['nomorUrut', 'DESC']
+        ['nomorUrut', 'DESC'],
+        ['createdAt', 'DESC']
       ]
     });
     res.json(data);
@@ -63,81 +337,208 @@ router.get('/', async (req, res) => {
   }
 });
 
-// GET satu SPK by id
-router.get('/:id', async (req, res) => {
+// GET /api/v1/spk/:id/download-pdf — Unduh PDF SPK resmi (Anti-IDOR, Status >= SPK_TERBIT untuk VENDOR/CLIENT, & Audit Trail)
+router.get('/:id/download-pdf', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), async (req, res) => {
   try {
-    const data = await SPK.findByPk(req.params.id, {
-      include: [
-        { model: Vehicle, as: 'vehicle' },
-        { model: VendorMaster, as: 'vendor' }
-      ]
+    const spk = await SPK.findByPk(req.params.id, { include: SPK_INCLUDES });
+    if (!spk) return res.status(404).json({ error: 'SPK tidak ditemukan' });
+
+    // 1. Cek Kepemilikan (Anti-IDOR)
+    if (req.user.role === 'CLIENT' && spk.created_by !== req.user.id) {
+      return res.status(403).json({
+        message: 'Akses ditolak: Anda tidak memiliki izin mengunduh dokumen SPK milik pengguna lain.',
+        error: 'Akses ditolak: Anda tidak memiliki izin mengunduh dokumen SPK milik pengguna lain.'
+      });
+    }
+    if (req.user.role === 'VENDOR' && spk.vendorId !== req.user.bengkel_id) {
+      return res.status(403).json({
+        message: 'Akses ditolak: Dokumen SPK bukan milik bengkel Anda.',
+        error: 'Akses ditolak: Dokumen SPK bukan milik bengkel Anda.'
+      });
+    }
+
+    // 2. Cek Kelayakan Status Dokumen (VENDOR & CLIENT wajib >= SPK_TERBIT)
+    if (['VENDOR', 'CLIENT'].includes(req.user.role) && ['PENGAJUAN', 'DITOLAK'].includes(spk.status)) {
+      return res.status(403).json({
+        message: 'Unduhan ditolak: Dokumen SPK resmi hanya dapat diunduh setelah berstatus SPK_TERBIT.',
+        error: 'Unduhan ditolak: Dokumen SPK resmi hanya dapat diunduh setelah berstatus SPK_TERBIT.'
+      });
+    }
+
+    const [pejabat, settingsRows] = await Promise.all([
+      Signatory.findAll(),
+      SystemSetting.findAll()
+    ]);
+
+    const kopSettings = {};
+    const lembarSettings = {};
+    let logoUrl = null;
+
+    settingsRows.forEach((s) => {
+      if (s.setting_key === 'LOGO_KOP_SURAT') {
+        logoUrl = s.setting_value;
+      } else if (s.setting_key.startsWith('LEMBAR')) {
+        lembarSettings[s.setting_key] = s.setting_value;
+      } else {
+        kopSettings[s.setting_key] = s.setting_value;
+      }
     });
+
+    const pdfBuffer = await generateSpkPDF({
+      spk,
+      pejabat,
+      kopSettings,
+      lembarSettings,
+      logoUrl
+    });
+
+    await logAudit({
+      userId: req.user.id,
+      aksi: 'DOWNLOAD_PDF',
+      entitas: 'SPK',
+      entitasId: spk.id,
+      detailPerubahan: {
+        status: spk.status,
+        nomorSPK: spk.nomorSPK || null
+      },
+      ipAddress: getClientIp(req)
+    });
+
+    const safeNomor = (spk.nomorSPK || spk.id).replace(/[^a-zA-Z0-9_-]/g, '-');
+    const safePlat = (spk.vehicle?.nomor_polisi || 'UNHAS').replace(/\s+/g, '-');
+    const filename = `SPK_${safeNomor}_${safePlat}.pdf`;
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Length', pdfBuffer.length);
+    return res.status(200).send(pdfBuffer);
+  } catch (error) {
+    console.error('Gagal generate PDF SPK:', error);
+    return res.status(500).json({ error: 'Gagal membuat PDF SPK: ' + error.message });
+  }
+});
+
+// GET satu SPK by id dengan pengecekan Anti-IDOR
+router.get('/:id', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), async (req, res) => {
+  try {
+    const data = await SPK.findByPk(req.params.id, { include: SPK_INCLUDES });
     if (!data) return res.status(404).json({ error: 'SPK tidak ditemukan' });
+
+    if (req.user.role === 'VENDOR') {
+      if (data.vendorId !== req.user.bengkel_id || ['PENGAJUAN', 'DITOLAK'].includes(data.status)) {
+        return res.status(403).json({ message: 'Akses ditolak: SPK bukan milik bengkel Anda atau belum terbit.', error: 'Akses ditolak: SPK bukan milik bengkel Anda atau belum terbit.' });
+      }
+    } else if (req.user.role === 'CLIENT') {
+      if (data.created_by !== req.user.id) {
+        return res.status(403).json({ message: 'Akses ditolak: Anda tidak memiliki izin melihat SPK ini.', error: 'Akses ditolak: Anda tidak memiliki izin melihat SPK ini.' });
+      }
+    }
+
     res.json(data);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
 });
 
-// POST — buat SPK baru
-router.post('/', async (req, res) => {
+// POST — buat pengajuan SPK baru (CLIENT atau ADMIN, status awal wajib PENGAJUAN)
+router.post('/', authorizeRoles('ADMIN', 'CLIENT'), async (req, res) => {
   const t = await sequelize.transaction();
   try {
-    const tahun = new Date().getFullYear();
-    let { nomorUrutInput, isManualEdit, ...dataLainnya } = req.body;
-    let finalNomorSPK, finalNomorUrut;
+    const {
+      tanggalLaporan,
+      daftarKerusakan,
+      tabelPengecekan,
+      tanggalPengecekan,
+      tabelPekerjaan,
+      penerimaType,
+      pelaporType,
+      tabelPekerjaanType,
+      vehicleId: requestedVehicleId,
+      foto_kondisi_awal
+    } = req.body;
 
-    if (isManualEdit && nomorUrutInput) {
-      finalNomorUrut = parseInt(nomorUrutInput, 10);
-      const paddedUrut = finalNomorUrut.toString().padStart(3, '0');
-      finalNomorSPK = `${paddedUrut}/RT/P-Kend/${tahun}`;
-    } else {
-      // Locking row level untuk mencegah race condition
-      const maxSpk = await SPK.findOne({
-        attributes: [[sequelize.fn('MAX', sequelize.col('nomorUrut')), 'max_nomor']],
-        where: { tahun: tahun },
-        transaction: t,
-        lock: t.LOCK.UPDATE
+    const vehicleId = (req.user.role === 'CLIENT' && req.user.kendaraan_id)
+      ? req.user.kendaraan_id
+      : requestedVehicleId;
+
+    if (req.user.role === 'CLIENT' && req.user.kendaraan_id && requestedVehicleId && requestedVehicleId !== req.user.kendaraan_id) {
+      await t.rollback();
+      return res.status(403).json({
+        message: 'Akses ditolak: Anda hanya dapat mengajukan SPK untuk kendaraan dinas yang ditugaskan.',
+        error: 'Akses ditolak: Anda hanya dapat mengajukan SPK untuk kendaraan dinas yang ditugaskan.'
       });
-      const maxNumber = maxSpk.getDataValue('max_nomor') || 0;
-      finalNomorUrut = maxNumber + 1;
-      const paddedUrut = finalNomorUrut.toString().padStart(3, '0');
-      finalNomorSPK = `${paddedUrut}/RT/P-Kend/${tahun}`;
+    }
+
+    if (!vehicleId) {
+      await t.rollback();
+      return res.status(400).json({ error: 'Kendaraan (No. Polisi) wajib dipilih.' });
+    }
+
+    const vehicle = await Vehicle.findByPk(vehicleId, { transaction: t });
+    if (!vehicle) {
+      await t.rollback();
+      return res.status(404).json({ error: 'Kendaraan tidak ditemukan di Master Kendaraan.' });
+    }
+
+    if (!hasNonEmptyDamageList(daftarKerusakan)) {
+      await t.rollback();
+      return res.status(400).json({ error: 'Daftar keluhan/kerusakan wajib diisi minimal 1 item.' });
+    }
+
+    if (!foto_kondisi_awal || String(foto_kondisi_awal).trim() === '') {
+      await t.rollback();
+      return res.status(400).json({ error: 'Foto kondisi awal wajib diunggah saat pengajuan SPK.' });
     }
 
     const newSPK = await SPK.create({
-      ...dataLainnya,
-      nomorSPK: finalNomorSPK,
-      nomorUrut: finalNomorUrut,
-      tahun: tahun
+      tanggalLaporan: tanggalLaporan || todayISO(),
+      daftarKerusakan,
+      tabelPengecekan: Array.isArray(tabelPengecekan) ? tabelPengecekan : [],
+      tanggalPengecekan: tanggalPengecekan || null,
+      tabelPekerjaan: Array.isArray(tabelPekerjaan) ? tabelPekerjaan : [],
+      penerimaType: penerimaType || 'Otomatis',
+      pelaporType: pelaporType || 'Otomatis',
+      tabelPekerjaanType: tabelPekerjaanType || 'Otomatis',
+      vehicleId,
+      vendorId: null,
+      nomorSPK: null,
+      nomorUrut: null,
+      tahun: new Date().getFullYear(),
+      status: 'PENGAJUAN',
+      foto_kondisi_awal: String(foto_kondisi_awal).trim(),
+      created_by: req.user.id,
+      updated_by: req.user.id
     }, { transaction: t });
 
+    await logAudit({
+      userId: req.user.id,
+      aksi: 'CREATE_SPK',
+      entitas: 'SPK',
+      entitasId: newSPK.id,
+      detailPerubahan: {
+        status: 'PENGAJUAN',
+        vehicleId
+      },
+      ipAddress: getClientIp(req),
+      transaction: t
+    });
+
     await t.commit();
-    res.status(201).json(newSPK);
+    return res.status(201).json(newSPK);
   } catch (error) {
     await t.rollback();
-    
-    // Tangkap error jika terjadi konflik unique index (Race Condition)
-    if (error.name === 'SequelizeUniqueConstraintError') {
-      const currentMax = await SPK.max('nomorUrut', { where: { tahun: new Date().getFullYear() } });
-      const rekomendasi_nomor = (currentMax || 0) + 1;
-      return res.status(409).json({ 
-        error: `Nomor SPK sudah digunakan oleh pengguna lain.`, 
-        rekomendasi_nomor: rekomendasi_nomor 
-      });
-    }
-
-    res.status(400).json({ error: error.message });
+    return res.status(400).json({ error: error.message });
   }
 });
 
-// POST - import SPK
-router.post('/import', async (req, res) => {
+// POST - import SPK (Eksklusif ADMIN)
+router.post('/import', authorizeRoles('ADMIN'), async (req, res) => {
   const transaction = await sequelize.transaction();
   try {
     const rawDataArray = req.body;
     if (!Array.isArray(rawDataArray)) {
-      return res.status(400).json({ error: "Format data tidak valid, harus berupa array" });
+      await transaction.rollback();
+      return res.status(400).json({ error: 'Format data tidak valid, harus berupa array' });
     }
 
     const importSchema = z.array(z.object({
@@ -150,74 +551,62 @@ router.post('/import', async (req, res) => {
       Daftar_Kerusakan: z.string().min(1).optional(),
       Rekomendasi: z.string().optional(),
       vehicleId: z.string().uuid().optional(),
-      vendorId: z.string().uuid().optional(),
-    }).passthrough().refine(data => data.Nomor_SPK || data.nomorSPK, { message: "Nomor SPK wajib diisi" })
-      .refine(data => data.Tanggal_Laporan || data.tanggalLaporan, { message: "Tanggal Laporan wajib diisi" })
-      .refine(data => data.Nomor_Polisi || data.vehicleId, { message: "Nomor Polisi / Vehicle ID wajib diisi" })
-      .refine(data => data.Nama_Bengkel || data.vendorId, { message: "Nama Bengkel / Vendor ID wajib diisi" }));
+      vendorId: z.string().uuid().optional()
+    }).passthrough()
+      .refine(data => data.Nomor_SPK || data.nomorSPK, { message: 'Nomor SPK wajib diisi' })
+      .refine(data => data.Tanggal_Laporan || data.tanggalLaporan, { message: 'Tanggal Laporan wajib diisi' })
+      .refine(data => data.Nomor_Polisi || data.vehicleId, { message: 'Nomor Polisi / Vehicle ID wajib diisi' })
+      .refine(data => data.Nama_Bengkel || data.vendorId, { message: 'Nama Bengkel / Vendor ID wajib diisi' }));
 
-    // Validasi skema
     importSchema.parse(rawDataArray);
 
     const processedDataArray = [];
     const skippedRows = [];
 
-    // Lakukan iterasi satu per satu karena ada async lookup ke database
     for (let i = 0; i < rawDataArray.length; i++) {
       const item = rawDataArray[i];
-      const rowNumber = i + 1; // Untuk pesan error agar user friendly (bila baris di CSV)
+      const rowNumber = i + 1;
 
       try {
-        // 1. Dukungan untuk format Human-Readable vs Machine-Readable
         const nomorSPK = item.Nomor_SPK || item.nomorSPK;
         const tanggalLaporan = item.Tanggal_Laporan || item.tanggalLaporan;
-        
-        if (!nomorSPK) throw new Error(`Nomor SPK wajib diisi.`);
-        if (!tanggalLaporan) throw new Error(`Tanggal Laporan wajib diisi.`);
 
-        // 2. Lookup Relasi Data (Vehicle dan Vendor)
+        if (!nomorSPK) throw new Error('Nomor SPK wajib diisi.');
+        if (!tanggalLaporan) throw new Error('Tanggal Laporan wajib diisi.');
+
         let vehicleId = item.vehicleId;
         if (item.Nomor_Polisi) {
           const vehicle = await Vehicle.findOne({ where: { nomor_polisi: item.Nomor_Polisi } });
-          if (!vehicle) {
-            throw new Error(`Nomor Polisi '${item.Nomor_Polisi}' tidak terdaftar.`);
-          }
+          if (!vehicle) throw new Error(`Nomor Polisi '${item.Nomor_Polisi}' tidak terdaftar.`);
           vehicleId = vehicle.id;
         }
 
         let vendorId = item.vendorId;
         if (item.Nama_Bengkel) {
           const vendor = await VendorMaster.findOne({ where: { nama_bengkel: item.Nama_Bengkel } });
-          if (!vendor) {
-            throw new Error(`Nama Bengkel '${item.Nama_Bengkel}' tidak terdaftar.`);
-          }
+          if (!vendor) throw new Error(`Nama Bengkel '${item.Nama_Bengkel}' tidak terdaftar.`);
           vendorId = vendor.id;
         }
 
-        if (!vehicleId) throw new Error(`Nomor Polisi wajib diisi.`);
-        if (!vendorId) throw new Error(`Nama Bengkel wajib diisi.`);
+        if (!vehicleId) throw new Error('Nomor Polisi wajib diisi.');
+        if (!vendorId) throw new Error('Nama Bengkel wajib diisi.');
 
-        // 3. Flattening dan Transformasi JSON (Daftar_Kerusakan)
         let daftarKerusakan = item.daftarKerusakan || [];
         let tabelPekerjaan = item.tabelPekerjaan || [];
         let tabelPengecekan = item.tabelPengecekan || [];
 
         if (item.Daftar_Kerusakan && typeof item.Daftar_Kerusakan === 'string') {
-          // Dukungan pemisahan dengan koma atau newline, serta membersihkan penomoran (cth: "1. ")
-          const kerusakanArrayStr = item.Daftar_Kerusakan.split(/[\n,]+/).map(k => k.trim().replace(/^[0-9]+\.\s*/, '')).filter(Boolean);
-          
-          daftarKerusakan = kerusakanArrayStr;
-          
-          tabelPekerjaan = kerusakanArrayStr.map(k => ({
-            jenisPekerjaan: k,
-            satuan: "",
-            kuantitas: ""
-          }));
+          const kerusakanArrayStr = item.Daftar_Kerusakan
+            .split(/[\n,]+/)
+            .map(k => k.trim().replace(/^[0-9]+\.\s*/, ''))
+            .filter(Boolean);
 
+          daftarKerusakan = kerusakanArrayStr;
+          tabelPekerjaan = kerusakanArrayStr.map(k => ({ jenisPekerjaan: k, satuan: '', kuantitas: '' }));
           tabelPengecekan = kerusakanArrayStr.map(k => ({
             komponenRusak: k,
-            rekomendasi: item.Rekomendasi || "Perbaikan",
-            keterangan: ""
+            rekomendasi: item.Rekomendasi || 'Perbaikan',
+            keterangan: ''
           }));
         }
 
@@ -227,6 +616,9 @@ router.post('/import', async (req, res) => {
           tanggalLaporan,
           vehicleId,
           vendorId,
+          status: 'SPK_TERBIT',
+          created_by: req.user.id,
+          updated_by: req.user.id,
           daftarKerusakan,
           tabelPekerjaan,
           tabelPengecekan
@@ -240,29 +632,38 @@ router.post('/import', async (req, res) => {
       throw new Error(`Semua baris gagal divalidasi. Tidak ada data yang diimpor.\n\nDetail:\n${skippedRows.slice(0, 5).join('\n')}${skippedRows.length > 5 ? '\n...' : ''}`);
     }
 
-    // 4. Logika Upsert
     await SPK.bulkCreate(processedDataArray, {
       updateOnDuplicate: [
-        "nomorUrut",
-        "tanggalLaporan", 
-        "daftarKerusakan",
-        "tabelPengecekan",
-        "tanggalPengecekan", 
-        "tanggalPersetujuan", 
-        "tabelPekerjaan",
-        "masaGaransi",
-        "tanggalMasukBengkel", 
-        "status", 
-        "penerimaType",
-        "pelaporType",
-        "tabelPekerjaanType",
-        "vehicleId", 
-        "vendorId", 
-        "updatedAt"
+        'nomorUrut',
+        'tanggalLaporan',
+        'daftarKerusakan',
+        'tabelPengecekan',
+        'tanggalPengecekan',
+        'tanggalPersetujuan',
+        'tabelPekerjaan',
+        'masaGaransi',
+        'tanggalMasukBengkel',
+        'penerimaType',
+        'pelaporType',
+        'tabelPekerjaanType',
+        'vehicleId',
+        'vendorId',
+        'updated_by',
+        'updatedAt'
       ],
       transaction
     });
-    
+
+    await logAudit({
+      userId: req.user.id,
+      aksi: 'IMPORT_SPK',
+      entitas: 'SPK',
+      entitasId: 'BULK',
+      detailPerubahan: { imported_count: processedDataArray.length, skipped_count: skippedRows.length },
+      ipAddress: getClientIp(req),
+      transaction
+    });
+
     await transaction.commit();
 
     let finalMessage = `Berhasil mengimpor ${processedDataArray.length} data.`;
@@ -280,63 +681,304 @@ router.post('/import', async (req, res) => {
   }
 });
 
-// PUT — update SPK
-router.put('/:id', async (req, res) => {
+// PUT — update data SPK (dilarang mengubah status atau menyentuh SPK berstatus ARSIP)
+router.put('/:id', authorizeRoles('ADMIN', 'CLIENT'), async (req, res) => {
   try {
-    const updated = await sequelize.transaction(async (transaction) => {
+    const result = await sequelize.transaction(async (transaction) => {
       const data = await SPK.findByPk(req.params.id, {
-        include: [
-          { model: Vehicle, as: 'vehicle' },
-          { model: VendorMaster, as: 'vendor' }
-        ],
+        include: SPK_INCLUDES,
         transaction
       });
-      if (!data) return null;
-      await data.update(req.body, { transaction });
-      return data.reload({ transaction });
+      if (!data) return { status: 404, body: { error: 'SPK tidak ditemukan' } };
+
+      if (data.status === 'ARSIP') {
+        return {
+          status: 403,
+          body: { message: 'Data SPK sudah berstatus ARSIP dan terkunci permanen.', error: 'Data SPK sudah berstatus ARSIP dan terkunci permanen.' }
+        };
+      }
+
+      if (req.user.role === 'CLIENT') {
+        if (data.created_by !== req.user.id || data.status !== 'PENGAJUAN') {
+          return {
+            status: 403,
+            body: { message: 'Akses ditolak: CLIENT hanya dapat mengedit pengajuan miliknya saat status masih PENGAJUAN.', error: 'Akses ditolak: CLIENT hanya dapat mengedit pengajuan miliknya saat status masih PENGAJUAN.' }
+          };
+        }
+      }
+
+      if (Object.hasOwn(req.body || {}, 'status')) {
+        return {
+          status: 403,
+          body: { message: 'Perubahan status wajib melalui endpoint transisi resmi.', error: 'Perubahan status wajib melalui endpoint transisi resmi.' }
+        };
+      }
+
+      const sanitizedUpdates = {};
+      for (const field of EDITABLE_FIELDS) {
+        if (Object.hasOwn(req.body || {}, field)) {
+          if (req.user.role === 'CLIENT' && ['vendorId', 'tanggalPersetujuan'].includes(field)) {
+            continue;
+          }
+          sanitizedUpdates[field] = req.body[field];
+        }
+      }
+      sanitizedUpdates.updated_by = req.user.id;
+
+      await data.update(sanitizedUpdates, { transaction });
+
+      await logAudit({
+        userId: req.user.id,
+        aksi: 'UPDATE_SPK',
+        entitas: 'SPK',
+        entitasId: data.id,
+        detailPerubahan: { updated_fields: Object.keys(sanitizedUpdates) },
+        ipAddress: getClientIp(req),
+        transaction
+      });
+
+      const reloaded = await data.reload({ transaction });
+      return { status: 200, body: reloaded };
     });
-    if (!updated) return res.status(404).json({ error: 'SPK tidak ditemukan' });
-    res.json(updated);
+
+    return res.status(result.status).json(result.body);
   } catch (error) {
     res.status(400).json({ error: error.message });
   }
 });
 
-// DELETE - hapus massal SPK
-router.post('/bulk-delete', async (req, res) => {
+// PATCH /api/v1/spk/:id/transition — State Machine Alur Status SPK
+router.patch('/:id/transition', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), async (req, res) => {
+  try {
+    const { targetStatus, vendorId, alasan_penolakan, tanggalPersetujuan, tanggalMasukBengkel, rincian_biaya, nota_url, foto_hasil_perbaikan, tabelPekerjaan, masaGaransi, konfirmasi_serah_terima, isManualEdit, nomorUrutInput } = req.body || {};
+
+    if (!targetStatus) {
+      return res.status(400).json({ message: 'targetStatus wajib diisi.', error: 'targetStatus wajib diisi.' });
+    }
+
+    const result = await sequelize.transaction(async (transaction) => {
+      const spk = await SPK.findByPk(req.params.id, {
+        include: SPK_INCLUDES,
+        transaction
+      });
+      if (!spk) {
+        return { status: 404, body: { error: 'SPK tidak ditemukan' } };
+      }
+
+      if (spk.status === 'ARSIP') {
+        return {
+          status: 403,
+          body: { message: 'Data SPK sudah berstatus ARSIP dan terkunci permanen.', error: 'Data SPK sudah berstatus ARSIP dan terkunci permanen.' }
+        };
+      }
+
+      const key = `${spk.status}->${targetStatus}`;
+      const rule = TRANSITION_RULES[key];
+      if (!rule) {
+        return {
+          status: 400,
+          body: { message: `Transisi status dari ${spk.status} ke ${targetStatus} tidak valid.`, error: `Transisi status dari ${spk.status} ke ${targetStatus} tidak valid.` }
+        };
+      }
+
+      if (!rule.roles.includes(req.user.role)) {
+        return {
+          status: 403,
+          body: { message: `Akses ditolak: Role ${req.user.role} tidak diizinkan mengubah status ke ${targetStatus}.`, error: `Akses ditolak: Role ${req.user.role} tidak diizinkan mengubah status ke ${targetStatus}.` }
+        };
+      }
+
+      const oldStatus = spk.status;
+      const updates = {
+        status: targetStatus,
+        updated_by: req.user.id
+      };
+
+      if (key === 'PENGAJUAN->SPK_TERBIT') {
+        const chosenVendorId = vendorId || spk.vendorId;
+        if (!chosenVendorId) {
+          return { status: 400, body: { error: 'Penetapan bengkel (vendorId) wajib diisi sebelum menerbitkan SPK.' } };
+        }
+        const vendor = await VendorMaster.findByPk(chosenVendorId, { transaction });
+        if (!vendor) {
+          return { status: 404, body: { error: 'Bengkel tidak ditemukan di Master Bengkel.' } };
+        }
+
+        const numberInfo = spk.nomorSPK
+          ? { nomorSPK: spk.nomorSPK, nomorUrut: spk.nomorUrut, tahun: spk.tahun }
+          : await allocateSPKNumber(transaction, { isManualEdit, nomorUrutInput });
+
+        updates.vendorId = chosenVendorId;
+        updates.nomorSPK = numberInfo.nomorSPK;
+        updates.nomorUrut = numberInfo.nomorUrut;
+        updates.tahun = numberInfo.tahun;
+        updates.approved_by = req.user.id;
+        updates.tanggalPersetujuan = tanggalPersetujuan || spk.tanggalPersetujuan || todayISO();
+      } else if (key === 'PENGAJUAN->DITOLAK') {
+        if (!alasan_penolakan || String(alasan_penolakan).trim() === '') {
+          return { status: 400, body: { error: 'Alasan penolakan wajib diisi.' } };
+        }
+        updates.alasan_penolakan = String(alasan_penolakan).trim();
+      } else if (key === 'SPK_TERBIT->DALAM_PERBAIKAN') {
+        if (spk.vendorId !== req.user.bengkel_id) {
+          return { status: 403, body: { message: 'Akses ditolak: Anda bukan bengkel yang ditugaskan pada SPK ini.', error: 'Akses ditolak: Anda bukan bengkel yang ditugaskan pada SPK ini.' } };
+        }
+        updates.tanggalMasukBengkel = tanggalMasukBengkel || spk.tanggalMasukBengkel || todayISO();
+      } else if (key === 'DALAM_PERBAIKAN->SELESAI') {
+        if (spk.vendorId !== req.user.bengkel_id) {
+          return { status: 403, body: { message: 'Akses ditolak: Anda bukan bengkel yang ditugaskan pada SPK ini.', error: 'Akses ditolak: Anda bukan bengkel yang ditugaskan pada SPK ini.' } };
+        }
+        const finalFotoHasil = foto_hasil_perbaikan || spk.foto_hasil_perbaikan;
+        const finalNota = nota_url || spk.nota_url;
+        const finalBiaya = rincian_biaya !== undefined ? rincian_biaya : spk.rincian_biaya;
+        const hasBiaya = finalBiaya && (Array.isArray(finalBiaya) ? finalBiaya.length > 0 : Object.keys(finalBiaya).length > 0);
+
+        if (!finalFotoHasil || String(finalFotoHasil).trim() === '') {
+          return { status: 400, body: { error: 'Foto hasil perbaikan wajib diunggah sebelum menyelesaikan SPK.' } };
+        }
+        if ((!finalNota || String(finalNota).trim() === '') && !hasBiaya) {
+          return { status: 400, body: { error: 'Rincian biaya atau foto/dokumen nota perbaikan wajib diisi.' } };
+        }
+
+        updates.foto_hasil_perbaikan = String(finalFotoHasil).trim();
+        if (finalNota) updates.nota_url = String(finalNota).trim();
+        if (finalBiaya !== undefined) updates.rincian_biaya = finalBiaya;
+        if (tabelPekerjaan !== undefined) updates.tabelPekerjaan = tabelPekerjaan;
+        if (masaGaransi !== undefined) updates.masaGaransi = masaGaransi;
+      } else if (key === 'SELESAI->ARSIP') {
+        if (konfirmasi_serah_terima !== true) {
+          return { status: 400, body: { error: 'Konfirmasi serah terima sopir/pengguna wajib dicentang sebelum mengarsipkan SPK.' } };
+        }
+      }
+
+      await spk.update(updates, { transaction });
+
+      await logAudit({
+        userId: req.user.id,
+        aksi: rule.aksi,
+        entitas: 'SPK',
+        entitasId: spk.id,
+        detailPerubahan: {
+          status_sebelum: oldStatus,
+          status_sesudah: targetStatus,
+          nomorSPK: updates.nomorSPK || spk.nomorSPK || null,
+          vendorId: updates.vendorId || spk.vendorId || null,
+          alasan_penolakan: updates.alasan_penolakan || null
+        },
+        ipAddress: getClientIp(req),
+        transaction
+      });
+
+      const reloaded = await spk.reload({ transaction });
+      return { status: 200, body: reloaded };
+    });
+
+    return res.status(result.status).json(result.body);
+  } catch (error) {
+    if (error.name === 'SequelizeUniqueConstraintError') {
+      const currentMax = await SPK.max('nomorUrut', { where: { tahun: new Date().getFullYear() }, paranoid: false });
+      const rekomendasi_nomor = (currentMax || 0) + 1;
+      return res.status(409).json({
+        error: 'Nomor SPK sudah digunakan oleh dokumen lain.',
+        rekomendasi_nomor
+      });
+    }
+    return res.status(400).json({ error: error.message });
+  }
+});
+
+// DELETE - hapus massal SPK (Soft Delete, eksklusif ADMIN)
+router.post('/bulk-delete', authorizeRoles('ADMIN'), async (req, res) => {
   try {
     const { ids } = req.body;
     if (!ids || !Array.isArray(ids) || ids.length === 0) {
-      return res.status(400).json({ error: "Tidak ada SPK yang dipilih untuk dihapus" });
+      return res.status(400).json({ error: 'Tidak ada SPK yang dipilih untuk dihapus' });
     }
-    
-    await SPK.destroy({ 
-      where: { id: { [Op.in]: ids } }, 
-      force: true 
+
+    await sequelize.transaction(async (transaction) => {
+      const records = await SPK.findAll({
+        where: { id: { [Op.in]: ids } },
+        transaction
+      });
+
+      if (records.some(r => r.status === 'ARSIP')) {
+        const err = new Error('SPK berstatus ARSIP terkunci permanen dan tidak dapat dihapus.');
+        err.statusCode = 403;
+        throw err;
+      }
+
+      await SPK.destroy({
+        where: { id: { [Op.in]: ids } },
+        transaction
+      });
+
+      await logAudit({
+        userId: req.user.id,
+        aksi: 'BULK_DELETE_SPK',
+        entitas: 'SPK',
+        entitasId: 'BULK',
+        detailPerubahan: { ids },
+        ipAddress: getClientIp(req),
+        transaction
+      });
     });
-    
-    res.json({ message: `${ids.length} SPK berhasil dihapus secara permanen.` });
+
+    res.json({ message: `${ids.length} SPK berhasil diarsip-hapus (soft delete).` });
+  } catch (error) {
+    res.status(error.statusCode || 500).json({ error: error.message });
+  }
+});
+
+// DELETE — Soft delete SPK (ADMIN atau CLIENT hanya saat PENGAJUAN miliknya)
+router.delete('/:id', authorizeRoles('ADMIN', 'CLIENT'), async (req, res) => {
+  try {
+    const result = await sequelize.transaction(async (transaction) => {
+      const data = await SPK.findByPk(req.params.id, { transaction });
+      if (!data) return { status: 404, body: { error: 'SPK tidak ditemukan' } };
+
+      if (data.status === 'ARSIP') {
+        return {
+          status: 403,
+          body: { message: 'Data SPK sudah berstatus ARSIP dan terkunci permanen.', error: 'Data SPK sudah berstatus ARSIP dan terkunci permanen.' }
+        };
+      }
+
+      if (req.user.role === 'CLIENT') {
+        if (data.created_by !== req.user.id || data.status !== 'PENGAJUAN') {
+          return {
+            status: 403,
+            body: { message: 'Akses ditolak: CLIENT hanya dapat membatalkan pengajuan miliknya saat status masih PENGAJUAN.', error: 'Akses ditolak: CLIENT hanya dapat membatalkan pengajuan miliknya saat status masih PENGAJUAN.' }
+          };
+        }
+      }
+
+      await data.destroy({ transaction }); // Soft delete (paranoid: true)
+
+      await logAudit({
+        userId: req.user.id,
+        aksi: 'DELETE_SPK',
+        entitas: 'SPK',
+        entitasId: data.id,
+        detailPerubahan: { status: data.status, nomorSPK: data.nomorSPK || null },
+        ipAddress: getClientIp(req),
+        transaction
+      });
+
+      return { status: 204, body: null };
+    });
+
+    if (result.status === 204) return res.status(204).send();
+    return res.status(result.status).json(result.body);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
 });
 
-// DELETE — hapus SPK secara permanen (hard delete) agar nomor SPK bisa digunakan kembali
-router.delete('/:id', async (req, res) => {
+// ROUTE DARURAT: Membersihkan SPK yang di-soft-delete (Eksklusif ADMIN)
+router.get('/force-cleanup/now', authorizeRoles('ADMIN'), async (req, res) => {
   try {
-    await SPK.destroy({ where: { id: req.params.id }, force: true });
-    res.status(204).send();
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
-});
-
-// ROUTE DARURAT: Membersihkan SPK yang terlanjur di-soft-delete sebelumnya
-router.get('/force-cleanup/now', async (req, res) => {
-  try {
-    const { Op } = require('sequelize');
-    const count = await SPK.destroy({ 
-      where: { deletedAt: { [Op.ne]: null } }, 
+    const count = await SPK.destroy({
+      where: { deletedAt: { [Op.ne]: null } },
       force: true,
       paranoid: false
     });

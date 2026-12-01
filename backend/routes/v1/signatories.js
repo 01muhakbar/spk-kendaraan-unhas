@@ -1,9 +1,12 @@
 const express = require('express');
 const router = express.Router();
 const Signatory = require('../../models/Signatory');
+const { authenticate, authorizeRoles } = require('../../middleware/auth');
+
+router.use(authenticate);
 
 // GET all signatories, optionally filtered by ?role=
-router.get('/', async (req, res) => {
+router.get('/', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), async (req, res) => {
   try {
     const whereClause = req.query.role ? { kategori_peran: req.query.role.toUpperCase() } : {};
     const signatories = await Signatory.findAll({ where: whereClause });
@@ -14,7 +17,7 @@ router.get('/', async (req, res) => {
 });
 
 // POST new signatory
-router.post('/', async (req, res) => {
+router.post('/', authorizeRoles('ADMIN'), async (req, res) => {
   try {
     const newSignatory = await Signatory.create(req.body);
     res.status(201).json(newSignatory);
@@ -24,7 +27,7 @@ router.post('/', async (req, res) => {
 });
 
 // PUT update signatory
-router.put('/:id', async (req, res) => {
+router.put('/:id', authorizeRoles('ADMIN'), async (req, res) => {
   try {
     const [updated] = await Signatory.update(req.body, { where: { id: req.params.id } });
     if (updated) {
@@ -38,7 +41,7 @@ router.put('/:id', async (req, res) => {
 });
 
 // DELETE signatory
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', authorizeRoles('ADMIN'), async (req, res) => {
   try {
     const deleted = await Signatory.destroy({ where: { id: req.params.id } });
     if (deleted) {

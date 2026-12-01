@@ -9,10 +9,12 @@ const sequelize = new Sequelize('test', 'test', 'test', { dialect: 'mysql', logg
 const databasePath = require.resolve('../config/database');
 require.cache[databasePath] = { id: databasePath, filename: databasePath, loaded: true, exports: sequelize };
 process.env.NODE_ENV = 'production';
+process.env.JWT_SECRET = 'test-rbac-jwt-secret-key-2026';
 const models = require('../models');
+const { signAccessToken } = require('../middleware/auth');
 const cloudinary = require('cloudinary').v2;
 const app = require('../index');
-let server, base, settings, uploads, deleted, uploadError, writeError, readError, reloadError, record;
+let server, base, settings, uploads, deleted, uploadError, writeError, readError, reloadError, record, adminCookie;
 const logoURL = 'https://res.cloudinary.com/test/image/upload/new-logo.png';
 
 before(async () => {
@@ -33,7 +35,17 @@ beforeEach(() => {
   uploads = 0;
   deleted = [];
   uploadError = writeError = readError = reloadError = null;
-  record = { id: 'spk-test', status: 'DRAFT', vehicle: { nomor_polisi: 'TEST' }, vendor: { nama_bengkel: 'TEST' } };
+  record = { id: 'spk-test', status: 'PENGAJUAN', masaGaransi: null, vehicle: { nomor_polisi: 'TEST' }, vendor: { nama_bengkel: 'TEST' } };
+  const adminUser = {
+    id: 'admin-test-id',
+    nama_lengkap: 'Admin Test',
+    email: 'admin@test.local',
+    role: 'ADMIN',
+    status_akun: 'ACTIVE'
+  };
+  adminCookie = `access_token=${signAccessToken(adminUser)}`;
+  mock.method(models.User, 'findByPk', async (id) => (id === adminUser.id ? adminUser : null));
+  mock.method(models.AuditLog, 'create', async (payload) => payload);
   mock.method(models.SystemSetting, 'findOne', async () => {
     if (readError) throw readError;
     return settings.has('LOGO_KOP_SURAT') ? { setting_value: settings.get('LOGO_KOP_SURAT') } : null;
@@ -94,8 +106,13 @@ beforeEach(() => {
   });
 });
 
-async function json(path, options) {
-  const response = await fetch(`${base}${path}`, options);
+async function json(path, options = {}) {
+  const isPublicGet = (!options.method || options.method === 'GET') && (path === '/settings/logo' || path === '/settings/kop');
+  const headers = { ...(options.headers || {}) };
+  if (!isPublicGet && !Object.hasOwn(options, 'cookie') && adminCookie) {
+    headers.Cookie = adminCookie;
+  }
+  const response = await fetch(`${base}${path}`, { ...options, headers });
   return { status: response.status, body: await response.json() };
 }
 
@@ -110,7 +127,7 @@ function upload({ type = 'image/png', size = 32, field = 'logo' } = {}) {
 }
 
 test('all models are registered before schema preparation', async () => {
-  assert.deepEqual(Object.keys(sequelize.models).sort(), ['RiwayatLegalitas', 'SPK', 'Signatory', 'SystemSetting', 'Vehicle', 'VendorMaster']);
+  assert.deepEqual(Object.keys(sequelize.models).sort(), ['AuditLog', 'RiwayatLegalitas', 'SPK', 'Signatory', 'SystemSetting', 'User', 'Vehicle', 'VendorMaster']);
   const sync = mock.method(sequelize, 'sync', async (...args) => assert.deepEqual(args, [{ alter: true }]));
   await models.syncDatabase();
   assert.equal(sync.mock.callCount(), 1);
@@ -223,19 +240,21 @@ test('SPK list and detail load vehicle and vendor associations', async () => {
   assert.equal(detail.body.vendor.nama_bengkel, 'TEST');
 });
 
-test('SPK update responds with saved state and associations', async () => {
-  const response = await json('/spk/spk-test', postJSON({ status: 'CHECKED' }, 'PUT'));
+test('SPK update responds with saved state and associations, while blocking direct status bypass', async () => {
+  const bypass = await json('/spk/spk-test', postJSON({ status: 'SPK_TERBIT' }, 'PUT'));
+  assert.equal(bypass.status, 403);
+  const response = await json('/spk/spk-test', postJSON({ masaGaransi: '3 Bulan' }, 'PUT'));
   assert.equal(response.status, 200);
-  assert.equal(response.body.status, 'CHECKED');
+  assert.equal(response.body.masaGaransi, '3 Bulan');
   assert.equal(response.body.vehicle.nomor_polisi, 'TEST');
 });
 
 test('SPK update rollback prevents saved state when response reload fails', async () => {
   reloadError = new Error('reload failed');
-  assert.equal((await json('/spk/spk-test', postJSON({ status: 'CHECKED' }, 'PUT'))).status, 400);
-  assert.equal(record.status, 'DRAFT');
+  assert.equal((await json('/spk/spk-test', postJSON({ masaGaransi: '6 Bulan' }, 'PUT'))).status, 400);
+  assert.equal(record.masaGaransi, null);
 });
 
 test('missing SPK update returns 404', async () => {
-  assert.equal((await json('/spk/missing', postJSON({ status: 'CHECKED' }, 'PUT'))).status, 404);
+  assert.equal((await json('/spk/missing', postJSON({ masaGaransi: '3 Bulan' }, 'PUT'))).status, 404);
 });

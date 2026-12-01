@@ -1,0 +1,197 @@
+const express = require('express');
+const bcrypt = require('bcryptjs');
+const { z } = require('zod');
+const router = express.Router();
+
+const User = require('../../models/User');
+const Vehicle = require('../../models/Vehicle');
+const VendorMaster = require('../../models/VendorMaster');
+const sequelize = require('../../config/database');
+const {
+  COOKIE_NAME,
+  getCookieOptions,
+  signAccessToken,
+  authenticate
+} = require('../../middleware/auth');
+const { getClientIp, logAudit } = require('../../services/auditLogger');
+
+const BCRYPT_ROUNDS = 10;
+
+const sanitizeUser = (user) => ({
+  id: user.id,
+  nama_lengkap: user.nama_lengkap,
+  email: user.email,
+  no_hp: user.no_hp,
+  nip_nik: user.nip_nik,
+  nomor_polisi_daftar: user.nomor_polisi_daftar || null,
+  role: user.role,
+  status_akun: user.status_akun,
+  bengkel_id: user.bengkel_id || null,
+  kendaraan_id: user.kendaraan_id || null,
+  bengkel: user.bengkel || undefined,
+  kendaraan: user.kendaraan || undefined
+});
+
+const registerSchema = z.object({
+  nama_lengkap: z.string().trim().min(2, 'Nama lengkap minimal 2 karakter').max(100),
+  email: z.string().trim().email('Format email tidak valid').max(100),
+  no_hp: z.string().trim().min(8, 'Nomor WhatsApp/HP minimal 8 digit').max(20),
+  nip_nik: z.string().trim().min(5, 'NIP/NIK wajib diisi').max(30),
+  nomor_polisi: z.string().trim().min(3, 'Nomor Polisi kendaraan wajib diisi').max(30),
+  password: z.string().min(8, 'Password minimal 8 karakter').max(100)
+});
+
+const loginSchema = z.object({
+  email: z.string().trim().email('Format email tidak valid'),
+  password: z.string().min(1, 'Password wajib diisi')
+});
+
+// POST /api/v1/auth/register — Khusus Sopir (CLIENT), status PENDING
+router.post('/register', async (req, res) => {
+  try {
+    const parsed = registerSchema.safeParse(req.body);
+    if (!parsed.success) {
+      const firstError = parsed.error.issues[0]?.message || 'Data pendaftaran tidak valid.';
+      return res.status(400).json({ message: firstError, error: firstError, details: parsed.error.issues });
+    }
+
+    const emailNormalized = parsed.data.email.toLowerCase();
+    const nomorPolisiNormalized = parsed.data.nomor_polisi.toUpperCase();
+
+    const existing = await User.findOne({ where: { email: emailNormalized } });
+    if (existing) {
+      return res.status(409).json({ message: 'Email sudah terdaftar.', error: 'Email sudah terdaftar.' });
+    }
+
+    const matchedVehicle = await Vehicle.findOne({ where: { nomor_polisi: nomorPolisiNormalized } });
+    const passwordHash = await bcrypt.hash(parsed.data.password, BCRYPT_ROUNDS);
+
+    const createdUser = await sequelize.transaction(async (transaction) => {
+      // Abaikan input role/status dari req.body; paksa role = CLIENT & status_akun = PENDING
+      const user = await User.create({
+        nama_lengkap: parsed.data.nama_lengkap,
+        email: emailNormalized,
+        no_hp: parsed.data.no_hp,
+        nip_nik: parsed.data.nip_nik,
+        nomor_polisi_daftar: nomorPolisiNormalized,
+        password_hash: passwordHash,
+        role: 'CLIENT',
+        status_akun: 'PENDING',
+        bengkel_id: null,
+        kendaraan_id: matchedVehicle ? matchedVehicle.id : null
+      }, { transaction });
+
+      await logAudit({
+        userId: user.id,
+        aksi: 'REGISTER_CLIENT',
+        entitas: 'USER',
+        entitasId: user.id,
+        detailPerubahan: {
+          role: 'CLIENT',
+          status_akun: 'PENDING',
+          nomor_polisi_daftar: nomorPolisiNormalized
+        },
+        ipAddress: getClientIp(req),
+        transaction
+      });
+
+      return user;
+    });
+
+    return res.status(201).json({
+      message: 'Pendaftaran berhasil. Akun Anda sedang menunggu verifikasi Admin.',
+      user: sanitizeUser(createdUser)
+    });
+  } catch (error) {
+    if (error.name === 'SequelizeUniqueConstraintError') {
+      return res.status(409).json({ message: 'Email sudah terdaftar.', error: 'Email sudah terdaftar.' });
+    }
+    console.error('Register error:', error.message);
+    return res.status(500).json({ message: 'Gagal memproses pendaftaran.', error: 'Gagal memproses pendaftaran.' });
+  }
+});
+
+// POST /api/v1/auth/login
+router.post('/login', async (req, res) => {
+  try {
+    const parsed = loginSchema.safeParse(req.body);
+    if (!parsed.success) {
+      const firstError = parsed.error.issues[0]?.message || 'Email dan password wajib diisi.';
+      return res.status(400).json({ message: firstError, error: firstError });
+    }
+
+    const emailNormalized = parsed.data.email.toLowerCase();
+    const user = await User.findOne({
+      where: { email: emailNormalized },
+      include: [
+        { model: VendorMaster, as: 'bengkel', attributes: ['id', 'nama_bengkel'] },
+        { model: Vehicle, as: 'kendaraan', attributes: ['id', 'nomor_polisi', 'merek_type'] }
+      ]
+    });
+
+    if (!user) {
+      return res.status(401).json({ message: 'Email atau password salah.', error: 'Email atau password salah.' });
+    }
+
+    const passwordValid = await bcrypt.compare(parsed.data.password, user.password_hash);
+    if (!passwordValid) {
+      return res.status(401).json({ message: 'Email atau password salah.', error: 'Email atau password salah.' });
+    }
+
+    if (user.status_akun === 'PENDING') {
+      return res.status(403).json({ message: 'Akun belum diverifikasi Admin', error: 'Akun belum diverifikasi Admin' });
+    }
+
+    if (user.status_akun === 'SUSPENDED') {
+      return res.status(403).json({ message: 'Akun dinonaktifkan', error: 'Akun dinonaktifkan' });
+    }
+
+    const token = signAccessToken(user);
+    res.cookie(COOKIE_NAME, token, getCookieOptions());
+
+    await logAudit({
+      userId: user.id,
+      aksi: 'LOGIN',
+      entitas: 'USER',
+      entitasId: user.id,
+      detailPerubahan: { role: user.role },
+      ipAddress: getClientIp(req)
+    });
+
+    return res.json({
+      message: 'Login berhasil.',
+      user: sanitizeUser(user)
+    });
+  } catch (error) {
+    console.error('Login error:', error.message);
+    return res.status(500).json({ message: 'Gagal memproses login.', error: 'Gagal memproses login.' });
+  }
+});
+
+// POST /api/v1/auth/logout
+router.post('/logout', (req, res) => {
+  const cookieOpts = getCookieOptions();
+  delete cookieOpts.maxAge;
+  res.clearCookie(COOKIE_NAME, cookieOpts);
+  return res.json({ message: 'Logout berhasil.' });
+});
+
+// GET /api/v1/auth/me
+router.get('/me', authenticate, async (req, res) => {
+  try {
+    const user = await User.findByPk(req.user.id, {
+      include: [
+        { model: VendorMaster, as: 'bengkel', attributes: ['id', 'nama_bengkel'] },
+        { model: Vehicle, as: 'kendaraan', attributes: ['id', 'nomor_polisi', 'merek_type'] }
+      ]
+    });
+    if (!user) {
+      return res.status(404).json({ message: 'Akun tidak ditemukan.', error: 'Akun tidak ditemukan.' });
+    }
+    return res.json({ user: sanitizeUser(user) });
+  } catch (error) {
+    return res.status(500).json({ message: 'Gagal memuat profil pengguna.', error: 'Gagal memuat profil pengguna.' });
+  }
+});
+
+module.exports = router;
