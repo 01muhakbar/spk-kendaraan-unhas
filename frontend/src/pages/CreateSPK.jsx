@@ -243,15 +243,14 @@ const CreateSPK = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!formData.foto_kondisi_awal) {
-      setErrorMsg('Foto kondisi awal wajib diunggah sebelum mengirim pengajuan SPK.');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
-    }
     setSubmitting(true);
     setErrorMsg('');
     try {
-      const payload = { ...formData, vehicleId: formData.kendaraanId };
+      const payload = {
+        ...formData,
+        vehicleId: formData.kendaraanId,
+        foto_kondisi_awal: formData.foto_kondisi_awal?.trim() || null
+      };
       await axios.post(`${API}/spk`, payload);
       navigate('/', { replace: true });
     } catch (error) {
@@ -389,7 +388,7 @@ const CreateSPK = () => {
           )}
 
           <div className="mt-6 pt-5 border-t border-gray-200">
-            <label className={labelClass}>Foto Kondisi Awal Kendaraan <span className="text-red-500">*</span></label>
+            <label className={labelClass}>Foto Kondisi Awal Kendaraan <span className="text-xs font-normal text-gray-500">(Opsional)</span></label>
             <input
               type="file"
               accept="image/jpeg,image/png,image/webp"

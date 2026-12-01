@@ -301,7 +301,7 @@ test('Data scoping isolates SPK visibility across CLIENT and VENDOR roles', asyn
 });
 
 test('Full SPK State Machine enforces role rules, mandatory validations, immutability, and audit logs', async () => {
-  // 1. CLIENT submits PENGAJUAN (missing photo -> 400; trying other vehicle -> 403)
+  // 1. CLIENT submits PENGAJUAN (missing damage list -> 400; missing photo -> allowed/201; trying other vehicle -> 403)
   const wrongVeh = await api('/spk', {
     method: 'POST',
     cookie: clientACookie,
@@ -309,12 +309,21 @@ test('Full SPK State Machine enforces role rules, mandatory validations, immutab
   });
   assert.equal(wrongVeh.status, 403);
 
-  const missingPhoto = await api('/spk', {
+  const missingDamage = await api('/spk', {
     method: 'POST',
     cookie: clientACookie,
-    body: { daftarKerusakan: ['Rem blong'] }
+    body: { daftarKerusakan: ['   '] }
   });
-  assert.equal(missingPhoto.status, 400);
+  assert.equal(missingDamage.status, 400);
+
+  const withoutPhoto = await api('/spk', {
+    method: 'POST',
+    cookie: clientACookie,
+    body: { daftarKerusakan: ['Rem berdecit'] }
+  });
+  assert.equal(withoutPhoto.status, 201);
+  assert.equal(withoutPhoto.body.status, 'PENGAJUAN');
+  assert.equal(withoutPhoto.body.foto_kondisi_awal, null);
 
   const created = await api('/spk', {
     method: 'POST',
@@ -435,9 +444,9 @@ test('Full SPK State Machine enforces role rules, mandatory validations, immutab
     cookie: adminCookie
   })).status, 403);
 
-  // Verify audit trail recorded full lifecycle
+  // Verify audit trail recorded full lifecycle (including optional-photo submission)
   const actions = auditLogs.map(a => a.aksi);
-  assert.deepEqual(actions, ['CREATE_SPK', 'APPROVE_SPK', 'START_REPAIR', 'FINISH_REPAIR', 'ARCHIVE_SPK']);
+  assert.deepEqual(actions, ['CREATE_SPK', 'CREATE_SPK', 'APPROVE_SPK', 'START_REPAIR', 'FINISH_REPAIR', 'ARCHIVE_SPK']);
 });
 
 test('CLIENT can soft-delete own PENGAJUAN and ADMIN can reject PENGAJUAN with alasan_penolakan', async () => {

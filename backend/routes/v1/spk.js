@@ -504,10 +504,9 @@ router.post('/', authorizeRoles('ADMIN', 'CLIENT'), async (req, res) => {
       return res.status(400).json({ error: 'Daftar keluhan/kerusakan wajib diisi minimal 1 item.' });
     }
 
-    if (!foto_kondisi_awal || String(foto_kondisi_awal).trim() === '') {
-      await t.rollback();
-      return res.status(400).json({ error: 'Foto kondisi awal wajib diunggah saat pengajuan SPK.' });
-    }
+    const trimmedInitialPhoto = typeof foto_kondisi_awal === 'string' && foto_kondisi_awal.trim() !== ''
+      ? foto_kondisi_awal.trim()
+      : null;
 
     const newSPK = await SPK.create({
       tanggalLaporan: tanggalLaporan || todayISO(),
@@ -524,7 +523,7 @@ router.post('/', authorizeRoles('ADMIN', 'CLIENT'), async (req, res) => {
       nomorUrut: null,
       tahun: new Date().getFullYear(),
       status: 'PENGAJUAN',
-      foto_kondisi_awal: String(foto_kondisi_awal).trim(),
+      foto_kondisi_awal: trimmedInitialPhoto,
       created_by: req.user.id,
       updated_by: req.user.id
     }, { transaction: t });
