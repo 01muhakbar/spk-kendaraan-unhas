@@ -833,3 +833,128 @@ test('POST /spk/bulk-transition enforces ADMIN-only access, atomic rollback, uni
   assert.equal(auditLogs.at(-1).aksi, 'BULK_TRANSITION_SPK');
   assert.equal(auditLogs.at(-1).detail_perubahan.updated_count, 2);
 });
+
+test('VENDOR can adjust Lembar 5 tabelPekerjaan with reason while keeping daftarKerusakan intact, and ADMIN monitors history', async () => {
+  const c = await api('/spk', {
+    method: 'POST',
+    cookie: clientACookie,
+    body: {
+      daftarKerusakan: ['Ban 4 buah', 'Kampas rem'],
+      tabelPekerjaan: [
+        { jenisPekerjaan: 'Ban 4 buah', satuan: '', kuantitas: '' },
+        { jenisPekerjaan: 'Kampas rem', satuan: '', kuantitas: '' }
+      ]
+    }
+  });
+  assert.equal(c.status, 201);
+  const spkId = c.body.id;
+
+  const issued = await api(`/spk/${spkId}/transition`, {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: { targetStatus: 'SPK_TERBIT', vendorId: vendorIBMId }
+  });
+  assert.equal(issued.status, 200);
+
+  // VENDOR requires alasan_perubahan
+  assert.equal((await api(`/spk/${spkId}/tabel-pekerjaan`, {
+    method: 'PATCH',
+    cookie: vendorIBMCookie,
+    body: {
+      tabelPekerjaan: [{ jenisPekerjaan: 'Ban Dunlop 195/65 R15', satuan: 'Buah', kuantitas: '2' }]
+    }
+  })).status, 400);
+
+  // Competitor VENDOR and CLIENT blocked (403)
+  assert.equal((await api(`/spk/${spkId}/tabel-pekerjaan`, {
+    method: 'PATCH',
+    cookie: vendorOtherCookie,
+    body: {
+      tabelPekerjaan: [{ jenisPekerjaan: 'Hack', satuan: 'Pcs', kuantitas: '1' }],
+      alasan_perubahan: 'Intervensi'
+    }
+  })).status, 403);
+  assert.equal((await api(`/spk/${spkId}/tabel-pekerjaan`, {
+    method: 'PATCH',
+    cookie: clientACookie,
+    body: {
+      tabelPekerjaan: [{ jenisPekerjaan: 'Hack', satuan: 'Pcs', kuantitas: '1' }],
+      alasan_perubahan: 'Sopir coba edit'
+    }
+  })).status, 403);
+
+  // Assigned VENDOR adjusts Tabel Pekerjaan with alasan_perubahan -> 200 + daftarKerusakan unchanged
+  const vendorAdjust = await api(`/spk/${spkId}/tabel-pekerjaan`, {
+    method: 'PATCH',
+    cookie: vendorIBMCookie,
+    body: {
+      tabelPekerjaan: [
+        { jenisPekerjaan: 'Ban Dunlop 195/65 R15', satuan: 'Buah', kuantitas: '2' },
+        { jenisPekerjaan: 'Kampas Rem Depan', satuan: 'Set', kuantitas: '1' },
+        { jenisPekerjaan: 'Spooring & Balancing', satuan: 'Jasa', kuantitas: '1' }
+      ],
+      alasan_perubahan: 'Hasil cek lapangan: ban belakang masih layak, hanya ganti 2 ban depan + spooring'
+    }
+  });
+  assert.equal(vendorAdjust.status, 200);
+  assert.equal(vendorAdjust.body.tabelPekerjaan.length, 3);
+  assert.equal(vendorAdjust.body.tabelPekerjaanType, 'Otomatis');
+  assert.deepEqual(vendorAdjust.body.daftarKerusakan, ['Ban 4 buah', 'Kampas rem']);
+
+  // ADMIN & owner CLIENT & assigned VENDOR can read before-vs-after history; competitor VENDOR gets 403
+  const historyRes = await api(`/spk/${spkId}/pekerjaan-history`, { cookie: adminCookie });
+  assert.equal(historyRes.status, 200);
+  assert.equal(historyRes.body.length, 1);
+  assert.equal(historyRes.body[0].sebelum.length, 2);
+  assert.equal(historyRes.body[0].sesudah.length, 3);
+  assert.equal(historyRes.body[0].actor_role, 'VENDOR');
+  assert.equal((await api(`/spk/${spkId}/pekerjaan-history`, { cookie: vendorOtherCookie })).status, 403);
+
+  // Vendor finishes repair -> once SELESAI, vendor cannot adjust tabel-pekerjaan anymore (400), ADMIN still can
+  assert.equal((await api(`/spk/${spkId}/transition`, {
+    method: 'PATCH',
+    cookie: vendorIBMCookie,
+    body: { targetStatus: 'DALAM_PERBAIKAN' }
+  })).status, 200);
+  assert.equal((await api(`/spk/${spkId}/transition`, {
+    method: 'PATCH',
+    cookie: vendorIBMCookie,
+    body: { targetStatus: 'SELESAI', rincian_biaya: [{ keterangan: 'Total', biaya: 2500000 }] }
+  })).status, 200);
+
+  assert.equal((await api(`/spk/${spkId}/tabel-pekerjaan`, {
+    method: 'PATCH',
+    cookie: vendorIBMCookie,
+    body: {
+      tabelPekerjaan: [{ jenisPekerjaan: 'Diubah setelah selesai', satuan: 'Set', kuantitas: '1' }],
+      alasan_perubahan: 'Terlambat'
+    }
+  })).status, 400);
+
+  const adminCorrection = await api(`/spk/${spkId}/tabel-pekerjaan`, {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: {
+      tabelPekerjaan: [
+        { jenisPekerjaan: 'Ban Dunlop 195/65 R15', satuan: 'Buah', kuantitas: '2' },
+        { jenisPekerjaan: 'Kampas Rem Depan Toyota', satuan: 'Set', kuantitas: '1' }
+      ],
+      alasan_perubahan: 'Penyesuaian akhir oleh Admin sesuai nota fisik'
+    }
+  });
+  assert.equal(adminCorrection.status, 200);
+  assert.equal((await api(`/spk/${spkId}/pekerjaan-history`, { cookie: adminCookie })).body.length, 2);
+
+  // Once ARSIP, locked for ADMIN too (403)
+  assert.equal((await api(`/spk/${spkId}/transition`, {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: { targetStatus: 'ARSIP', konfirmasi_serah_terima: true }
+  })).status, 200);
+
+  assert.equal((await api(`/spk/${spkId}/tabel-pekerjaan`, {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: { tabelPekerjaan: [{ jenisPekerjaan: 'Terkunci', satuan: 'Unit', kuantitas: '1' }] }
+  })).status, 403);
+});

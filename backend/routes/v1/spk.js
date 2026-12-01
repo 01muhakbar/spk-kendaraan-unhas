@@ -20,6 +20,48 @@ const { addClient, removeClient, broadcastSpkEvent, broadcastBulkSpkTransitions 
 
 const toPlainSpk = (record) => (record && typeof record.toJSON === 'function' ? record.toJSON() : record);
 
+const parseJSONArray = (data) => {
+  if (Array.isArray(data)) return data;
+  if (typeof data === 'string') {
+    try {
+      const parsed = JSON.parse(data);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+};
+
+const normalizeTabelPekerjaan = (rows) => {
+  if (!Array.isArray(rows)) {
+    return { error: 'tabelPekerjaan harus berupa array daftar pekerjaan.' };
+  }
+  const normalized = [];
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') {
+      return { error: 'Format baris Tabel Pekerjaan tidak valid.' };
+    }
+    const jenisPekerjaan = typeof row.jenisPekerjaan === 'string' ? row.jenisPekerjaan.trim() : '';
+    const satuan = row.satuan !== undefined && row.satuan !== null ? String(row.satuan).trim() : '';
+    const kuantitas = row.kuantitas !== undefined && row.kuantitas !== null ? String(row.kuantitas).trim() : '';
+    if (!jenisPekerjaan && !satuan && !kuantitas) {
+      continue;
+    }
+    if (!jenisPekerjaan) {
+      return { error: 'Setiap baris Tabel Pekerjaan wajib memiliki Jenis Pekerjaan & Spesifikasi.' };
+    }
+    normalized.push({ jenisPekerjaan, satuan, kuantitas });
+  }
+  if (normalized.length === 0) {
+    return { error: 'Tabel Pekerjaan wajib berisi minimal 1 item pekerjaan.' };
+  }
+  if (normalized.length > 30) {
+    return { error: 'Tabel Pekerjaan maksimal 30 baris.' };
+  }
+  return { rows: normalized };
+};
+
 const checkSpkReadAccess = (spk, user) => {
   if (user.role === 'VENDOR') {
     if (spk.vendorId !== user.bengkel_id || ['PENGAJUAN', 'DITOLAK'].includes(spk.status)) {
@@ -599,6 +641,136 @@ router.post('/:id/vendor-note', authorizeRoles('VENDOR'), async (req, res) => {
   }
 });
 
+// GET /api/v1/spk/:id/pekerjaan-history — Riwayat penyesuaian Tabel Pekerjaan Lembar 5 (Before vs After)
+router.get('/:id/pekerjaan-history', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), async (req, res) => {
+  try {
+    const spk = await SPK.findByPk(req.params.id, { include: SPK_INCLUDES });
+    if (!spk) return res.status(404).json({ error: 'SPK tidak ditemukan' });
+
+    const accessError = checkSpkReadAccess(spk, req.user);
+    if (accessError) {
+      return res.status(403).json({ message: accessError, error: accessError });
+    }
+
+    const logs = await AuditLog.findAll({
+      where: { entitas: 'SPK', entitas_id: spk.id, aksi: 'UPDATE_TABEL_PEKERJAAN' },
+      order: [['created_at', 'DESC']]
+    });
+
+    const history = logs.map((row) => {
+      const plain = toPlainSpk(row);
+      const detail = plain.detail_perubahan || {};
+      return {
+        id: plain.id,
+        sebelum: Array.isArray(detail.sebelum) ? detail.sebelum : [],
+        sesudah: Array.isArray(detail.sesudah) ? detail.sesudah : [],
+        alasan_perubahan: detail.alasan_perubahan || null,
+        actor_name: detail.actor_name || 'Pengguna',
+        actor_role: detail.actor_role || null,
+        status: detail.status || spk.status,
+        created_at: plain.created_at || plain.createdAt || null
+      };
+    });
+
+    return res.json(history);
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
+// PATCH /api/v1/spk/:id/tabel-pekerjaan — Penyesuaian Tabel Pekerjaan Lembar 5 (VENDOR lapangan & ADMIN monitoring/koreksi)
+router.patch('/:id/tabel-pekerjaan', authorizeRoles('ADMIN', 'VENDOR'), async (req, res) => {
+  try {
+    const { tabelPekerjaan, alasan_perubahan } = req.body || {};
+
+    const result = await sequelize.transaction(async (transaction) => {
+      const spk = await SPK.findByPk(req.params.id, {
+        include: SPK_INCLUDES,
+        transaction
+      });
+      if (!spk) {
+        return { status: 404, body: { error: 'SPK tidak ditemukan' } };
+      }
+
+      if (spk.status === 'ARSIP') {
+        return {
+          status: 403,
+          body: { message: 'Data SPK sudah berstatus ARSIP dan terkunci permanen.', error: 'Data SPK sudah berstatus ARSIP dan terkunci permanen.' }
+        };
+      }
+
+      if (req.user.role === 'VENDOR') {
+        if (spk.vendorId !== req.user.bengkel_id) {
+          return {
+            status: 403,
+            body: { message: 'Akses ditolak: Anda bukan bengkel yang ditugaskan pada SPK ini.', error: 'Akses ditolak: Anda bukan bengkel yang ditugaskan pada SPK ini.' }
+          };
+        }
+        if (!['SPK_TERBIT', 'DALAM_PERBAIKAN'].includes(spk.status)) {
+          return {
+            status: 400,
+            body: { error: `Penyesuaian Tabel Pekerjaan oleh bengkel hanya diperbolehkan saat status SPK_TERBIT atau DALAM_PERBAIKAN (status saat ini: ${spk.status}).` }
+          };
+        }
+      }
+
+      const { error: normError, rows: normalizedRows } = normalizeTabelPekerjaan(tabelPekerjaan);
+      if (normError) {
+        return { status: 400, body: { error: normError } };
+      }
+
+      const trimmedReason = typeof alasan_perubahan === 'string' ? alasan_perubahan.trim() : '';
+      if (req.user.role === 'VENDOR' && !trimmedReason) {
+        return { status: 400, body: { error: 'Alasan / catatan penyesuaian pekerjaan lapangan wajib diisi oleh pihak bengkel.' } };
+      }
+      if (trimmedReason.length > 1000) {
+        return { status: 400, body: { error: 'Alasan penyesuaian maksimal 1000 karakter.' } };
+      }
+
+      const sebelum = parseJSONArray(spk.tabelPekerjaan);
+
+      await spk.update({
+        tabelPekerjaan: normalizedRows,
+        tabelPekerjaanType: 'Otomatis',
+        updated_by: req.user.id
+      }, { transaction });
+
+      await logAudit({
+        userId: req.user.id,
+        aksi: 'UPDATE_TABEL_PEKERJAAN',
+        entitas: 'SPK',
+        entitasId: spk.id,
+        detailPerubahan: {
+          status: spk.status,
+          sebelum,
+          sesudah: normalizedRows,
+          alasan_perubahan: trimmedReason || null,
+          actor_name: req.user.nama_lengkap || req.user.email,
+          actor_role: req.user.role
+        },
+        ipAddress: getClientIp(req),
+        transaction
+      });
+
+      const reloaded = await spk.reload({ transaction });
+      return { status: 200, body: reloaded };
+    });
+
+    if (result.status === 200) {
+      broadcastSpkEvent({
+        type: 'PEKERJAAN_UPDATED',
+        spk: toPlainSpk(result.body),
+        actorName: req.user.nama_lengkap,
+        actorRole: req.user.role
+      });
+    }
+
+    return res.status(result.status).json(result.body);
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
 // POST — buat pengajuan SPK baru (CLIENT atau ADMIN, status awal wajib PENGAJUAN)
 router.post('/', authorizeRoles('ADMIN', 'CLIENT'), async (req, res) => {
   const t = await sequelize.transaction();
@@ -1067,7 +1239,18 @@ const applySpkTransition = async ({
       updates.nota_url = String(finalNota).trim();
     }
     if (finalBiaya !== undefined) updates.rincian_biaya = finalBiaya;
-    if (tabelPekerjaan !== undefined) updates.tabelPekerjaan = tabelPekerjaan;
+    if (tabelPekerjaan !== undefined) {
+      const { error: pekError, rows: normalizedRows } = normalizeTabelPekerjaan(tabelPekerjaan);
+      if (pekError) {
+        return { status: 400, body: { error: pekError } };
+      }
+      const prevRows = parseJSONArray(spk.tabelPekerjaan);
+      if (JSON.stringify(prevRows) !== JSON.stringify(normalizedRows)) {
+        updates._pekerjaanChangedPayload = { sebelum: prevRows, sesudah: normalizedRows };
+      }
+      updates.tabelPekerjaan = normalizedRows;
+      updates.tabelPekerjaanType = 'Otomatis';
+    }
     if (masaGaransi !== undefined) updates.masaGaransi = masaGaransi;
     if (!spk.tanggalMasukBengkel) {
       updates.tanggalMasukBengkel = tanggalMasukBengkel || todayISO();
@@ -1081,7 +1264,29 @@ const applySpkTransition = async ({
     }
   }
 
+  const pekerjaanChangedPayload = updates._pekerjaanChangedPayload || null;
+  delete updates._pekerjaanChangedPayload;
+
   await spk.update(updates, { transaction });
+
+  if (pekerjaanChangedPayload) {
+    await logAudit({
+      userId: user.id,
+      aksi: 'UPDATE_TABEL_PEKERJAAN',
+      entitas: 'SPK',
+      entitasId: spk.id,
+      detailPerubahan: {
+        status: targetStatus,
+        sebelum: pekerjaanChangedPayload.sebelum,
+        sesudah: pekerjaanChangedPayload.sesudah,
+        alasan_perubahan: trimmedAdminNote || 'Penyesuaian pekerjaan saat penyelesaian SPK',
+        actor_name: user.nama_lengkap || user.email,
+        actor_role: user.role
+      },
+      ipAddress,
+      transaction
+    });
+  }
 
   const auditAction = isNonLinearOverride
     ? 'ADMIN_STATUS_OVERRIDE'

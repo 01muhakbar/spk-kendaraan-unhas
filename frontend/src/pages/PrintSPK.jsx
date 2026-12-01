@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import axios from 'axios';
 import { fetchLogo, fetchKop, resolveLogoUrl, fetchLembar } from '../settings';
+import { useAuth } from '../context/AuthContext';
+import TabelPekerjaanModal from '../components/TabelPekerjaanModal';
 
 const API_BASE = import.meta.env.VITE_API_BASE || (import.meta.env.PROD ? '' : 'http://localhost:5000');
 const API = import.meta.env.VITE_API_URL || `${API_BASE}/api/v1`;
@@ -103,6 +105,7 @@ const PrintSPK = ({ onReady }) => {
   const { id } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
+  const { user } = useAuth();
   const [spk, setSpk] = useState(null);
   const [pejabat, setPejabat] = useState([]);
   const [logoUrl, setLogoUrl] = useState(null);
@@ -111,6 +114,7 @@ const PrintSPK = ({ onReady }) => {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [retry, setRetry] = useState(0);
+  const [pekerjaanModalTab, setPekerjaanModalTab] = useState(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -254,6 +258,12 @@ const PrintSPK = ({ onReady }) => {
 
   const isAutoDownload = new URLSearchParams(location.search).get('autoDownload') === 'true';
   const isHeadless = new URLSearchParams(location.search).get('headless') === 'true';
+  const isAdmin = user?.role === 'ADMIN';
+  const isVendor = user?.role === 'VENDOR';
+  const canEditTabelPekerjaan =
+    (isAdmin && spk.status !== 'ARSIP') ||
+    (isVendor && ['SPK_TERBIT', 'DALAM_PERBAIKAN'].includes(spk.status));
+  const canViewPekerjaanHistory = isAdmin || isVendor;
   // Ubah text-xs menjadi text-sm agar dokumen lebih terbaca (standar instansi)
   const pageClass = `bg-white text-black mx-auto ${(isAutoDownload || isHeadless) ? 'h-[296mm]' : 'shadow-md border border-gray-300 h-[297mm]'} print:shadow-none print:border-none print:m-0 break-after-page last:break-after-auto text-sm w-[210mm] print:h-auto print:min-h-[297mm] p-[20mm] box-border relative flex flex-col`;
 
@@ -265,7 +275,25 @@ const PrintSPK = ({ onReady }) => {
             <h2 className="text-xl font-bold text-gray-800">Pratinjau Dokumen SPK</h2>
             <p className="text-blue-600 font-mono text-sm mt-1">{spk.nomorSPK}</p>
           </div>
-          <div className="flex gap-4">
+          <div className="flex gap-3 flex-wrap">
+            {canEditTabelPekerjaan && (
+              <button
+                type="button"
+                onClick={() => setPekerjaanModalTab('editor')}
+                className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-lg font-bold shadow transition-colors flex items-center gap-2 text-sm"
+              >
+                ✏️ Sesuaikan Tabel Pekerjaan
+              </button>
+            )}
+            {canViewPekerjaanHistory && (
+              <button
+                type="button"
+                onClick={() => setPekerjaanModalTab('history')}
+                className="bg-slate-700 hover:bg-slate-800 text-white px-4 py-2.5 rounded-lg font-bold shadow transition-colors flex items-center gap-2 text-sm"
+              >
+                📋 Riwayat Pekerjaan
+              </button>
+            )}
             <button
               onClick={() => navigate(-1)}
               className="bg-gray-100 border border-gray-300 hover:bg-gray-200 text-gray-700 px-5 py-2.5 rounded-lg font-bold shadow-sm transition-colors flex items-center gap-2"
@@ -547,7 +575,31 @@ const PrintSPK = ({ onReady }) => {
             </tbody>
           </table>
 
-          <p className="mb-1 font-semibold">Tabel Pekerjaan:</p>
+          <div className="flex items-center justify-between mb-1">
+            <p className="font-semibold">Tabel Pekerjaan:</p>
+            {!(isAutoDownload || isHeadless) && (canEditTabelPekerjaan || canViewPekerjaanHistory) && (
+              <div className="flex gap-2 print:hidden">
+                {canEditTabelPekerjaan && (
+                  <button
+                    type="button"
+                    onClick={() => setPekerjaanModalTab('editor')}
+                    className="text-xs font-semibold px-2.5 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 transition-colors"
+                  >
+                    ✏️ Sesuaikan Pekerjaan
+                  </button>
+                )}
+                {canViewPekerjaanHistory && (
+                  <button
+                    type="button"
+                    onClick={() => setPekerjaanModalTab('history')}
+                    className="text-xs font-semibold px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 transition-colors"
+                  >
+                    📋 Riwayat
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
           <table className="w-full mb-4 text-xs border-b border-r border-black border-separate border-spacing-0">
             <thead>
               <tr className="bg-gray-100">
@@ -645,6 +697,17 @@ const PrintSPK = ({ onReady }) => {
         </div>
 
       </div>
+
+      {pekerjaanModalTab && (
+        <TabelPekerjaanModal
+          spk={spk}
+          initialTab={pekerjaanModalTab}
+          onClose={() => setPekerjaanModalTab(null)}
+          onSaved={(updatedSpk) => {
+            setSpk(updatedSpk);
+          }}
+        />
+      )}
     </div>
   );
 };

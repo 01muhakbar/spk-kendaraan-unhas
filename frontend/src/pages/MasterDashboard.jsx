@@ -13,6 +13,7 @@ import UserManagementPanel from '../components/UserManagementPanel';
 import SpkTransitionModal from '../components/SpkTransitionModal';
 import BulkStatusModal from '../components/BulkStatusModal';
 import VendorNoteModal from '../components/VendorNoteModal';
+import TabelPekerjaanModal from '../components/TabelPekerjaanModal';
 import Pagination from '../components/Pagination';
 import { ROWS_PER_PAGE, paginateItems } from '../utils/pagination';
 import JSZip from 'jszip';
@@ -40,6 +41,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
   const [transitionState, setTransitionState] = useState({ spk: null, targetStatus: null, adminFullMode: false });
   const [showBulkStatusModal, setShowBulkStatusModal] = useState(false);
   const [vendorNoteSpk, setVendorNoteSpk] = useState(null);
+  const [pekerjaanModalState, setPekerjaanModalState] = useState({ spk: null, tab: 'editor' });
   const [liveConnected, setLiveConnected] = useState(false);
   const [liveNotice, setLiveNotice] = useState('');
   
@@ -164,7 +166,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
     es.addEventListener('spk_update', (event) => {
       try {
         const data = JSON.parse(event.data);
-        if (data.type === 'CREATED' || data.type === 'UPDATED' || data.type === 'TRANSITIONED') {
+        if (data.type === 'CREATED' || data.type === 'UPDATED' || data.type === 'TRANSITIONED' || data.type === 'PEKERJAAN_UPDATED') {
           if (data.spk) {
             setSpks((prev) => {
               const exists = prev.some((item) => item.id === data.spk.id);
@@ -173,7 +175,10 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                 : [data.spk, ...prev];
             });
             const label = data.spk.nomorSPK || data.spk.vehicle?.nomor_polisi || 'SPK';
-            showLiveNotice(`Update real-time: ${label} berstatus ${data.spk.status}${data.actorName ? ` (oleh ${data.actorName})` : ''}.`);
+            const noticeText = data.type === 'PEKERJAAN_UPDATED'
+              ? `Update real-time: Tabel Pekerjaan (Lembar 5) ${label} disesuaikan${data.actorName ? ` (oleh ${data.actorName})` : ''}.`
+              : `Update real-time: ${label} berstatus ${data.spk.status}${data.actorName ? ` (oleh ${data.actorName})` : ''}.`;
+            showLiveNotice(noticeText);
           }
         } else if (data.type === 'BULK_TRANSITIONED') {
           const incomingList = Array.isArray(data.spks) ? data.spks : [];
@@ -1263,6 +1268,16 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                                   📥
                                 </button>
                               )}
+                              {!['PENGAJUAN', 'DITOLAK'].includes(spk.status) && (isAdmin || isVendor) && (
+                                <button
+                                  type="button"
+                                  onClick={() => setPekerjaanModalState({ spk, tab: 'editor' })}
+                                  className="text-gray-600 hover:text-emerald-600 transition-colors"
+                                  title={isAdmin ? 'Monitoring & Koreksi Tabel Pekerjaan (Lembar 5)' : 'Sesuaikan Tabel Pekerjaan (Lembar 5)'}
+                                >
+                                  🔧
+                                </button>
+                              )}
                               {!['PENGAJUAN', 'DITOLAK'].includes(spk.status) && (
                                 <button
                                   type="button"
@@ -1781,6 +1796,21 @@ const MasterDashboard = ({ onSettingsSaved }) => {
             setShowBulkStatusModal(false);
             setSuccessMsg(result?.message || `${updatedList.length} SPK berhasil diperbarui secara massal.`);
             setTimeout(() => setSuccessMsg(''), 6000);
+          }}
+        />
+      )}
+
+      {/* Modal Penyesuaian & Monitoring Tabel Pekerjaan (Lembar 5) */}
+      {pekerjaanModalState.spk && (
+        <TabelPekerjaanModal
+          spk={pekerjaanModalState.spk}
+          initialTab={pekerjaanModalState.tab}
+          onClose={() => setPekerjaanModalState({ spk: null, tab: 'editor' })}
+          onSaved={(updatedSpk) => {
+            setSpks((prev) => prev.map((item) => (item.id === updatedSpk.id ? updatedSpk : item)));
+            setPekerjaanModalState((prev) => ({ ...prev, spk: updatedSpk }));
+            setSuccessMsg(`Tabel Pekerjaan (Lembar 5) untuk ${updatedSpk.nomorSPK || 'SPK'} berhasil diperbarui.`);
+            setTimeout(() => setSuccessMsg(''), 5000);
           }}
         />
       )}

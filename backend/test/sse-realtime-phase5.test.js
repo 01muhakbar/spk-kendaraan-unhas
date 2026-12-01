@@ -311,3 +311,51 @@ test('POST /spk/bulk-transition broadcasts RBAC-scoped BULK_TRANSITIONED and SCO
     ]);
   }
 });
+
+test('PATCH /spk/:id/tabel-pekerjaan broadcasts RBAC-scoped PEKERJAAN_UPDATED via SSE', async () => {
+  const cA = await (await fetch(`${base}/spk`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: clientACookie },
+    body: JSON.stringify({ daftarKerusakan: ['Aki lemah'] })
+  })).json();
+
+  await fetch(`${base}/spk/${cA.id}/transition`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+    body: JSON.stringify({ targetStatus: 'SPK_TERBIT', vendorId: vendorIBMId })
+  });
+
+  const sAdmin = await openSseStream(adminCookie);
+  const sClientA = await openSseStream(clientACookie);
+  const sClientB = await openSseStream(clientBCookie);
+  const sVendorIBM = await openSseStream(vendorIBMCookie);
+  const sVendorOther = await openSseStream(vendorOtherCookie);
+
+  try {
+    const patchRes = await fetch(`${base}/spk/${cA.id}/tabel-pekerjaan`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: vendorIBMCookie },
+      body: JSON.stringify({
+        tabelPekerjaan: [{ jenisPekerjaan: 'Ganti Aki GS 60Ah', satuan: 'Unit', kuantitas: '1' }],
+        alasan_perubahan: 'Ditambahkan spesifikasi aki di bengkel'
+      })
+    });
+    assert.equal(patchRes.status, 200);
+
+    await new Promise((r) => setTimeout(r, 60));
+
+    assert.equal(sAdmin.events.filter((e) => e.event === 'spk_update').at(-1).data.type, 'PEKERJAAN_UPDATED');
+    assert.equal(sClientA.events.filter((e) => e.event === 'spk_update').at(-1).data.type, 'PEKERJAAN_UPDATED');
+    assert.equal(sVendorIBM.events.filter((e) => e.event === 'spk_update').at(-1).data.type, 'PEKERJAAN_UPDATED');
+    assert.equal(sClientB.events.filter((e) => e.event === 'spk_update').length, 0);
+    assert.equal(sVendorOther.events.filter((e) => e.event === 'spk_update').length, 0);
+  } finally {
+    await Promise.all([
+      sAdmin.close(),
+      sClientA.close(),
+      sClientB.close(),
+      sVendorIBM.close(),
+      sVendorOther.close()
+    ]);
+  }
+});

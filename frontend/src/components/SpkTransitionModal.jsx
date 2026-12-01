@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import axios from 'axios';
 import { API, useAuth } from '../context/AuthContext';
+import { buildEditableTabelPekerjaan } from '../utils/tabelPekerjaan';
 import {
   ALL_SPK_STATUS_OPTIONS as ALL_STATUS_OPTIONS,
   STATUS_REQUIRES_VENDOR,
@@ -25,6 +26,8 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
   const [totalBiaya, setTotalBiaya] = useState('');
   const [keteranganBiaya, setKeteranganBiaya] = useState('');
   const [konfirmasiSerahTerima, setKonfirmasiSerahTerima] = useState(false);
+  const [pekerjaanRows, setPekerjaanRows] = useState(() => buildEditableTabelPekerjaan(spk));
+  const [editPekerjaanOpen, setEditPekerjaanOpen] = useState(false);
 
   const [uploadingField, setUploadingField] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -86,6 +89,9 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
         payload.masaGaransi = masaGaransi;
         if (totalBiaya) {
           payload.rincian_biaya = [{ keterangan: keteranganBiaya || 'Total Perbaikan', biaya: Number(totalBiaya) }];
+        }
+        if (editPekerjaanOpen) {
+          payload.tabelPekerjaan = pekerjaanRows;
         }
       } else if (effectiveTarget === 'ARSIP') {
         payload.konfirmasi_serah_terima = isFullControl ? true : konfirmasiSerahTerima;
@@ -291,6 +297,68 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
                   <p className="text-[11px] text-gray-500 mt-1">
                     Tips: Mengisi Total Biaya (Rp) tetap valid menyelesaikan SPK meskipun nota belum diunggah.
                   </p>
+                )}
+              </div>
+
+              <div className="border border-gray-200 rounded-lg p-3 bg-gray-50">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-gray-700">
+                    Tabel Pekerjaan Realisasi — Lembar 5 ({pekerjaanRows.length} item)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setEditPekerjaanOpen((prev) => !prev)}
+                    className="text-xs font-semibold text-blue-700 hover:underline"
+                  >
+                    {editPekerjaanOpen ? 'Tutup Editor' : '✏️ Sesuaikan Daftar Pekerjaan'}
+                  </button>
+                </div>
+                {editPekerjaanOpen && (
+                  <div className="mt-3 space-y-2">
+                    {pekerjaanRows.map((row, idx) => (
+                      <div key={idx} className="grid grid-cols-12 gap-1.5 items-center">
+                        <input
+                          type="text"
+                          value={row.jenisPekerjaan}
+                          onChange={(e) => setPekerjaanRows((prev) => prev.map((r, i) => (i === idx ? { ...r, jenisPekerjaan: e.target.value } : r)))}
+                          placeholder="Jenis Pekerjaan *"
+                          className="col-span-6 p-1.5 border border-gray-300 rounded text-xs bg-white"
+                        />
+                        <input
+                          type="text"
+                          value={row.satuan}
+                          onChange={(e) => setPekerjaanRows((prev) => prev.map((r, i) => (i === idx ? { ...r, satuan: e.target.value } : r)))}
+                          placeholder="Satuan"
+                          className="col-span-3 p-1.5 border border-gray-300 rounded text-xs bg-white"
+                        />
+                        <input
+                          type="text"
+                          value={row.kuantitas}
+                          onChange={(e) => setPekerjaanRows((prev) => prev.map((r, i) => (i === idx ? { ...r, kuantitas: e.target.value } : r)))}
+                          placeholder="Qty"
+                          className="col-span-2 p-1.5 border border-gray-300 rounded text-xs bg-white text-center"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => pekerjaanRows.length > 1 && setPekerjaanRows((prev) => prev.filter((_, i) => i !== idx))}
+                          disabled={pekerjaanRows.length <= 1}
+                          className="col-span-1 text-red-500 text-xs font-bold disabled:opacity-30"
+                          title="Hapus baris"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    ))}
+                    {pekerjaanRows.length < 30 && (
+                      <button
+                        type="button"
+                        onClick={() => setPekerjaanRows((prev) => [...prev, { jenisPekerjaan: '', satuan: '', kuantitas: '' }])}
+                        className="text-xs text-blue-600 font-semibold hover:underline"
+                      >
+                        + Tambah Pekerjaan
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             </>
