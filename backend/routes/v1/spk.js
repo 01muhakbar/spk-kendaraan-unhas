@@ -937,9 +937,6 @@ router.patch('/:id/transition', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), asy
         const hasAdminOverrideNote = isAdmin && trimmedAdminNote !== '';
 
         if (!hasAdminOverrideNote) {
-          if (!finalFotoHasil || String(finalFotoHasil).trim() === '') {
-            return { status: 400, body: { error: isAdmin ? 'Unggah foto hasil perbaikan atau isi catatan penyelesaian Admin.' : 'Foto hasil perbaikan wajib diunggah sebelum menyelesaikan SPK.' } };
-          }
           if ((!finalNota || String(finalNota).trim() === '') && !hasBiaya) {
             return { status: 400, body: { error: isAdmin ? 'Isi rincian biaya/nota atau lengkapi catatan penyelesaian Admin.' : 'Rincian biaya atau foto/dokumen nota perbaikan wajib diisi.' } };
           }

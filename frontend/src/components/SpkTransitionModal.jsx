@@ -95,8 +95,8 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
       } else if (effectiveTarget === 'DALAM_PERBAIKAN') {
         payload.tanggalMasukBengkel = tanggalMasukBengkel;
       } else if (effectiveTarget === 'SELESAI') {
-        payload.foto_hasil_perbaikan = fotoHasil;
-        payload.nota_url = notaUrl;
+        if (fotoHasil && fotoHasil.trim()) payload.foto_hasil_perbaikan = fotoHasil.trim();
+        if (notaUrl && notaUrl.trim()) payload.nota_url = notaUrl.trim();
         payload.masaGaransi = masaGaransi;
         if (totalBiaya) {
           payload.rincian_biaya = [{ keterangan: keteranganBiaya || 'Total Perbaikan', biaya: Number(totalBiaya) }];
@@ -243,7 +243,7 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
             <>
               <div>
                 <label className="block text-xs font-semibold text-gray-700 mb-1">
-                  Foto Hasil Perbaikan (JPG/PNG/WEBP) {isAdmin ? '(Opsional jika ada Catatan Admin)' : '*'}
+                  Foto Hasil Perbaikan (JPG/PNG/WEBP) <span className="font-normal text-gray-500">(Opsional)</span>
                 </label>
                 <input
                   type="file"
@@ -257,7 +257,7 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
 
               <div>
                 <label className="block text-xs font-semibold text-gray-700 mb-1">
-                  Dokumen / Foto Nota Perbaikan (JPG/PNG/PDF) {isAdmin ? '(Opsional jika ada Catatan Admin)' : '*'}
+                  Dokumen / Foto Nota Perbaikan (JPG/PNG/PDF) {isAdmin ? '(Opsional jika ada Total Biaya atau Catatan Admin)' : '(Wajib jika Total Biaya kosong)'}
                 </label>
                 <input
                   type="file"
@@ -325,7 +325,7 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
                 {isNonLinear && effectiveTarget !== 'DITOLAK'
                   ? 'Catatan / Alasan Override Admin *'
                   : effectiveTarget === 'SELESAI'
-                  ? 'Catatan Penyelesaian Admin (Wajib jika foto/nota belum diunggah)'
+                  ? 'Catatan Penyelesaian Admin (Wajib jika nota dan total biaya belum diisi)'
                   : 'Catatan Admin (Opsional)'}
               </label>
               <input

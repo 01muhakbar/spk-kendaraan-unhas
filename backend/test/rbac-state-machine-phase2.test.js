@@ -398,7 +398,7 @@ test('Full SPK State Machine enforces role rules, mandatory validations, immutab
   assert.equal(started.status, 200);
   assert.equal(started.body.status, 'DALAM_PERBAIKAN');
 
-  // 5. VENDOR IBM finishes repair -> SELESAI (requires foto_hasil_perbaikan + nota/rincian_biaya)
+  // 5. VENDOR IBM finishes repair -> SELESAI (nota/rincian_biaya required; foto_hasil_perbaikan is optional)
   assert.equal((await api(`/spk/${spkId}/transition`, {
     method: 'PATCH',
     cookie: vendorIBMCookie,
@@ -410,13 +410,13 @@ test('Full SPK State Machine enforces role rules, mandatory validations, immutab
     cookie: vendorIBMCookie,
     body: {
       targetStatus: 'SELESAI',
-      foto_hasil_perbaikan: 'https://img.test/selesai.jpg',
       nota_url: 'https://img.test/nota.jpg',
       rincian_biaya: [{ item: 'Oli', biaya: 350000 }]
     }
   });
   assert.equal(finished.status, 200);
   assert.equal(finished.body.status, 'SELESAI');
+  assert.equal(finished.body.foto_hasil_perbaikan ?? null, null);
 
   // 6. ADMIN archives SELESAI -> ARSIP (requires konfirmasi_serah_terima === true)
   assert.equal((await api(`/spk/${spkId}/transition`, {
