@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import axios from 'axios';
 import { fetchLogo, fetchKop, resolveLogoUrl, fetchLembar } from '../settings';
@@ -101,6 +101,8 @@ const TTD = ({ label, nama, nipNik, isNIK = false }) => (
   </div>
 );
 
+const A4_WIDTH_PX = 794;
+
 const PrintSPK = ({ onReady }) => {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -115,6 +117,16 @@ const PrintSPK = ({ onReady }) => {
   const [loadError, setLoadError] = useState('');
   const [retry, setRetry] = useState(0);
   const [pekerjaanModalTab, setPekerjaanModalTab] = useState(null);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [zoomMode, setZoomMode] = useState('fit');
+  const [fitScale, setFitScale] = useState(1);
+  const [contentHeight, setContentHeight] = useState(0);
+
+  const previewProbeRef = useRef(null);
+  const printContentRef = useRef(null);
+
+  const isAutoDownload = new URLSearchParams(location.search).get('autoDownload') === 'true';
+  const isHeadless = new URLSearchParams(location.search).get('headless') === 'true';
 
   useEffect(() => {
     const controller = new AbortController();
@@ -194,7 +206,45 @@ const PrintSPK = ({ onReady }) => {
     }
   }, [loading, spk, loadError, location.search]);
 
+  useEffect(() => {
+    if (loading || !spk || loadError || isAutoDownload || isHeadless) return undefined;
+
+    const updateMetrics = () => {
+      if (previewProbeRef.current) {
+        const availableWidth = previewProbeRef.current.clientWidth;
+        if (availableWidth > 0) {
+          setFitScale(Math.min(1, availableWidth / A4_WIDTH_PX));
+        }
+      }
+      if (printContentRef.current) {
+        setContentHeight(printContentRef.current.offsetHeight);
+      }
+    };
+
+    updateMetrics();
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(updateMetrics);
+      if (previewProbeRef.current) observer.observe(previewProbeRef.current);
+      if (printContentRef.current) observer.observe(printContentRef.current);
+      return () => observer.disconnect();
+    }
+
+    window.addEventListener('resize', updateMetrics);
+    return () => window.removeEventListener('resize', updateMetrics);
+  }, [loading, spk, loadError, isAutoDownload, isHeadless]);
+
+  const handleBack = () => {
+    if (window.history.state?.idx > 0) {
+      navigate(-1);
+    } else {
+      navigate('/');
+    }
+  };
+
   const handleDownloadPDF = async () => {
+    if (downloadingPdf) return;
+    setDownloadingPdf(true);
     try {
       const response = await axios.get(`${API}/spk/${id}/download-pdf`, { responseType: 'blob' });
       const blobUrl = window.URL.createObjectURL(new Blob([response.data], { type: 'application/pdf' }));
@@ -209,21 +259,40 @@ const PrintSPK = ({ onReady }) => {
     } catch (err) {
       const msg = err?.response?.data?.message || err?.response?.data?.error || 'Gagal mengunduh PDF resmi. Pastikan status SPK minimal SPK_TERBIT.';
       alert(msg);
+    } finally {
+      setDownloadingPdf(false);
     }
   };
 
   if (loading) return (
-    <div className="flex items-center justify-center min-h-screen">
+    <div className="flex items-center justify-center min-h-screen px-4">
       <div className="text-center">
         <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-blue-600 mx-auto mb-3"></div>
-        <p className="text-gray-500">Memuat dokumen...</p>
+        <p className="text-gray-500 text-sm sm:text-base">Memuat dokumen...</p>
       </div>
     </div>
   );
   if (loadError) return (
-    <div className="p-8 text-center">
-      <p role="alert" className="text-red-700 mb-4">{loadError}</p>
-      <button type="button" onClick={() => setRetry(value => value + 1)} className="text-blue-700">Muat ulang dokumen</button>
+    <div className="max-w-md mx-auto p-6 sm:p-8 text-center">
+      <div className="bg-red-50 border border-red-200 rounded-xl p-5 shadow-xs">
+        <p role="alert" className="text-red-700 text-sm mb-4">{loadError}</p>
+        <div className="flex flex-col sm:flex-row justify-center gap-2.5">
+          <button
+            type="button"
+            onClick={handleBack}
+            className="px-4 py-2 rounded-lg bg-white border border-gray-300 text-gray-700 text-sm font-semibold hover:bg-gray-100"
+          >
+            ⬅️ Kembali
+          </button>
+          <button
+            type="button"
+            onClick={() => setRetry(value => value + 1)}
+            className="px-4 py-2 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700"
+          >
+            🔄 Muat ulang dokumen
+          </button>
+        </div>
+      </div>
     </div>
   );
   if (!spk) return <div className="p-8 text-center text-red-500 font-semibold">Data SPK tidak ditemukan.</div>;
@@ -256,67 +325,145 @@ const PrintSPK = ({ onReady }) => {
     return res;
   };
 
-  const isAutoDownload = new URLSearchParams(location.search).get('autoDownload') === 'true';
-  const isHeadless = new URLSearchParams(location.search).get('headless') === 'true';
   const isAdmin = user?.role === 'ADMIN';
   const isVendor = user?.role === 'VENDOR';
   const canEditTabelPekerjaan =
     (isAdmin && spk.status !== 'ARSIP') ||
     (isVendor && ['SPK_TERBIT', 'DALAM_PERBAIKAN'].includes(spk.status));
   const canViewPekerjaanHistory = isAdmin || isVendor;
+  const activeScale = (isAutoDownload || isHeadless || zoomMode === 'full') ? 1 : fitScale;
   // Ubah text-xs menjadi text-sm agar dokumen lebih terbaca (standar instansi)
   const pageClass = `bg-white text-black mx-auto ${(isAutoDownload || isHeadless) ? 'h-[296mm]' : 'shadow-md border border-gray-300 h-[297mm]'} print:shadow-none print:border-none print:m-0 break-after-page last:break-after-auto text-sm w-[210mm] print:h-auto print:min-h-[297mm] p-[20mm] box-border relative flex flex-col`;
 
   return (
-    <div className={`min-h-screen pb-16 print:bg-white print:p-0 print:pb-0 ${(isAutoDownload || isHeadless) ? 'bg-white' : 'bg-gray-200'}`}>
+    <div className={`min-h-screen pb-10 sm:pb-16 print:bg-white print:p-0 print:pb-0 ${(isAutoDownload || isHeadless) ? 'bg-white' : 'bg-gray-200'}`}>
       {!(isAutoDownload || isHeadless) && (
-        <div className="bg-white border-b border-gray-200 px-8 py-4 flex justify-between items-center print:hidden sticky top-0 z-10 shadow-sm">
-          <div>
-            <h2 className="text-xl font-bold text-gray-800">Pratinjau Dokumen SPK</h2>
-            <p className="text-blue-600 font-mono text-sm mt-1">{spk.nomorSPK}</p>
-          </div>
-          <div className="flex gap-3 flex-wrap">
-            {canEditTabelPekerjaan && (
+        <div className="bg-white border-b border-gray-200 px-3 py-3 sm:px-6 sm:py-4 print:hidden sticky top-0 z-20 shadow-sm">
+          <div className="max-w-6xl mx-auto flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="text-base sm:text-xl font-bold text-gray-800 leading-tight">
+                  Pratinjau Dokumen SPK
+                </h2>
+                <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                  <span className="text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-md font-mono text-xs sm:text-sm font-semibold break-all">
+                    {spk.nomorSPK || 'Menunggu Nomor SPK'}
+                  </span>
+                  {spk.status && (
+                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-700 border border-gray-200">
+                      {spk.status}
+                    </span>
+                  )}
+                </div>
+              </div>
               <button
                 type="button"
-                onClick={() => setPekerjaanModalTab('editor')}
-                className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-lg font-bold shadow transition-colors flex items-center gap-2 text-sm"
+                onClick={handleBack}
+                className="lg:hidden bg-gray-100 border border-gray-300 hover:bg-gray-200 active:bg-gray-300 text-gray-700 px-3 py-1.5 rounded-lg font-semibold text-xs shadow-2xs transition-colors flex items-center gap-1 shrink-0"
               >
-                ✏️ Sesuaikan Tabel Pekerjaan
+                <span>⬅️</span>
+                <span>Kembali</span>
               </button>
-            )}
-            {canViewPekerjaanHistory && (
+            </div>
+
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-stretch sm:items-center gap-2 w-full lg:w-auto lg:justify-end">
+              {canEditTabelPekerjaan && (
+                <button
+                  type="button"
+                  onClick={() => setPekerjaanModalTab('editor')}
+                  className={`${canViewPekerjaanHistory ? '' : 'col-span-2 sm:col-span-1'} bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white px-3 sm:px-4 py-2.5 sm:py-2 rounded-lg font-bold shadow-xs transition-colors flex items-center justify-center gap-1.5 text-xs sm:text-sm`}
+                >
+                  <span>✏️</span>
+                  <span>Sesuaikan Pekerjaan</span>
+                </button>
+              )}
+              {canViewPekerjaanHistory && (
+                <button
+                  type="button"
+                  onClick={() => setPekerjaanModalTab('history')}
+                  className={`${canEditTabelPekerjaan ? '' : 'col-span-2 sm:col-span-1'} bg-slate-700 hover:bg-slate-800 active:bg-slate-900 text-white px-3 sm:px-4 py-2.5 sm:py-2 rounded-lg font-bold shadow-xs transition-colors flex items-center justify-center gap-1.5 text-xs sm:text-sm`}
+                >
+                  <span>📋</span>
+                  <span>Riwayat Pekerjaan</span>
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => setPekerjaanModalTab('history')}
-                className="bg-slate-700 hover:bg-slate-800 text-white px-4 py-2.5 rounded-lg font-bold shadow transition-colors flex items-center gap-2 text-sm"
+                onClick={handleBack}
+                className="hidden lg:flex bg-gray-100 border border-gray-300 hover:bg-gray-200 text-gray-700 px-4 py-2 rounded-lg font-bold shadow-2xs transition-colors items-center justify-center gap-1.5 text-sm"
               >
-                📋 Riwayat Pekerjaan
+                <span>⬅️</span>
+                <span>Kembali</span>
               </button>
-            )}
-            <button
-              onClick={() => navigate(-1)}
-              className="bg-gray-100 border border-gray-300 hover:bg-gray-200 text-gray-700 px-5 py-2.5 rounded-lg font-bold shadow-sm transition-colors flex items-center gap-2"
-            >
-              ⬅️ Kembali
-            </button>
-            <button
-              onClick={handleDownloadPDF}
-              className="bg-purple-600 hover:bg-purple-700 text-white px-6 py-2.5 rounded-lg font-bold shadow transition-colors flex items-center gap-2"
-            >
-              📥 Download PDF
-            </button>
-            <button
-              onClick={() => window.print()}
-              className="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2.5 rounded-lg font-bold shadow transition-colors flex items-center gap-2"
-            >
-              🖨️ Cetak Printer
-            </button>
+              <button
+                type="button"
+                onClick={handleDownloadPDF}
+                disabled={downloadingPdf}
+                className="bg-purple-600 hover:bg-purple-700 active:bg-purple-800 text-white px-3 sm:px-5 py-2.5 sm:py-2 rounded-lg font-bold shadow-xs transition-colors flex items-center justify-center gap-1.5 text-xs sm:text-sm disabled:opacity-60"
+              >
+                <span>📥</span>
+                <span>{downloadingPdf ? 'Mengunduh...' : 'Download PDF'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white px-3 sm:px-5 py-2.5 sm:py-2 rounded-lg font-bold shadow-xs transition-colors flex items-center justify-center gap-1.5 text-xs sm:text-sm"
+              >
+                <span>🖨️</span>
+                <span>Cetak Printer</span>
+              </button>
+            </div>
           </div>
         </div>
       )}
 
-      <div id="print-container" className={`flex flex-col items-center print:gap-0 print:py-0 ${(isAutoDownload || isHeadless) ? 'gap-0 py-0' : 'gap-8 py-8'}`}>
+      <div className={(isAutoDownload || isHeadless) ? '' : 'w-full px-3 sm:px-6 py-4 sm:py-8 overflow-x-auto print:overflow-visible print:p-0'}>
+        {!(isAutoDownload || isHeadless) && (
+          <>
+            <div ref={previewProbeRef} className="w-full h-0 overflow-hidden pointer-events-none print:hidden" aria-hidden="true" />
+            {fitScale < 1 && (
+              <div className="max-w-md mx-auto mb-3 bg-white/95 border border-gray-300 rounded-xl px-3 py-2 shadow-2xs flex items-center justify-between gap-2 text-xs print:hidden">
+                <span className="text-gray-600 font-medium">
+                  Pratinjau A4: <strong className="text-gray-900">{zoomMode === 'full' ? '100% (Geser)' : `Fit Layar (${Math.round(fitScale * 100)}%)`}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setZoomMode((prev) => (prev === 'fit' ? 'full' : 'fit'))}
+                  className="bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 px-2.5 py-1 rounded-lg font-semibold transition-colors shrink-0"
+                >
+                  {zoomMode === 'fit' ? '🔍 Perbesar 100%' : '📐 Fit Layar'}
+                </button>
+              </div>
+            )}
+          </>
+        )}
+
+        <div className={(isAutoDownload || isHeadless) ? '' : `flex ${zoomMode === 'full' && fitScale < 1 ? 'justify-start' : 'justify-center'} print:block`}>
+          <div
+            className="relative print:!w-auto print:!h-auto"
+            style={
+              !(isAutoDownload || isHeadless) && activeScale < 1
+                ? {
+                    width: `${A4_WIDTH_PX * activeScale}px`,
+                    height: contentHeight ? `${contentHeight * activeScale}px` : 'auto'
+                  }
+                : undefined
+            }
+          >
+            <div
+              id="print-container"
+              ref={printContentRef}
+              className={`flex flex-col items-center print:gap-0 print:py-0 print:!transform-none ${(isAutoDownload || isHeadless) ? 'gap-0 py-0' : 'gap-6 sm:gap-8'}`}
+              style={
+                !(isAutoDownload || isHeadless) && activeScale < 1
+                  ? {
+                      width: `${A4_WIDTH_PX}px`,
+                      transform: `scale(${activeScale})`,
+                      transformOrigin: 'top left'
+                    }
+                  : undefined
+              }
+            >
         {/* LEMBAR 1 */}
         <div className={pageClass}>
           <KopSurat logoUrl={logoUrl} settings={kopSettings} />
@@ -696,6 +843,9 @@ const PrintSPK = ({ onReady }) => {
           </div>
         </div>
 
+            </div>
+          </div>
+        </div>
       </div>
 
       {pekerjaanModalTab && (
