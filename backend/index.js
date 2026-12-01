@@ -11,6 +11,7 @@ const path = require('path');
 // Import rute v1
 const authRoutes = require('./routes/v1/auth');
 const adminUsersRoutes = require('./routes/v1/adminUsers');
+const adminAuditLogsRoutes = require('./routes/v1/adminAuditLogs');
 const vehicleRoutes = require('./routes/v1/vehicles');
 const signatoryRoutes = require('./routes/v1/signatories');
 const vendorRoutes = require('./routes/v1/vendors');
@@ -45,6 +46,7 @@ app.use(express.json());
 // API Routes v1
 app.use('/api/v1/auth', authRoutes);
 app.use('/api/v1/admin/users', adminUsersRoutes);
+app.use('/api/v1/admin/audit-logs', adminAuditLogsRoutes);
 app.use('/api/v1/vehicles', vehicleRoutes);
 app.use('/api/v1/signatories', signatoryRoutes);
 app.use('/api/v1/vendors', vendorRoutes);

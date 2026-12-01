@@ -4,6 +4,7 @@ const multer = require('multer');
 const SystemSetting = require('../../models/SystemSetting');
 const sequelize = require('../../config/database');
 const { authenticate, authorizeRoles } = require('../../middleware/auth');
+const { getClientIp, logAuditSafe } = require('../../services/auditLogger');
 
 if (!SystemSetting) {
   console.error('CRITICAL: SystemSetting model is undefined upon import in settings.js');
@@ -97,6 +98,15 @@ router.post('/logo', authenticate, authorizeRoles('ADMIN'), async (req, res, nex
       setting_value: logoUrl
     });
 
+    await logAuditSafe({
+      userId: req.user?.id,
+      aksi: 'UPDATE_LOGO_SETTINGS',
+      entitas: 'SETTINGS',
+      entitasId: 'LOGO_KOP_SURAT',
+      detailPerubahan: { logo_url: logoUrl },
+      ipAddress: getClientIp(req)
+    });
+
     res.json({ message: 'Logo berhasil disimpan', logo_url: logoUrl });
   } catch (error) {
     // Only remove the asset created by this request, and only when a read
@@ -174,6 +184,15 @@ router.post('/kop', authenticate, authorizeRoles('ADMIN'), async (req, res) => {
         }, { transaction });
       }
     });
+
+    await logAuditSafe({
+      userId: req.user?.id,
+      aksi: 'UPDATE_KOP_SETTINGS',
+      entitas: 'SETTINGS',
+      entitasId: entries.includes('APP_TITLE') && entries.length === 1 ? 'APP_TITLE' : 'KOP_SURAT',
+      detailPerubahan: { updated_keys: entries, ...(entries.includes('APP_TITLE') ? { app_title: req.body.APP_TITLE } : {}) },
+      ipAddress: getClientIp(req)
+    });
     
     res.json({ message: 'Pengaturan Kop Surat berhasil disimpan' });
   } catch (error) {
@@ -247,6 +266,15 @@ router.post('/lembar', authenticate, authorizeRoles('ADMIN'), async (req, res) =
           setting_value: req.body[key]
         }, { transaction });
       }
+    });
+
+    await logAuditSafe({
+      userId: req.user?.id,
+      aksi: 'UPDATE_LEMBAR_SETTINGS',
+      entitas: 'SETTINGS',
+      entitasId: 'LEMBAR_TEKS',
+      detailPerubahan: { updated_keys: entries },
+      ipAddress: getClientIp(req)
     });
     
     res.json({ message: 'Pengaturan teks lembar berhasil disimpan' });

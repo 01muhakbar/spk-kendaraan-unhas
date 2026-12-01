@@ -31,7 +31,18 @@ const logAudit = async ({
   );
 };
 
+/** Best-effort wrapper for secondary telemetry logs so transient errors do not abort the primary response. */
+const logAuditSafe = async (params) => {
+  try {
+    return await logAudit(params);
+  } catch (err) {
+    console.warn('Best-effort audit log skipped:', err?.message || err);
+    return null;
+  }
+};
+
 module.exports = {
   getClientIp,
-  logAudit
+  logAudit,
+  logAuditSafe
 };

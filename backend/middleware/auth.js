@@ -96,10 +96,22 @@ const authorizeRoles = (...allowedRoles) => {
   };
 };
 
+/** Best-effort token verification without throwing (for optional telemetry like logout). */
+const tryVerifyRequestToken = (req) => {
+  try {
+    const token = extractToken(req);
+    if (!token) return null;
+    return jwt.verify(token, getJwtSecret());
+  } catch {
+    return null;
+  }
+};
+
 module.exports = {
   COOKIE_NAME,
   getCookieOptions,
   signAccessToken,
+  tryVerifyRequestToken,
   authenticate,
   authorizeRoles
 };

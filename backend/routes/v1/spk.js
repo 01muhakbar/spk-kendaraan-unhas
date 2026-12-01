@@ -15,6 +15,7 @@ const { CloudinaryStorage } = require('multer-storage-cloudinary');
 const cloudinary = require('cloudinary').v2;
 const { authenticate, authorizeRoles } = require('../../middleware/auth');
 const { getClientIp, logAudit } = require('../../services/auditLogger');
+const { sanitizeCsvCell } = require('../../utils/csvSafe');
 const { generateSpkPDF } = require('../../services/spkPdfGenerator');
 const { addClient, removeClient, broadcastSpkEvent, broadcastBulkSpkTransitions } = require('../../services/spkEventsHub');
 
@@ -211,12 +212,6 @@ const uploadEvidenceMiddleware = multer({
     callback(null, true);
   }
 }).single('file');
-
-const sanitizeCsvCell = (val) => {
-  const str = val == null ? '' : String(val);
-  const neutralized = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
-  return `"${neutralized.replace(/"/g, '""')}"`;
-};
 
 const buildExportRows = (list) => list.map((spk) => ({
   id: spk.id,

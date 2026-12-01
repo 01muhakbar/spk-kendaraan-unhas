@@ -5,6 +5,7 @@ const { generateSamsatLetterPDF } = require('../../services/samsatPdfGenerator')
 const sequelize = require('../../config/database');
 const moment = require('moment');
 const { authenticate, authorizeRoles } = require('../../middleware/auth');
+const { getClientIp, logAuditSafe } = require('../../services/auditLogger');
 
 router.use(authenticate, authorizeRoles('ADMIN'));
 
@@ -69,6 +70,21 @@ router.post('/', async (req, res) => {
     // 5. Commit transaksi jika semua langkah berhasil
     await t.commit();
 
+    await logAuditSafe({
+      userId: req.user?.id,
+      aksi: 'BAYAR_LEGALITAS',
+      entitas: 'LEGALITAS',
+      entitasId: riwayatBaru.id,
+      detailPerubahan: {
+        vehicleId,
+        nomor_polisi: updateData.nomor_polisi || vehicle.nomor_polisi,
+        jenis_pengurusan: jenisPengurusan,
+        biaya_pengurusan: biayaPengurusan,
+        tanggal_pembayaran: tanggalPembayaran
+      },
+      ipAddress: getClientIp(req)
+    });
+
     res.status(201).json({
       message: "Pembayaran pajak berhasil dicatat. Status legalitas kendaraan telah kembali AKTIF.",
       data: riwayatBaru
@@ -118,6 +134,15 @@ router.put('/:id', async (req, res) => {
       }
     }
 
+    await logAuditSafe({
+      userId: req.user?.id,
+      aksi: 'UPDATE_LEGALITAS',
+      entitas: 'LEGALITAS',
+      entitasId: record.id,
+      detailPerubahan: { jenis_pengurusan: jenisPengurusan, biaya_pengurusan: biayaPengurusan, tanggal_pembayaran: tanggalPembayaran },
+      ipAddress: getClientIp(req)
+    });
+
     res.json({ message: "Riwayat pembayaran berhasil diperbarui", data: record });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -130,6 +155,14 @@ router.delete('/:id', async (req, res) => {
     const record = await RiwayatLegalitas.findByPk(req.params.id);
     if (!record) return res.status(404).json({ error: "Data tidak ditemukan" });
     await record.destroy();
+    await logAuditSafe({
+      userId: req.user?.id,
+      aksi: 'DELETE_LEGALITAS',
+      entitas: 'LEGALITAS',
+      entitasId: req.params.id,
+      detailPerubahan: { vehicleId: record.vehicleId, jenis_pengurusan: record.jenis_pengurusan },
+      ipAddress: getClientIp(req)
+    });
     res.json({ message: "Riwayat pembayaran berhasil dihapus" });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -249,6 +282,15 @@ router.post('/cetak-surat', async (req, res) => {
 
     const cleanPlat = (sanitizedVehicle.nomor_polisi || 'KENDARAAN').replace(/\s+/g, '_');
     const filename = `Surat_Kuasa_SAMSAT_${cleanPlat}_${new Date().getFullYear()}.pdf`;
+
+    await logAuditSafe({
+      userId: req.user?.id,
+      aksi: 'CETAK_SURAT_SAMSAT',
+      entitas: 'LEGALITAS',
+      entitasId: vehicleId,
+      detailPerubahan: { nomor_polisi: sanitizedVehicle.nomor_polisi, nomor_surat: nomorSurat || null },
+      ipAddress: getClientIp(req)
+    });
 
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);

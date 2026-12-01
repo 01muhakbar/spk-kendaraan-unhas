@@ -11,9 +11,10 @@ const {
   COOKIE_NAME,
   getCookieOptions,
   signAccessToken,
+  tryVerifyRequestToken,
   authenticate
 } = require('../../middleware/auth');
-const { getClientIp, logAudit } = require('../../services/auditLogger');
+const { getClientIp, logAudit, logAuditSafe } = require('../../services/auditLogger');
 
 const BCRYPT_ROUNDS = 10;
 
@@ -169,7 +170,18 @@ router.post('/login', async (req, res) => {
 });
 
 // POST /api/v1/auth/logout
-router.post('/logout', (req, res) => {
+router.post('/logout', async (req, res) => {
+  const tokenPayload = tryVerifyRequestToken(req);
+  if (tokenPayload?.sub) {
+    await logAuditSafe({
+      userId: tokenPayload.sub,
+      aksi: 'LOGOUT',
+      entitas: 'USER',
+      entitasId: tokenPayload.sub,
+      detailPerubahan: { role: tokenPayload.role || null },
+      ipAddress: getClientIp(req)
+    });
+  }
   const cookieOpts = getCookieOptions();
   delete cookieOpts.maxAge;
   res.clearCookie(COOKIE_NAME, cookieOpts);

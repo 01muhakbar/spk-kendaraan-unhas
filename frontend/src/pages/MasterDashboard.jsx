@@ -14,6 +14,7 @@ import SpkTransitionModal from '../components/SpkTransitionModal';
 import BulkStatusModal from '../components/BulkStatusModal';
 import VendorNoteModal from '../components/VendorNoteModal';
 import TabelPekerjaanModal from '../components/TabelPekerjaanModal';
+import AuditLogPanel from '../components/AuditLogPanel';
 import Pagination from '../components/Pagination';
 import { ROWS_PER_PAGE, paginateItems } from '../utils/pagination';
 import JSZip from 'jszip';
@@ -949,6 +950,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
             <button onClick={() => setActiveTab('vendors')} className={tabClass('vendors')}>Master Bengkel</button>
             <button onClick={() => setActiveTab('legalitas')} className={tabClass('legalitas')}>Manajemen Legalitas</button>
             <button onClick={() => setActiveTab('settings')} className={tabClass('settings')}>Pengaturan Sistem</button>
+            <button onClick={() => setActiveTab('audit')} className={tabClass('audit')}>Log Aktivitas</button>
           </>
         )}
       </div>
@@ -1760,6 +1762,11 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                   </form>
                 </div>
               </div>
+            )}
+
+            {/* TAB: AUDIT LOGS */}
+            {activeTab === 'audit' && isAdmin && (
+              <AuditLogPanel />
             )}
           </>
         )}

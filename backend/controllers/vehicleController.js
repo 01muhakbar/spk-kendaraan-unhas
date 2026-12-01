@@ -1,6 +1,7 @@
 const Vehicle = require('../models/Vehicle');
 const { Op } = require('sequelize');
 const { z } = require('zod');
+const { getClientIp, logAuditSafe } = require('../services/auditLogger');
 
 // Helper to sanitize payload
 const sanitizeVehiclePayload = (body) => {
@@ -105,6 +106,14 @@ const createVehicle = async (req, res) => {
     }
 
     const newVehicle = await Vehicle.create(payload);
+    await logAuditSafe({
+      userId: req.user?.id,
+      aksi: 'CREATE_VEHICLE',
+      entitas: 'VEHICLE',
+      entitasId: newVehicle.id,
+      detailPerubahan: { nomor_polisi: newVehicle.nomor_polisi, merek_type: newVehicle.merek_type },
+      ipAddress: getClientIp(req)
+    });
     res.status(201).json(newVehicle);
   } catch (error) {
     if (error.name === 'SequelizeUniqueConstraintError') {
@@ -138,6 +147,14 @@ const updateVehicle = async (req, res) => {
 
     await vehicle.update(payload);
     const updatedVehicle = await Vehicle.findByPk(req.params.id);
+    await logAuditSafe({
+      userId: req.user?.id,
+      aksi: 'UPDATE_VEHICLE',
+      entitas: 'VEHICLE',
+      entitasId: req.params.id,
+      detailPerubahan: { nomor_polisi: payload.nomor_polisi, merek_type: payload.merek_type },
+      ipAddress: getClientIp(req)
+    });
     return res.json(updatedVehicle);
   } catch (error) {
     if (error.name === 'SequelizeUniqueConstraintError') {
@@ -154,6 +171,14 @@ const deleteVehicle = async (req, res) => {
   try {
     const deleted = await Vehicle.destroy({ where: { id: req.params.id } });
     if (deleted) {
+      await logAuditSafe({
+        userId: req.user?.id,
+        aksi: 'DELETE_VEHICLE',
+        entitas: 'VEHICLE',
+        entitasId: req.params.id,
+        detailPerubahan: null,
+        ipAddress: getClientIp(req)
+      });
       return res.status(204).send();
     }
     return res.status(404).json({ error: 'Vehicle not found' });
@@ -220,6 +245,15 @@ const bulkImportVehicles = async (req, res) => {
 
     await Vehicle.bulkCreate(parsedData, {
       updateOnDuplicate: updateCols
+    });
+
+    await logAuditSafe({
+      userId: req.user?.id,
+      aksi: 'IMPORT_VEHICLES',
+      entitas: 'VEHICLE',
+      entitasId: 'BULK',
+      detailPerubahan: { imported_count: parsedData.length },
+      ipAddress: getClientIp(req)
     });
 
     res.status(200).json({ message: "Data Kendaraan berhasil diimpor" });
