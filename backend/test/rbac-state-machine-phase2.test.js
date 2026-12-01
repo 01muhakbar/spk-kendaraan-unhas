@@ -109,14 +109,25 @@ beforeEach(() => {
   vendorOtherCookie = `access_token=${signAccessToken(vendorOther)}`;
 
   mock.method(sequelize, 'transaction', async (callback) => {
+    const spksSnapshot = new Map([...spks.entries()].map(([k, v]) => [k, { ...v }]));
+    const auditSnapshotLength = auditLogs.length;
     const tx = {
       id: 'tx-phase2',
       LOCK: { UPDATE: 'UPDATE' },
       commit: async () => {},
-      rollback: async () => {}
+      rollback: async () => {
+        spks = spksSnapshot;
+        auditLogs.length = auditSnapshotLength;
+      }
     };
     if (typeof callback === 'function') {
-      return callback(tx);
+      try {
+        return await callback(tx);
+      } catch (err) {
+        spks = spksSnapshot;
+        auditLogs.length = auditSnapshotLength;
+        throw err;
+      }
     }
     return tx;
   });
@@ -767,4 +778,58 @@ test('VENDOR ideal governance enforces strict separation of duties and supports 
   assert.equal((await api(`/spk/${spkId}/vendor-notes`, { cookie: vendorIBMCookie })).status, 200);
   assert.equal((await api(`/spk/${spkId}/vendor-notes`, { cookie: vendorOtherCookie })).status, 403);
   assert.equal((await api(`/spk/${spkId}/vendor-notes`, { cookie: clientBCookie })).status, 403);
+});
+
+test('POST /spk/bulk-transition enforces ADMIN-only access, atomic rollback, unique nomorSPK, and audit trail', async () => {
+  const s1 = await api('/spk', { method: 'POST', cookie: clientACookie, body: { daftarKerusakan: ['Rem bunyi'] } });
+  const s2 = await api('/spk', { method: 'POST', cookie: clientACookie, body: { daftarKerusakan: ['Lampu mati'] } });
+  const s3 = await api('/spk', { method: 'POST', cookie: clientACookie, body: { daftarKerusakan: ['Spooring'] } });
+  assert.equal(s1.status, 201);
+  assert.equal(s2.status, 201);
+  assert.equal(s3.status, 201);
+
+  // Non-admin blocked (403)
+  assert.equal((await api('/spk/bulk-transition', {
+    method: 'POST',
+    cookie: vendorIBMCookie,
+    body: { ids: [s1.body.id], targetStatus: 'SPK_TERBIT', vendorId: vendorIBMId }
+  })).status, 403);
+
+  // Atomic rollback: s3 already has status PENGAJUAN with no vendorId -> calling without vendorId rolls back whole batch
+  const issueS1 = await api(`/spk/${s1.body.id}/transition`, {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: { targetStatus: 'SPK_TERBIT', vendorId: vendorIBMId }
+  });
+  assert.equal(issueS1.status, 200);
+
+  const missingVendorBatch = await api('/spk/bulk-transition', {
+    method: 'POST',
+    cookie: adminCookie,
+    body: { ids: [s1.body.id, s2.body.id, s3.body.id], targetStatus: 'DALAM_PERBAIKAN', catatan_admin: 'Batch gagal' }
+  });
+  assert.equal(missingVendorBatch.status, 400);
+  // s1 must still be SPK_TERBIT (not partially changed!)
+  assert.equal(spks.get(s1.body.id).status, 'SPK_TERBIT');
+  assert.equal(spks.get(s2.body.id).status, 'PENGAJUAN');
+
+  // Batch SPK_TERBIT preserving s1 (skipped since already SPK_TERBIT) + issuing s2 & s3 with sequential nomorSPK
+  const bulkIssue = await api('/spk/bulk-transition', {
+    method: 'POST',
+    cookie: adminCookie,
+    body: {
+      ids: [s1.body.id, s2.body.id, s3.body.id],
+      targetStatus: 'SPK_TERBIT',
+      vendorId: vendorIBMId,
+      catatan_admin: 'Persetujuan batch mingguan'
+    }
+  });
+  assert.equal(bulkIssue.status, 200);
+  assert.equal(bulkIssue.body.updatedCount, 2);
+  assert.equal(bulkIssue.body.skippedCount, 1);
+  assert.notEqual(spks.get(s2.body.id).nomorSPK, spks.get(s3.body.id).nomorSPK);
+  assert.equal(spks.get(s2.body.id).status, 'SPK_TERBIT');
+  assert.equal(spks.get(s3.body.id).status, 'SPK_TERBIT');
+  assert.equal(auditLogs.at(-1).aksi, 'BULK_TRANSITION_SPK');
+  assert.equal(auditLogs.at(-1).detail_perubahan.updated_count, 2);
 });

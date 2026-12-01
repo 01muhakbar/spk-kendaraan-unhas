@@ -1,25 +1,11 @@
 import { useState } from 'react';
 import axios from 'axios';
 import { API, useAuth } from '../context/AuthContext';
-
-const ALL_STATUS_OPTIONS = [
-  { value: 'PENGAJUAN', label: 'PENGAJUAN — Menunggu Verifikasi' },
-  { value: 'SPK_TERBIT', label: 'SPK_TERBIT — Disetujui / Terbit Surat' },
-  { value: 'DALAM_PERBAIKAN', label: 'DALAM_PERBAIKAN — Sedang Dikerjakan Bengkel' },
-  { value: 'SELESAI', label: 'SELESAI — Perbaikan Selesai' },
-  { value: 'ARSIP', label: 'ARSIP — Selesai & Terkunci' },
-  { value: 'DITOLAK', label: 'DITOLAK — Pengajuan Ditolak' }
-];
-
-const STATUS_REQUIRES_VENDOR = new Set(['SPK_TERBIT', 'DALAM_PERBAIKAN', 'SELESAI', 'ARSIP']);
-
-const SEQUENTIAL_NEXT = new Set([
-  'PENGAJUAN->SPK_TERBIT',
-  'PENGAJUAN->DITOLAK',
-  'SPK_TERBIT->DALAM_PERBAIKAN',
-  'DALAM_PERBAIKAN->SELESAI',
-  'SELESAI->ARSIP'
-]);
+import {
+  ALL_SPK_STATUS_OPTIONS as ALL_STATUS_OPTIONS,
+  STATUS_REQUIRES_VENDOR,
+  SEQUENTIAL_TRANSITIONS as SEQUENTIAL_NEXT
+} from '../constants/spkStatuses';
 
 /** Modal handling standard role transitions as well as Admin Full Status Override. */
 const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors = [], onClose, onSuccess }) => {

@@ -3,6 +3,12 @@ const { randomUUID } = require('node:crypto');
 const clients = new Map();
 const HEARTBEAT_MS = 25000;
 
+const isVendorVisible = (user, spk) => (
+  Boolean(user?.bengkel_id) &&
+  spk?.vendorId === user.bengkel_id &&
+  !['PENGAJUAN', 'DITOLAK'].includes(spk.status)
+);
+
 const canUserReceiveSpkEvent = (user, spk) => {
   if (!user || !spk) return false;
   if (user.role === 'ADMIN') return true;
@@ -10,11 +16,17 @@ const canUserReceiveSpkEvent = (user, spk) => {
     return spk.created_by === user.id;
   }
   if (user.role === 'VENDOR') {
-    if (!user.bengkel_id || spk.vendorId !== user.bengkel_id) return false;
-    return !['PENGAJUAN', 'DITOLAK'].includes(spk.status);
+    return isVendorVisible(user, spk);
   }
   return false;
 };
+
+const wasVendorVisibleBefore = (user, oldVendorId, oldStatus) => (
+  user?.role === 'VENDOR' &&
+  Boolean(user?.bengkel_id) &&
+  oldVendorId === user.bengkel_id &&
+  !['PENGAJUAN', 'DITOLAK'].includes(oldStatus)
+);
 
 const addClient = (res, user) => {
   const clientId = randomUUID();
@@ -44,7 +56,16 @@ const sendSseEvent = (res, eventName, payload) => {
   res.write(`event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`);
 };
 
-const broadcastSpkEvent = ({ type, spk = null, ids = null, actorName = null, actorRole = null }) => {
+const broadcastSpkEvent = ({
+  type,
+  spk = null,
+  ids = null,
+  oldStatus = null,
+  oldVendorId = null,
+  note = null,
+  actorName = null,
+  actorRole = null
+}) => {
   const timestamp = new Date().toISOString();
 
   for (const [clientId, entry] of clients.entries()) {
@@ -80,6 +101,52 @@ const broadcastSpkEvent = ({ type, spk = null, ids = null, actorName = null, act
         sendSseEvent(entry.res, 'spk_update', {
           type,
           spk,
+          ...(note ? { note } : {}),
+          actorName,
+          actorRole,
+          timestamp
+        });
+      } else if (type === 'TRANSITIONED' && wasVendorVisibleBefore(entry.user, oldVendorId, oldStatus)) {
+        sendSseEvent(entry.res, 'spk_update', {
+          type: 'SCOPE_REVOKED',
+          spkId: spk.id,
+          nomorSPK: spk.nomorSPK || null,
+          status: spk.status,
+          actorName,
+          actorRole,
+          timestamp
+        });
+      }
+    } catch {
+      removeClient(clientId);
+    }
+  }
+};
+
+/** Broadcasts a batch of transitioned SPKs to each connected client filtered strictly by RBAC scope. */
+const broadcastBulkSpkTransitions = ({ transitions = [], actorName = null, actorRole = null }) => {
+  if (!Array.isArray(transitions) || transitions.length === 0) return;
+  const timestamp = new Date().toISOString();
+
+  for (const [clientId, entry] of clients.entries()) {
+    try {
+      const visibleSpks = [];
+      const revokedIds = [];
+
+      for (const item of transitions) {
+        if (!item?.spk) continue;
+        if (canUserReceiveSpkEvent(entry.user, item.spk)) {
+          visibleSpks.push(item.spk);
+        } else if (wasVendorVisibleBefore(entry.user, item.oldVendorId, item.oldStatus)) {
+          revokedIds.push(item.spk.id);
+        }
+      }
+
+      if (visibleSpks.length > 0 || revokedIds.length > 0) {
+        sendSseEvent(entry.res, 'spk_update', {
+          type: 'BULK_TRANSITIONED',
+          spks: visibleSpks,
+          revokedIds,
           actorName,
           actorRole,
           timestamp
@@ -107,6 +174,7 @@ module.exports = {
   addClient,
   removeClient,
   broadcastSpkEvent,
+  broadcastBulkSpkTransitions,
   closeAllClients,
   canUserReceiveSpkEvent
 };

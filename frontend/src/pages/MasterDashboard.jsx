@@ -11,6 +11,7 @@ import BudgetWidget from './BudgetWidget';
 import ModalCetakSuratSamsat from '../components/ModalCetakSuratSamsat';
 import UserManagementPanel from '../components/UserManagementPanel';
 import SpkTransitionModal from '../components/SpkTransitionModal';
+import BulkStatusModal from '../components/BulkStatusModal';
 import VendorNoteModal from '../components/VendorNoteModal';
 import Pagination from '../components/Pagination';
 import { ROWS_PER_PAGE, paginateItems } from '../utils/pagination';
@@ -37,6 +38,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
 
   const [activeTab, setActiveTab] = useState('spk');
   const [transitionState, setTransitionState] = useState({ spk: null, targetStatus: null, adminFullMode: false });
+  const [showBulkStatusModal, setShowBulkStatusModal] = useState(false);
   const [vendorNoteSpk, setVendorNoteSpk] = useState(null);
   const [liveConnected, setLiveConnected] = useState(false);
   const [liveNotice, setLiveNotice] = useState('');
@@ -173,6 +175,30 @@ const MasterDashboard = ({ onSettingsSaved }) => {
             const label = data.spk.nomorSPK || data.spk.vehicle?.nomor_polisi || 'SPK';
             showLiveNotice(`Update real-time: ${label} berstatus ${data.spk.status}${data.actorName ? ` (oleh ${data.actorName})` : ''}.`);
           }
+        } else if (data.type === 'BULK_TRANSITIONED') {
+          const incomingList = Array.isArray(data.spks) ? data.spks : [];
+          const revokedSet = new Set(Array.isArray(data.revokedIds) ? data.revokedIds : []);
+          if (incomingList.length > 0 || revokedSet.size > 0) {
+            setSpks((prev) => {
+              const byId = new Map(incomingList.map((item) => [item.id, item]));
+              const next = prev
+                .filter((item) => !revokedSet.has(item.id))
+                .map((item) => (byId.has(item.id) ? byId.get(item.id) : item));
+              for (const item of incomingList) {
+                if (!prev.some((existing) => existing.id === item.id)) {
+                  next.unshift(item);
+                }
+              }
+              return next;
+            });
+            const parts = [];
+            if (incomingList.length > 0) parts.push(`${incomingList.length} SPK diperbarui`);
+            if (revokedSet.size > 0) parts.push(`${revokedSet.size} SPK ditarik oleh Admin`);
+            showLiveNotice(`Update massal real-time: ${parts.join(', ')}${data.actorName ? ` (oleh ${data.actorName})` : ''}.`);
+          }
+        } else if (data.type === 'SCOPE_REVOKED') {
+          setSpks((prev) => prev.filter((item) => item.id !== data.spkId));
+          showLiveNotice(`Update real-time: SPK ${data.nomorSPK || ''} dipindahkan ke status ${data.status || ''} oleh Admin.`);
         } else if (data.type === 'VENDOR_NOTE') {
           const label = data.spk?.nomorSPK || data.spk?.vehicle?.nomor_polisi || 'SPK';
           showLiveNotice(`Catatan bengkel baru pada ${label}${data.actorName ? ` (oleh ${data.actorName})` : ''}.`);
@@ -1052,6 +1078,16 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                         {isAdmin && (
                           <button
                             type="button"
+                            onClick={() => setShowBulkStatusModal(true)}
+                            disabled={isDownloading || loading}
+                            className="bg-slate-800 hover:bg-slate-900 text-white px-3.5 py-1.5 rounded-lg text-sm font-semibold flex items-center gap-1.5 shadow-sm transition-all disabled:opacity-50"
+                          >
+                            <span>⚡</span> Kelola Status ({selectedSpkIds.length})
+                          </button>
+                        )}
+                        {isAdmin && (
+                          <button
+                            type="button"
                             onClick={handleBulkDeleteSPK}
                             disabled={isDownloading || loading}
                             className="bg-white hover:bg-red-50 text-red-600 border border-red-200 px-3.5 py-1.5 rounded-lg text-sm font-semibold flex items-center gap-1.5 shadow-2xs hover:shadow-xs transition-all disabled:opacity-50"
@@ -1727,6 +1763,24 @@ const MasterDashboard = ({ onSettingsSaved }) => {
             setTransitionState({ spk: null, targetStatus: null, adminFullMode: false });
             setSuccessMsg(`Status SPK berhasil diubah menjadi ${updatedSpk.status}.`);
             setTimeout(() => setSuccessMsg(''), 5000);
+          }}
+        />
+      )}
+
+      {/* Modal Kelola Status SPK Massal */}
+      {showBulkStatusModal && (
+        <BulkStatusModal
+          selectedSpks={spks.filter((item) => selectedSpkIds.includes(item.id))}
+          vendors={vendors}
+          onClose={() => setShowBulkStatusModal(false)}
+          onSuccess={(result) => {
+            const updatedList = Array.isArray(result?.updatedSpks) ? result.updatedSpks : [];
+            const updatedMap = new Map(updatedList.map((item) => [item.id, item]));
+            setSpks((prev) => prev.map((item) => (updatedMap.has(item.id) ? updatedMap.get(item.id) : item)));
+            setSelectedSpkIds([]);
+            setShowBulkStatusModal(false);
+            setSuccessMsg(result?.message || `${updatedList.length} SPK berhasil diperbarui secara massal.`);
+            setTimeout(() => setSuccessMsg(''), 6000);
           }}
         />
       )}

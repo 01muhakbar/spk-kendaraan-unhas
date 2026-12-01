@@ -148,7 +148,13 @@ beforeEach(() => {
   mock.method(models.Vehicle, 'findByPk', async (id) => vehicles.get(id) || null);
   mock.method(models.VendorMaster, 'findByPk', async (id) => vendors.get(id) || null);
   mock.method(models.AuditLog, 'create', async (p) => p);
-  mock.method(models.SPK, 'findOne', async () => ({ max_nomor: 10, getDataValue: () => 10 }));
+  mock.method(models.SPK, 'findOne', async () => {
+    let maxNomor = 10;
+    for (const s of spks.values()) {
+      if (s.nomorUrut && s.nomorUrut > maxNomor) maxNomor = s.nomorUrut;
+    }
+    return { max_nomor: maxNomor, getDataValue: () => maxNomor };
+  });
   mock.method(models.SPK, 'create', async (payload) => {
     const id = randomUUID();
     const rec = { id, ...payload };
@@ -205,6 +211,96 @@ test('GET /spk/events rejects unauthenticated client and isolates real-time upda
     assert.equal(sVendorIBM.events.at(-1).data.spk.status, 'SPK_TERBIT');
     assert.equal(sClientB.events.filter((e) => e.event === 'spk_update').length, 0);
     assert.equal(sVendorOther.events.filter((e) => e.event === 'spk_update').length, 0);
+  } finally {
+    await Promise.all([
+      sAdmin.close(),
+      sClientA.close(),
+      sClientB.close(),
+      sVendorIBM.close(),
+      sVendorOther.close()
+    ]);
+  }
+});
+
+test('POST /spk/bulk-transition broadcasts RBAC-scoped BULK_TRANSITIONED and SCOPE_REVOKED via SSE', async () => {
+  const vehBId = randomUUID();
+  vehicles.set(vehBId, { id: vehBId, nomor_polisi: 'DD 9999 BB', merek_type: 'Suzuki Ertiga' });
+
+  const cA1 = await (await fetch(`${base}/spk`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: clientACookie },
+    body: JSON.stringify({ daftarKerusakan: ['Item A1'] })
+  })).json();
+  const cA2 = await (await fetch(`${base}/spk`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: clientACookie },
+    body: JSON.stringify({ daftarKerusakan: ['Item A2'] })
+  })).json();
+  const cB1 = await (await fetch(`${base}/spk`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: clientBCookie },
+    body: JSON.stringify({ vehicleId: vehBId, daftarKerusakan: ['Item B1'] })
+  })).json();
+
+  const sAdmin = await openSseStream(adminCookie);
+  const sClientA = await openSseStream(clientACookie);
+  const sClientB = await openSseStream(clientBCookie);
+  const sVendorIBM = await openSseStream(vendorIBMCookie);
+  const sVendorOther = await openSseStream(vendorOtherCookie);
+
+  try {
+    const bulkRes = await fetch(`${base}/spk/bulk-transition`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({
+        ids: [cA1.id, cA2.id, cB1.id],
+        targetStatus: 'SPK_TERBIT',
+        vendorId: vendorIBMId
+      })
+    });
+    assert.equal(bulkRes.status, 200);
+
+    await new Promise((r) => setTimeout(r, 60));
+
+    const adminBulkEvt = sAdmin.events.filter((e) => e.event === 'spk_update').at(-1);
+    assert.equal(adminBulkEvt.data.type, 'BULK_TRANSITIONED');
+    assert.equal(adminBulkEvt.data.spks.length, 3);
+
+    const clientABulkEvt = sClientA.events.filter((e) => e.event === 'spk_update').at(-1);
+    assert.equal(clientABulkEvt.data.type, 'BULK_TRANSITIONED');
+    assert.deepEqual(clientABulkEvt.data.spks.map((s) => s.id), [cA1.id, cA2.id]);
+
+    const clientBBulkEvt = sClientB.events.filter((e) => e.event === 'spk_update').at(-1);
+    assert.equal(clientBBulkEvt.data.type, 'BULK_TRANSITIONED');
+    assert.deepEqual(clientBBulkEvt.data.spks.map((s) => s.id), [cB1.id]);
+
+    const vendorIBMBulkEvt = sVendorIBM.events.filter((e) => e.event === 'spk_update').at(-1);
+    assert.equal(vendorIBMBulkEvt.data.type, 'BULK_TRANSITIONED');
+    assert.equal(vendorIBMBulkEvt.data.spks.length, 3);
+
+    assert.equal(sVendorOther.events.filter((e) => e.event === 'spk_update').length, 0);
+
+    // Rollback cA1 to PENGAJUAN -> VENDOR IBM receives revokedIds: [cA1.id], Client A gets updated status
+    const rollbackRes = await fetch(`${base}/spk/bulk-transition`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({
+        ids: [cA1.id],
+        targetStatus: 'PENGAJUAN',
+        catatan_admin: 'Dikembalikan ke pengajuan untuk revisi'
+      })
+    });
+    assert.equal(rollbackRes.status, 200);
+
+    await new Promise((r) => setTimeout(r, 60));
+
+    const vendorRevokeEvt = sVendorIBM.events.filter((e) => e.event === 'spk_update').at(-1);
+    assert.equal(vendorRevokeEvt.data.type, 'BULK_TRANSITIONED');
+    assert.deepEqual(vendorRevokeEvt.data.spks, []);
+    assert.deepEqual(vendorRevokeEvt.data.revokedIds, [cA1.id]);
+
+    const clientARevokeEvt = sClientA.events.filter((e) => e.event === 'spk_update').at(-1);
+    assert.equal(clientARevokeEvt.data.spks[0].status, 'PENGAJUAN');
   } finally {
     await Promise.all([
       sAdmin.close(),
