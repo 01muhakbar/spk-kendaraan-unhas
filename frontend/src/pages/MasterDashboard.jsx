@@ -11,6 +11,7 @@ import BudgetWidget from './BudgetWidget';
 import ModalCetakSuratSamsat from '../components/ModalCetakSuratSamsat';
 import UserManagementPanel from '../components/UserManagementPanel';
 import SpkTransitionModal from '../components/SpkTransitionModal';
+import VendorNoteModal from '../components/VendorNoteModal';
 import Pagination from '../components/Pagination';
 import { ROWS_PER_PAGE, paginateItems } from '../utils/pagination';
 import JSZip from 'jszip';
@@ -36,6 +37,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
 
   const [activeTab, setActiveTab] = useState('spk');
   const [transitionState, setTransitionState] = useState({ spk: null, targetStatus: null, adminFullMode: false });
+  const [vendorNoteSpk, setVendorNoteSpk] = useState(null);
   const [liveConnected, setLiveConnected] = useState(false);
   const [liveNotice, setLiveNotice] = useState('');
   
@@ -171,6 +173,9 @@ const MasterDashboard = ({ onSettingsSaved }) => {
             const label = data.spk.nomorSPK || data.spk.vehicle?.nomor_polisi || 'SPK';
             showLiveNotice(`Update real-time: ${label} berstatus ${data.spk.status}${data.actorName ? ` (oleh ${data.actorName})` : ''}.`);
           }
+        } else if (data.type === 'VENDOR_NOTE') {
+          const label = data.spk?.nomorSPK || data.spk?.vehicle?.nomor_polisi || 'SPK';
+          showLiveNotice(`Catatan bengkel baru pada ${label}${data.actorName ? ` (oleh ${data.actorName})` : ''}.`);
         } else if (data.type === 'DELETED') {
           setSpks((prev) => prev.filter((item) => item.id !== data.spkId));
           showLiveNotice(`Update real-time: SPK ${data.nomorSPK || ''} telah dihapus.`);
@@ -968,15 +973,21 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                       </span>
                     </div>
                     <div className="flex flex-col sm:flex-row gap-3 w-full md:w-auto items-center">
-                      {isAdmin && (
-                        <div className="flex gap-2 w-full sm:w-auto justify-end">
-                          <button onClick={downloadSpkTemplate} className="text-blue-600 hover:text-blue-800 text-xs font-semibold underline px-2">Template CSV</button>
+                      {(isAdmin || isVendor) && (
+                        <div className="flex gap-2 w-full sm:w-auto justify-end flex-wrap">
+                          {isAdmin && (
+                            <button onClick={downloadSpkTemplate} className="text-blue-600 hover:text-blue-800 text-xs font-semibold underline px-2">Template CSV</button>
+                          )}
                           <button onClick={() => handleServerExport('json')} className="bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded text-sm font-medium border border-gray-300">Export JSON</button>
                           <button onClick={() => handleServerExport('csv')} className="bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded text-sm font-medium border border-gray-300">Export CSV</button>
-                          <button onClick={() => fileInputRef.current?.click()} disabled={loading} className="bg-blue-50 hover:bg-blue-100 text-blue-700 px-3 py-1.5 rounded text-sm font-medium border border-blue-200 disabled:opacity-50">
-                            {loading ? 'Mengimpor...' : 'Import Data'}
-                          </button>
-                          <input type="file" accept=".csv, .json" className="hidden" ref={fileInputRef} onChange={handleImportFile} disabled={loading} />
+                          {isAdmin && (
+                            <>
+                              <button onClick={() => fileInputRef.current?.click()} disabled={loading} className="bg-blue-50 hover:bg-blue-100 text-blue-700 px-3 py-1.5 rounded text-sm font-medium border border-blue-200 disabled:opacity-50">
+                                {loading ? 'Mengimpor...' : 'Import Data'}
+                              </button>
+                              <input type="file" accept=".csv, .json" className="hidden" ref={fileInputRef} onChange={handleImportFile} disabled={loading} />
+                            </>
+                          )}
                         </div>
                       )}
                       <input 
@@ -1004,6 +1015,14 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                       </select>
                     </div>
                   </div>
+
+                  {isVendor && (
+                    <div className="bg-slate-50 border border-slate-200 text-slate-700 rounded-lg px-4 py-2.5 mb-4 text-xs flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        <strong>Alur Kerja Bengkel:</strong> <code>SPK_TERBIT</code> → klik <strong>Mulai Perbaikan</strong> → <code>DALAM_PERBAIKAN</code> → klik <strong>Selesaikan</strong> (isi Nota/Biaya, Foto bersifat opsional). Gunakan tombol <strong>💬</strong> untuk mencatat kendala atau estimasi tambahan tanpa mengubah status.
+                      </span>
+                    </div>
+                  )}
 
                   {/* Contextual Bulk Action Bar */}
                   {selectedSpkIds.length > 0 && (
@@ -1206,6 +1225,16 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                                   title="Download PDF Resmi"
                                 >
                                   📥
+                                </button>
+                              )}
+                              {!['PENGAJUAN', 'DITOLAK'].includes(spk.status) && (
+                                <button
+                                  type="button"
+                                  onClick={() => setVendorNoteSpk(spk)}
+                                  className="text-gray-600 hover:text-amber-600 transition-colors"
+                                  title="Catatan Kendala & Estimasi Bengkel"
+                                >
+                                  💬
                                 </button>
                               )}
                               {canDelete && (
@@ -1697,6 +1726,18 @@ const MasterDashboard = ({ onSettingsSaved }) => {
             setSpks((prev) => prev.map((item) => (item.id === updatedSpk.id ? updatedSpk : item)));
             setTransitionState({ spk: null, targetStatus: null, adminFullMode: false });
             setSuccessMsg(`Status SPK berhasil diubah menjadi ${updatedSpk.status}.`);
+            setTimeout(() => setSuccessMsg(''), 5000);
+          }}
+        />
+      )}
+
+      {/* Modal Catatan Kendala & Estimasi Bengkel */}
+      {vendorNoteSpk && (
+        <VendorNoteModal
+          spk={vendorNoteSpk}
+          onClose={() => setVendorNoteSpk(null)}
+          onNoteAdded={() => {
+            setSuccessMsg('Catatan kendala / estimasi bengkel berhasil disimpan.');
             setTimeout(() => setSuccessMsg(''), 5000);
           }}
         />

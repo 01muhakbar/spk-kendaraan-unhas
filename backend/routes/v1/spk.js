@@ -5,6 +5,7 @@ const Vehicle = require('../../models/Vehicle');
 const VendorMaster = require('../../models/VendorMaster');
 const Signatory = require('../../models/Signatory');
 const SystemSetting = require('../../models/SystemSetting');
+const AuditLog = require('../../models/AuditLog');
 const sequelize = require('../../config/database');
 const { Op } = require('sequelize');
 const { z } = require('zod');
@@ -17,6 +18,19 @@ const { generateSpkPDF } = require('../../services/spkPdfGenerator');
 const { addClient, removeClient, broadcastSpkEvent } = require('../../services/spkEventsHub');
 
 const toPlainSpk = (record) => (record && typeof record.toJSON === 'function' ? record.toJSON() : record);
+
+const checkSpkReadAccess = (spk, user) => {
+  if (user.role === 'VENDOR') {
+    if (spk.vendorId !== user.bengkel_id || ['PENGAJUAN', 'DITOLAK'].includes(spk.status)) {
+      return 'Akses ditolak: SPK bukan milik bengkel Anda atau belum terbit.';
+    }
+  } else if (user.role === 'CLIENT') {
+    if (spk.created_by !== user.id) {
+      return 'Akses ditolak: Anda tidak memiliki izin melihat SPK ini.';
+    }
+  }
+  return null;
+};
 
 if (!SPK || !Vehicle || !VendorMaster) {
   console.error('CRITICAL: One or more models are undefined upon import in spk.js');
@@ -459,19 +473,128 @@ router.get('/:id', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), async (req, res)
     const data = await SPK.findByPk(req.params.id, { include: SPK_INCLUDES });
     if (!data) return res.status(404).json({ error: 'SPK tidak ditemukan' });
 
-    if (req.user.role === 'VENDOR') {
-      if (data.vendorId !== req.user.bengkel_id || ['PENGAJUAN', 'DITOLAK'].includes(data.status)) {
-        return res.status(403).json({ message: 'Akses ditolak: SPK bukan milik bengkel Anda atau belum terbit.', error: 'Akses ditolak: SPK bukan milik bengkel Anda atau belum terbit.' });
-      }
-    } else if (req.user.role === 'CLIENT') {
-      if (data.created_by !== req.user.id) {
-        return res.status(403).json({ message: 'Akses ditolak: Anda tidak memiliki izin melihat SPK ini.', error: 'Akses ditolak: Anda tidak memiliki izin melihat SPK ini.' });
-      }
+    const accessError = checkSpkReadAccess(data, req.user);
+    if (accessError) {
+      return res.status(403).json({ message: accessError, error: accessError });
     }
 
     res.json(data);
   } catch (error) {
     res.status(500).json({ error: error.message });
+  }
+});
+
+// GET /api/v1/spk/:id/vendor-notes — Riwayat catatan kendala/estimasi tambahan bengkel
+router.get('/:id/vendor-notes', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), async (req, res) => {
+  try {
+    const spk = await SPK.findByPk(req.params.id, { include: SPK_INCLUDES });
+    if (!spk) return res.status(404).json({ error: 'SPK tidak ditemukan' });
+
+    const accessError = checkSpkReadAccess(spk, req.user);
+    if (accessError) {
+      return res.status(403).json({ message: accessError, error: accessError });
+    }
+
+    const logs = await AuditLog.findAll({
+      where: { entitas: 'SPK', entitas_id: spk.id, aksi: 'VENDOR_NOTE' },
+      order: [['created_at', 'DESC']]
+    });
+
+    const notes = logs.map((row) => {
+      const plain = toPlainSpk(row);
+      const detail = plain.detail_perubahan || {};
+      return {
+        id: plain.id,
+        status: detail.status || spk.status,
+        catatan_kendala: detail.catatan_kendala || '',
+        estimasi_biaya_tambahan: detail.estimasi_biaya_tambahan ?? null,
+        estimasi_selesai: detail.estimasi_selesai || null,
+        penulis: detail.penulis || 'Bengkel Rekanan',
+        created_at: plain.created_at || plain.createdAt || null
+      };
+    });
+
+    return res.json(notes);
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
+// POST /api/v1/spk/:id/vendor-note — Bengkel mencatat kendala/estimasi tambahan tanpa rollback status sepihak
+router.post('/:id/vendor-note', authorizeRoles('VENDOR'), async (req, res) => {
+  try {
+    const spk = await SPK.findByPk(req.params.id, { include: SPK_INCLUDES });
+    if (!spk) return res.status(404).json({ error: 'SPK tidak ditemukan' });
+
+    if (spk.vendorId !== req.user.bengkel_id) {
+      return res.status(403).json({
+        message: 'Akses ditolak: Anda bukan bengkel yang ditugaskan pada SPK ini.',
+        error: 'Akses ditolak: Anda bukan bengkel yang ditugaskan pada SPK ini.'
+      });
+    }
+
+    if (!['SPK_TERBIT', 'DALAM_PERBAIKAN'].includes(spk.status)) {
+      return res.status(400).json({
+        error: `Catatan kendala bengkel hanya dapat ditambahkan saat status SPK_TERBIT atau DALAM_PERBAIKAN (status saat ini: ${spk.status}).`
+      });
+    }
+
+    const { catatan_kendala, estimasi_biaya_tambahan, estimasi_selesai } = req.body || {};
+    const trimmedNote = typeof catatan_kendala === 'string' ? catatan_kendala.trim() : '';
+    if (!trimmedNote) {
+      return res.status(400).json({ error: 'Catatan kendala / progres bengkel wajib diisi.' });
+    }
+    if (trimmedNote.length > 1000) {
+      return res.status(400).json({ error: 'Catatan kendala maksimal 1000 karakter.' });
+    }
+
+    let parsedExtraCost = null;
+    if (estimasi_biaya_tambahan !== undefined && estimasi_biaya_tambahan !== null && estimasi_biaya_tambahan !== '') {
+      const numericCost = Number(estimasi_biaya_tambahan);
+      if (!Number.isFinite(numericCost) || numericCost < 0) {
+        return res.status(400).json({ error: 'Estimasi biaya tambahan harus berupa angka >= 0.' });
+      }
+      parsedExtraCost = numericCost;
+    }
+
+    const trimmedEstDate = typeof estimasi_selesai === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(estimasi_selesai.trim())
+      ? estimasi_selesai.trim()
+      : null;
+
+    const notePayload = {
+      status: spk.status,
+      catatan_kendala: trimmedNote,
+      estimasi_biaya_tambahan: parsedExtraCost,
+      estimasi_selesai: trimmedEstDate,
+      penulis: req.user.nama_lengkap || req.user.email
+    };
+
+    const createdLog = await logAudit({
+      userId: req.user.id,
+      aksi: 'VENDOR_NOTE',
+      entitas: 'SPK',
+      entitasId: spk.id,
+      detailPerubahan: notePayload,
+      ipAddress: getClientIp(req)
+    });
+
+    const responseNote = {
+      id: createdLog?.id || null,
+      ...notePayload,
+      created_at: createdLog?.created_at || new Date().toISOString()
+    };
+
+    broadcastSpkEvent({
+      type: 'VENDOR_NOTE',
+      spk: toPlainSpk(spk),
+      note: responseNote,
+      actorName: req.user.nama_lengkap,
+      actorRole: req.user.role
+    });
+
+    return res.status(201).json(responseNote);
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
   }
 });
 

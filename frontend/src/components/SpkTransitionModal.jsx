@@ -301,6 +301,11 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
                   placeholder="Contoh: Penggantian oli dan kampas rem"
                   className="w-full p-2 border border-gray-300 rounded-lg text-sm"
                 />
+                {!isAdmin && (
+                  <p className="text-[11px] text-gray-500 mt-1">
+                    Tips: Mengisi Total Biaya (Rp) tetap valid menyelesaikan SPK meskipun nota belum diunggah.
+                  </p>
+                )}
               </div>
             </>
           )}

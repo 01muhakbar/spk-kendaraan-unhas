@@ -194,9 +194,20 @@ beforeEach(() => {
   });
 
   mock.method(models.AuditLog, 'create', async (payload) => {
-    const entry = { id: auditLogs.length + 1, ...payload };
+    const entry = { id: auditLogs.length + 1, created_at: new Date(), ...payload };
     auditLogs.push(entry);
     return entry;
+  });
+
+  mock.method(models.AuditLog, 'findAll', async ({ where } = {}) => {
+    return auditLogs
+      .filter((a) => {
+        if (where?.entitas && a.entitas !== where.entitas) return false;
+        if (where?.entitas_id && a.entitas_id !== where.entitas_id) return false;
+        if (where?.aksi && a.aksi !== where.aksi) return false;
+        return true;
+      })
+      .reverse();
   });
 });
 
@@ -631,4 +642,129 @@ test('ADMIN Full Status Control supports stage jumping, rollback, reopen DITOLAK
   assert.equal(backToPending.status, 200);
   assert.equal(backToPending.body.status, 'PENGAJUAN');
   assert.equal(backToPending.body.alasan_penolakan, null);
+});
+
+test('VENDOR ideal governance enforces strict separation of duties and supports vendor-note without status rollback', async () => {
+  const c = await api('/spk', {
+    method: 'POST',
+    cookie: clientACookie,
+    body: { daftarKerusakan: ['Radiator bocor'] }
+  });
+  assert.equal(c.status, 201);
+  const spkId = c.body.id;
+
+  // VENDOR cannot approve, reject, or post vendor notes before SPK_TERBIT
+  assert.equal((await api(`/spk/${spkId}/transition`, {
+    method: 'PATCH',
+    cookie: vendorIBMCookie,
+    body: { targetStatus: 'SPK_TERBIT', vendorId: vendorIBMId }
+  })).status, 403);
+  assert.equal((await api(`/spk/${spkId}/transition`, {
+    method: 'PATCH',
+    cookie: vendorIBMCookie,
+    body: { targetStatus: 'DITOLAK', alasan_penolakan: 'Tolak' }
+  })).status, 403);
+  assert.equal((await api(`/spk/${spkId}/vendor-note`, {
+    method: 'POST',
+    cookie: vendorIBMCookie,
+    body: { catatan_kendala: 'Cek awal' }
+  })).status, 403);
+
+  // ADMIN approves -> SPK_TERBIT assigned to VENDOR IBM
+  const issued = await api(`/spk/${spkId}/transition`, {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: { targetStatus: 'SPK_TERBIT', vendorId: vendorIBMId }
+  });
+  assert.equal(issued.status, 200);
+
+  // Assigned VENDOR adds kendala/estimasi note on SPK_TERBIT without altering status
+  const note1 = await api(`/spk/${spkId}/vendor-note`, {
+    method: 'POST',
+    cookie: vendorIBMCookie,
+    body: {
+      catatan_kendala: 'Selang radiator atas retak, butuh part tambahan',
+      estimasi_biaya_tambahan: 450000,
+      estimasi_selesai: '2026-12-05'
+    }
+  });
+  assert.equal(note1.status, 201);
+  assert.equal(note1.body.status, 'SPK_TERBIT');
+  assert.equal(note1.body.estimasi_biaya_tambahan, 450000);
+
+  // VENDOR cannot tamper with SPK fields or upload kondisi_awal
+  assert.equal((await api(`/spk/${spkId}`, {
+    method: 'PUT',
+    cookie: vendorIBMCookie,
+    body: { masaGaransi: '1 Tahun' }
+  })).status, 403);
+  assert.equal((await api(`/spk/${spkId}`, {
+    method: 'DELETE',
+    cookie: vendorIBMCookie
+  })).status, 403);
+
+  // Competitor VENDOR and CLIENT/ADMIN cannot post vendor-note (403)
+  assert.equal((await api(`/spk/${spkId}/vendor-note`, {
+    method: 'POST',
+    cookie: vendorOtherCookie,
+    body: { catatan_kendala: 'Intervensi' }
+  })).status, 403);
+  assert.equal((await api(`/spk/${spkId}/vendor-note`, {
+    method: 'POST',
+    cookie: adminCookie,
+    body: { catatan_kendala: 'Admin coba kirim sebagai vendor' }
+  })).status, 403);
+
+  // Assigned VENDOR starts repair, cannot rollback to SPK_TERBIT
+  assert.equal((await api(`/spk/${spkId}/transition`, {
+    method: 'PATCH',
+    cookie: vendorIBMCookie,
+    body: { targetStatus: 'DALAM_PERBAIKAN' }
+  })).status, 200);
+
+  assert.equal((await api(`/spk/${spkId}/transition`, {
+    method: 'PATCH',
+    cookie: vendorIBMCookie,
+    body: { targetStatus: 'SPK_TERBIT' }
+  })).status, 400);
+
+  // Assigned VENDOR finishes with rincian_biaya only (no nota file & no photo)
+  assert.equal((await api(`/spk/${spkId}/transition`, {
+    method: 'PATCH',
+    cookie: vendorIBMCookie,
+    body: {
+      targetStatus: 'SELESAI',
+      rincian_biaya: [{ keterangan: 'Total Perbaikan', biaya: 450000 }]
+    }
+  })).status, 200);
+
+  // VENDOR cannot rollback SELESAI -> DALAM_PERBAIKAN and cannot archive SELESAI -> ARSIP
+  assert.equal((await api(`/spk/${spkId}/transition`, {
+    method: 'PATCH',
+    cookie: vendorIBMCookie,
+    body: { targetStatus: 'DALAM_PERBAIKAN' }
+  })).status, 400);
+  assert.equal((await api(`/spk/${spkId}/transition`, {
+    method: 'PATCH',
+    cookie: vendorIBMCookie,
+    body: { targetStatus: 'ARSIP', konfirmasi_serah_terima: true }
+  })).status, 403);
+
+  // VENDOR can no longer post vendor-note once SELESAI
+  assert.equal((await api(`/spk/${spkId}/vendor-note`, {
+    method: 'POST',
+    cookie: vendorIBMCookie,
+    body: { catatan_kendala: 'Catatan terlambat' }
+  })).status, 400);
+
+  // ADMIN & assigned VENDOR & owner CLIENT can read vendor notes; competitor VENDOR & other CLIENT get 403
+  const adminNotes = await api(`/spk/${spkId}/vendor-notes`, { cookie: adminCookie });
+  assert.equal(adminNotes.status, 200);
+  assert.equal(adminNotes.body.length, 1);
+  assert.equal(adminNotes.body[0].catatan_kendala, 'Selang radiator atas retak, butuh part tambahan');
+
+  assert.equal((await api(`/spk/${spkId}/vendor-notes`, { cookie: clientACookie })).status, 200);
+  assert.equal((await api(`/spk/${spkId}/vendor-notes`, { cookie: vendorIBMCookie })).status, 200);
+  assert.equal((await api(`/spk/${spkId}/vendor-notes`, { cookie: vendorOtherCookie })).status, 403);
+  assert.equal((await api(`/spk/${spkId}/vendor-notes`, { cookie: clientBCookie })).status, 403);
 });
