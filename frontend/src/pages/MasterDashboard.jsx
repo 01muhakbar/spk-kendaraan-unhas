@@ -11,6 +11,8 @@ import BudgetWidget from './BudgetWidget';
 import ModalCetakSuratSamsat from '../components/ModalCetakSuratSamsat';
 import UserManagementPanel from '../components/UserManagementPanel';
 import SpkTransitionModal from '../components/SpkTransitionModal';
+import Pagination from '../components/Pagination';
+import { ROWS_PER_PAGE, paginateItems } from '../utils/pagination';
 import JSZip from 'jszip';
 import html2pdf from 'html2pdf.js';
 
@@ -50,7 +52,6 @@ const MasterDashboard = ({ onSettingsSaved }) => {
   // Pagination State
   const [spkPage, setSpkPage] = useState(1);
   const [vehiclePage, setVehiclePage] = useState(1);
-  const ROWS_PER_PAGE = 10;
   
   // Bulk Download States
   const [selectedSpkIds, setSelectedSpkIds] = useState([]);
@@ -313,42 +314,6 @@ const MasterDashboard = ({ onSettingsSaved }) => {
     const dataErr = err.response?.data?.error || err.response?.data?.message;
     if (typeof dataErr === 'string') return dataErr;
     return err.message || 'Terjadi kesalahan sistem.';
-  };
-
-  const renderPaginationButtons = (currentPage, totalPages, setPageFn) => {
-    let pages = [];
-    if (totalPages <= 7) {
-      pages = Array.from({ length: totalPages }, (_, i) => i + 1);
-    } else {
-      if (currentPage <= 4) {
-        pages = [1, 2, 3, 4, 5, '...', totalPages];
-      } else if (currentPage >= totalPages - 3) {
-        pages = [1, '...', totalPages - 4, totalPages - 3, totalPages - 2, totalPages - 1, totalPages];
-      } else {
-        pages = [1, '...', currentPage - 1, currentPage, currentPage + 1, '...', totalPages];
-      }
-    }
-
-    return (
-      <div className="flex space-x-1 mx-2">
-        {pages.map((p, i) => (
-          <button
-            key={i}
-            onClick={() => p !== '...' && setPageFn(p)}
-            disabled={p === '...'}
-            className={`px-3 py-1 border rounded text-sm font-medium transition-colors ${
-              p === currentPage 
-                ? 'bg-blue-600 text-white border-blue-600' 
-                : p === '...' 
-                ? 'bg-transparent border-transparent text-gray-500 cursor-default px-1' 
-                : 'bg-white text-gray-700 hover:bg-gray-50'
-            }`}
-          >
-            {p}
-          </button>
-        ))}
-      </div>
-    );
   };
 
   // Vehicle
@@ -976,8 +941,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                 return matchesKeyword && matchesStatus;
               });
 
-              const totalSpkPages = Math.ceil(filteredSpks.length / ROWS_PER_PAGE);
-              const currentSpks = filteredSpks.slice((spkPage - 1) * ROWS_PER_PAGE, spkPage * ROWS_PER_PAGE);
+              const { items: currentSpks, currentPage: safeSpkPage } = paginateItems(filteredSpks, spkPage, ROWS_PER_PAGE);
 
               return (
                 <div>
@@ -1246,30 +1210,12 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                   </div>
                   
                   {/* Paginasi SPK */}
-                  {totalSpkPages > 1 && (
-                    <div className="flex justify-between items-center px-4 py-3 border-t bg-white sm:px-6 mt-2">
-                      <div className="text-sm text-gray-700">
-                        Menampilkan <span className="font-medium">{(spkPage - 1) * ROWS_PER_PAGE + 1}</span> hingga <span className="font-medium">{Math.min(spkPage * ROWS_PER_PAGE, filteredSpks.length)}</span> dari <span className="font-medium">{filteredSpks.length}</span> hasil
-                      </div>
-                      <div className="flex space-x-2">
-                        <button 
-                          onClick={() => setSpkPage(p => Math.max(1, p - 1))}
-                          disabled={spkPage === 1}
-                          className="px-3 py-1 border rounded text-sm font-medium disabled:opacity-50"
-                        >
-                          Sebelumnya
-                        </button>
-                        {renderPaginationButtons(spkPage, totalSpkPages, setSpkPage)}
-                        <button 
-                          onClick={() => setSpkPage(p => Math.min(totalSpkPages, p + 1))}
-                          disabled={spkPage === totalSpkPages}
-                          className="px-3 py-1 border rounded text-sm font-medium disabled:opacity-50"
-                        >
-                          Selanjutnya
-                        </button>
-                      </div>
-                    </div>
-                  )}
+                  <Pagination
+                    currentPage={safeSpkPage}
+                    totalItems={filteredSpks.length}
+                    pageSize={ROWS_PER_PAGE}
+                    onPageChange={setSpkPage}
+                  />
                 </div>
               );
             })()}
@@ -1291,8 +1237,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                 );
               });
 
-              const totalVehiclePages = Math.ceil(filteredVehicles.length / ROWS_PER_PAGE);
-              const currentVehicles = filteredVehicles.slice((vehiclePage - 1) * ROWS_PER_PAGE, vehiclePage * ROWS_PER_PAGE);
+              const { items: currentVehicles, currentPage: safeVehiclePage } = paginateItems(filteredVehicles, vehiclePage, ROWS_PER_PAGE);
               return (
               <div>
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-4 gap-4">
@@ -1405,35 +1350,17 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                 </div>
                 
                 {/* Paginasi Kendaraan */}
-                {totalVehiclePages > 1 && (
-                  <div className="flex justify-between items-center px-4 py-3 border-t bg-white sm:px-6 mt-2">
-                    <div className="text-sm text-gray-700">
-                      Menampilkan <span className="font-medium">{(vehiclePage - 1) * ROWS_PER_PAGE + 1}</span> hingga <span className="font-medium">{Math.min(vehiclePage * ROWS_PER_PAGE, filteredVehicles.length)}</span> dari <span className="font-medium">{filteredVehicles.length}</span> hasil
-                      {vehicleSearchQuery && (
-                        <span className="text-xs text-gray-500 ml-1">
-                          (difilter dari total {vehicles.length} kendaraan)
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex space-x-2">
-                      <button 
-                        onClick={() => setVehiclePage(p => Math.max(1, p - 1))}
-                        disabled={vehiclePage === 1}
-                        className="px-3 py-1 border rounded text-sm font-medium disabled:opacity-50"
-                      >
-                        Sebelumnya
-                      </button>
-                      {renderPaginationButtons(vehiclePage, totalVehiclePages, setVehiclePage)}
-                      <button 
-                        onClick={() => setVehiclePage(p => Math.min(totalVehiclePages, p + 1))}
-                        disabled={vehiclePage === totalVehiclePages}
-                        className="px-3 py-1 border rounded text-sm font-medium disabled:opacity-50"
-                      >
-                        Selanjutnya
-                      </button>
-                    </div>
-                  </div>
-                )}
+                <Pagination
+                  currentPage={safeVehiclePage}
+                  totalItems={filteredVehicles.length}
+                  pageSize={ROWS_PER_PAGE}
+                  onPageChange={setVehiclePage}
+                  filterSuffix={vehicleSearchQuery ? (
+                    <span className="text-xs text-gray-500 ml-1">
+                      (difilter dari total {vehicles.length} kendaraan)
+                    </span>
+                  ) : null}
+                />
               </div>
               );
             })()}

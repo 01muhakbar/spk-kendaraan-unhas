@@ -2,7 +2,15 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import Select from 'react-select';
 import ModalCetakSuratSamsat from '../components/ModalCetakSuratSamsat';
+import Pagination from '../components/Pagination';
+import { paginateItems } from '../utils/pagination';
 import { API } from '../context/AuthContext';
+
+const JENIS_PENGURUSAN_LABELS = {
+  PAJAK_1_TAHUN: 'Pajak Tahunan',
+  PLAT_5_TAHUN: 'Ganti Plat 5 Tahun',
+  PAJAK_1_TAHUN_DAN_PLAT_5_TAHUN: 'Pajak 1 Tahun & Plat 5 Tahun'
+};
 
 const ModulLegalitas = ({ vehicles, setVehicles, signatories = [] }) => {
   const [activeTab, setActiveTab] = useState('jatuh-tempo');
@@ -12,6 +20,11 @@ const ModulLegalitas = ({ vehicles, setVehicles, signatories = [] }) => {
   const [successMsg, setSuccessMsg] = useState('');
   const [showModal, setShowModal] = useState(false);
   const [editId, setEditId] = useState(null);
+  const [riwayatSearch, setRiwayatSearch] = useState('');
+  const [riwayatJenisFilter, setRiwayatJenisFilter] = useState('ALL');
+  const [riwayatPage, setRiwayatPage] = useState(1);
+  const [jatuhTempoPage, setJatuhTempoPage] = useState(1);
+  const [tcoPage, setTcoPage] = useState(1);
   
   // State untuk Modal Cetak Surat SAMSAT
   const [showCetakSuratModal, setShowCetakSuratModal] = useState(false);
@@ -148,28 +161,34 @@ const ModulLegalitas = ({ vehicles, setVehicles, signatories = [] }) => {
         <button onClick={() => setActiveTab('tco')} className={tabClass('tco')}>Laporan TCO</button>
       </div>
 
-      {activeTab === 'tco' && (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm text-gray-600">
-            <thead className="bg-gray-50 border-b">
-              <tr>
-                <th className="p-3">No. Polisi</th>
-                <th className="p-3">Merek / Type</th>
-                <th className="p-3">Total Biaya SPK (YTD)</th>
-                <th className="p-3">Total Biaya Legalitas (YTD)</th>
-                <th className="p-3">Grand Total Beban</th>
-              </tr>
-            </thead>
-            <tbody>
-              {vehicles.map(v => {
-                const vehicleRiwayat = riwayat.filter(r => r.vehicleId === v.id && r.tanggal_pembayaran.startsWith(new Date().getFullYear().toString()));
-                const totalLegalitas = vehicleRiwayat.reduce((sum, curr) => sum + curr.biaya_pengurusan, 0);
-                const totalSpk = 0; // Belum ada modul biaya di SPK
-                const grandTotal = totalSpk + totalLegalitas;
-                
-                if (grandTotal === 0) return null; // Sembunyikan kendaraan dengan 0 biaya untuk fokus pada laporan
+      {activeTab === 'tco' && (() => {
+        const currentYear = new Date().getFullYear().toString();
+        const tcoRows = vehicles
+          .map(v => {
+            const vehicleRiwayat = riwayat.filter(
+              r => r.vehicleId === v.id && (r.tanggal_pembayaran || '').startsWith(currentYear)
+            );
+            const totalLegalitas = vehicleRiwayat.reduce((sum, curr) => sum + (Number(curr.biaya_pengurusan) || 0), 0);
+            const totalSpk = 0; // Belum ada modul biaya di SPK
+            return { vehicle: v, totalSpk, totalLegalitas, grandTotal: totalSpk + totalLegalitas };
+          })
+          .filter(row => row.grandTotal > 0);
+        const { items: paginatedTco, currentPage: safeTcoPage } = paginateItems(tcoRows, tcoPage);
 
-                return (
+        return (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm text-gray-600">
+              <thead className="bg-gray-50 border-b">
+                <tr>
+                  <th className="p-3">No. Polisi</th>
+                  <th className="p-3">Merek / Type</th>
+                  <th className="p-3">Total Biaya SPK (YTD)</th>
+                  <th className="p-3">Total Biaya Legalitas (YTD)</th>
+                  <th className="p-3">Grand Total Beban</th>
+                </tr>
+              </thead>
+              <tbody>
+                {paginatedTco.map(({ vehicle: v, totalLegalitas, grandTotal }) => (
                   <tr key={v.id} className="border-b hover:bg-gray-50">
                     <td className="p-3 font-bold">{v.nomor_polisi}</td>
                     <td className="p-3">{v.merek_type}</td>
@@ -177,115 +196,207 @@ const ModulLegalitas = ({ vehicles, setVehicles, signatories = [] }) => {
                     <td className="p-3">Rp {totalLegalitas.toLocaleString('id-ID')}</td>
                     <td className="p-3 font-bold text-red-600">Rp {grandTotal.toLocaleString('id-ID')}</td>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
+                ))}
+                {tcoRows.length === 0 && (
+                  <tr>
+                    <td colSpan="5" className="p-6 text-center text-gray-500">
+                      Belum ada beban biaya legalitas pada tahun berjalan.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+            <Pagination
+              currentPage={safeTcoPage}
+              totalItems={tcoRows.length}
+              onPageChange={setTcoPage}
+            />
+          </div>
+        );
+      })()}
 
-      {activeTab === 'jatuh-tempo' && (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm text-gray-600">
-            <thead className="bg-gray-50 border-b">
-              <tr>
-                <th className="p-3">No. Polisi</th>
-                <th className="p-3">Merek / Type</th>
-                <th className="p-3">Jatuh Tempo Pajak (1 Thn)</th>
-                <th className="p-3">Jatuh Tempo STNK (5 Thn)</th>
-                <th className="p-3">Status</th>
-                <th className="p-3 text-center">Aksi</th>
-              </tr>
-            </thead>
-            <tbody>
-              {getUrgentVehicles().map(v => (
-                <tr key={v.id} className="border-b hover:bg-gray-50">
-                  <td className="p-3 font-bold">{v.nomor_polisi}</td>
-                  <td className="p-3">{v.merek_type}</td>
-                  <td className="p-3">{v.tgl_jatuh_tempo_pajak || '-'}</td>
-                  <td className="p-3">{v.tgl_jatuh_tempo_stnk || '-'}</td>
-                  <td className="p-3">
-                    <span className={`px-2 py-1 rounded-full text-xs font-bold ${v.status_legalitas === 'EXPIRED' ? 'bg-red-100 text-red-700' : 'bg-yellow-100 text-yellow-700'}`}>
-                      {v.status_legalitas}
-                    </span>
-                  </td>
-                  <td className="p-3 text-center">
-                    <div className="flex items-center justify-center gap-1.5">
-                      <button 
-                        type="button"
-                        onClick={() => handleCetakSurat(v)}
-                        className="bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 px-2.5 py-1 rounded font-semibold text-xs flex items-center gap-1 transition-colors"
-                        title="Cetak Surat Rekomendasi & Kuasa SAMSAT"
-                      >
-                        <span>📄</span>
-                        <span>Cetak Surat SAMSAT</span>
-                      </button>
-                      <button 
-                        type="button"
-                        onClick={() => {
-                          openModal();
-                          setFormData(prev => ({ ...prev, vehicleId: v.id }));
-                        }}
-                        className="bg-green-100 text-green-700 hover:bg-green-200 px-3 py-1 rounded font-semibold text-xs transition-colors"
-                      >
-                        Bayar
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-              {getUrgentVehicles().length === 0 && (
-                <tr>
-                  <td colSpan="6" className="p-6 text-center text-gray-500">
-                    Semua kendaraan dalam kondisi pajak aman.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      )}
+      {activeTab === 'jatuh-tempo' && (() => {
+        const urgentVehicles = getUrgentVehicles();
+        const { items: paginatedUrgent, currentPage: safeJatuhTempoPage } = paginateItems(urgentVehicles, jatuhTempoPage);
 
-      {activeTab === 'selesai' && (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm text-gray-600">
-            <thead className="bg-gray-50 border-b">
-              <tr>
-                <th className="p-3">Tgl Pembayaran</th>
-                <th className="p-3">No. Polisi</th>
-                <th className="p-3">Jenis Pengurusan</th>
-                <th className="p-3">Biaya</th>
-                <th className="p-3 text-center">Bukti Dokumen</th>
-                <th className="p-3 text-center">Aksi</th>
-              </tr>
-            </thead>
-            <tbody>
-              {riwayat.map(r => (
-                <tr key={r.id} className="border-b hover:bg-gray-50">
-                  <td className="p-3">{r.tanggal_pembayaran}</td>
-                  <td className="p-3 font-bold">{r.vehicle?.nomor_polisi}</td>
-                  <td className="p-3">{r.jenis_pengurusan === 'PAJAK_1_TAHUN' ? 'Pajak Tahunan' : r.jenis_pengurusan === 'PLAT_5_TAHUN' ? 'Ganti Plat 5 Tahun' : 'Pajak 1 Tahun & Plat 5 Tahun'}</td>
-                  <td className="p-3">Rp {r.biaya_pengurusan.toLocaleString('id-ID')}</td>
-                  <td className="p-3 text-center">
-                    {r.bukti_dokumen_url ? (
-                      <a href={r.bukti_dokumen_url} target="_blank" rel="noreferrer" className="text-blue-600 underline">Lihat</a>
-                    ) : '-'}
-                  </td>
-                  <td className="p-3 text-center space-x-2">
-                    <button onClick={() => openModal(r)} className="text-gray-600 hover:text-green-600 transition-colors" title="Edit">✏️</button>
-                    <button onClick={() => handleDelete(r.id)} className="text-gray-600 hover:text-red-600 transition-colors" title="Hapus">🗑️</button>
-                  </td>
-                </tr>
-              ))}
-              {riwayat.length === 0 && (
+        return (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm text-gray-600">
+              <thead className="bg-gray-50 border-b">
                 <tr>
-                  <td colSpan="6" className="p-6 text-center text-gray-500">Belum ada riwayat pembayaran.</td>
+                  <th className="p-3">No. Polisi</th>
+                  <th className="p-3">Merek / Type</th>
+                  <th className="p-3">Jatuh Tempo Pajak (1 Thn)</th>
+                  <th className="p-3">Jatuh Tempo STNK (5 Thn)</th>
+                  <th className="p-3">Status</th>
+                  <th className="p-3 text-center">Aksi</th>
                 </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      )}
+              </thead>
+              <tbody>
+                {paginatedUrgent.map(v => (
+                  <tr key={v.id} className="border-b hover:bg-gray-50">
+                    <td className="p-3 font-bold">{v.nomor_polisi}</td>
+                    <td className="p-3">{v.merek_type}</td>
+                    <td className="p-3">{v.tgl_jatuh_tempo_pajak || '-'}</td>
+                    <td className="p-3">{v.tgl_jatuh_tempo_stnk || '-'}</td>
+                    <td className="p-3">
+                      <span className={`px-2 py-1 rounded-full text-xs font-bold ${v.status_legalitas === 'EXPIRED' ? 'bg-red-100 text-red-700' : 'bg-yellow-100 text-yellow-700'}`}>
+                        {v.status_legalitas}
+                      </span>
+                    </td>
+                    <td className="p-3 text-center">
+                      <div className="flex items-center justify-center gap-1.5">
+                        <button 
+                          type="button"
+                          onClick={() => handleCetakSurat(v)}
+                          className="bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 px-2.5 py-1 rounded font-semibold text-xs flex items-center gap-1 transition-colors"
+                          title="Cetak Surat Rekomendasi & Kuasa SAMSAT"
+                        >
+                          <span>📄</span>
+                          <span>Cetak Surat SAMSAT</span>
+                        </button>
+                        <button 
+                          type="button"
+                          onClick={() => {
+                            openModal();
+                            setFormData(prev => ({ ...prev, vehicleId: v.id }));
+                          }}
+                          className="bg-green-100 text-green-700 hover:bg-green-200 px-3 py-1 rounded font-semibold text-xs transition-colors"
+                        >
+                          Bayar
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+                {urgentVehicles.length === 0 && (
+                  <tr>
+                    <td colSpan="6" className="p-6 text-center text-gray-500">
+                      Semua kendaraan dalam kondisi pajak aman.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+            <Pagination
+              currentPage={safeJatuhTempoPage}
+              totalItems={urgentVehicles.length}
+              onPageChange={setJatuhTempoPage}
+            />
+          </div>
+        );
+      })()}
+
+      {activeTab === 'selesai' && (() => {
+        const keyword = riwayatSearch.trim().toLowerCase();
+        const isFiltered = Boolean(keyword || riwayatJenisFilter !== 'ALL');
+        const filteredRiwayat = riwayat.filter(r => {
+          if (riwayatJenisFilter !== 'ALL' && r.jenis_pengurusan !== riwayatJenisFilter) {
+            return false;
+          }
+          if (!keyword) return true;
+          const nopol = (r.vehicle?.nomor_polisi || '').toLowerCase();
+          const merek = (r.vehicle?.merek_type || '').toLowerCase();
+          const jenisLabel = (JENIS_PENGURUSAN_LABELS[r.jenis_pengurusan] || '').toLowerCase();
+          return nopol.includes(keyword) || merek.includes(keyword) || jenisLabel.includes(keyword);
+        });
+        const { items: paginatedRiwayat, currentPage: safeRiwayatPage } = paginateItems(filteredRiwayat, riwayatPage);
+
+        return (
+          <div>
+            <div className="flex flex-col sm:flex-row gap-2 justify-between items-stretch sm:items-center mb-3">
+              <div className="flex flex-col sm:flex-row gap-2 flex-1">
+                <input
+                  type="text"
+                  value={riwayatSearch}
+                  onChange={e => {
+                    setRiwayatSearch(e.target.value);
+                    setRiwayatPage(1);
+                  }}
+                  placeholder="Cari No. Polisi atau merek kendaraan..."
+                  className="border border-gray-300 rounded-md px-3 py-1.5 text-sm w-full sm:max-w-xs focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                />
+                <select
+                  value={riwayatJenisFilter}
+                  onChange={e => {
+                    setRiwayatJenisFilter(e.target.value);
+                    setRiwayatPage(1);
+                  }}
+                  className="border border-gray-300 rounded-md px-3 py-1.5 text-sm bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                >
+                  <option value="ALL">Semua Jenis Pengurusan</option>
+                  {Object.entries(JENIS_PENGURUSAN_LABELS).map(([key, label]) => (
+                    <option key={key} value={key}>{label}</option>
+                  ))}
+                </select>
+                {isFiltered && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRiwayatSearch('');
+                      setRiwayatJenisFilter('ALL');
+                      setRiwayatPage(1);
+                    }}
+                    className="px-3 py-1.5 text-xs font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 rounded-md transition-colors"
+                  >
+                    Reset Filter
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm text-gray-600">
+                <thead className="bg-gray-50 border-b">
+                  <tr>
+                    <th className="p-3">Tgl Pembayaran</th>
+                    <th className="p-3">No. Polisi</th>
+                    <th className="p-3">Jenis Pengurusan</th>
+                    <th className="p-3">Biaya</th>
+                    <th className="p-3 text-center">Bukti Dokumen</th>
+                    <th className="p-3 text-center">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {paginatedRiwayat.map(r => (
+                    <tr key={r.id} className="border-b hover:bg-gray-50">
+                      <td className="p-3">{r.tanggal_pembayaran}</td>
+                      <td className="p-3 font-bold">{r.vehicle?.nomor_polisi || '-'}</td>
+                      <td className="p-3">{JENIS_PENGURUSAN_LABELS[r.jenis_pengurusan] || r.jenis_pengurusan}</td>
+                      <td className="p-3">Rp {(Number(r.biaya_pengurusan) || 0).toLocaleString('id-ID')}</td>
+                      <td className="p-3 text-center">
+                        {r.bukti_dokumen_url ? (
+                          <a href={r.bukti_dokumen_url} target="_blank" rel="noreferrer" className="text-blue-600 underline">Lihat</a>
+                        ) : '-'}
+                      </td>
+                      <td className="p-3 text-center space-x-2">
+                        <button onClick={() => openModal(r)} className="text-gray-600 hover:text-green-600 transition-colors" title="Edit">✏️</button>
+                        <button onClick={() => handleDelete(r.id)} className="text-gray-600 hover:text-red-600 transition-colors" title="Hapus">🗑️</button>
+                      </td>
+                    </tr>
+                  ))}
+                  {filteredRiwayat.length === 0 && (
+                    <tr>
+                      <td colSpan="6" className="p-6 text-center text-gray-500">
+                        {isFiltered ? 'Tidak ada riwayat pembayaran yang cocok dengan filter.' : 'Belum ada riwayat pembayaran.'}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <Pagination
+              currentPage={safeRiwayatPage}
+              totalItems={filteredRiwayat.length}
+              onPageChange={setRiwayatPage}
+              filterSuffix={isFiltered ? (
+                <span className="text-xs text-gray-500 ml-1">
+                  (difilter dari total {riwayat.length} riwayat)
+                </span>
+              ) : null}
+            />
+          </div>
+        );
+      })()}
 
       {/* Modal Pembayaran */}
       {showModal && (
