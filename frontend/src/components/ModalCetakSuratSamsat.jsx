@@ -303,7 +303,7 @@ const ModalCetakSuratSamsat = ({ isOpen, onClose, vehicle, signatories: initialS
                 className="w-full border border-gray-300 rounded-lg px-3.5 py-2.5 text-sm font-medium text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 shadow-xs bg-white"
               >
                 <option value="Pembayaran Pajak Tahunan">Pembayaran Pajak Tahunan</option>
-                <option value="Pergantian STNK dan Plat 5 Tahunan">Pergantian STNK dan Plat 5 Tahunan</option>
+                <option value="Pergantian STNK">Pergantian STNK</option>
                 <option value="Pembayaran Pajak Tahunan dan Pergantian STNK">Pembayaran Pajak Tahunan dan Pergantian STNK</option>
               </select>
               <p className="text-[11px] text-gray-500 mt-1">
