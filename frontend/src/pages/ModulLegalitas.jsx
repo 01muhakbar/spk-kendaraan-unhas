@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import Select from 'react-select';
 import ModalCetakSuratSamsat from '../components/ModalCetakSuratSamsat';
+import LegalitasCostAnalytics from '../components/LegalitasCostAnalytics';
 import Pagination from '../components/Pagination';
 import { paginateItems } from '../utils/pagination';
 import { API } from '../context/AuthContext';
@@ -21,6 +22,7 @@ const ModulLegalitas = ({ vehicles, setVehicles, signatories = [] }) => {
   const [showModal, setShowModal] = useState(false);
   const [editId, setEditId] = useState(null);
   const [riwayatSearch, setRiwayatSearch] = useState('');
+  const [riwayatYearFilter, setRiwayatYearFilter] = useState(() => String(new Date().getFullYear()));
   const [riwayatJenisFilter, setRiwayatJenisFilter] = useState('ALL');
   const [riwayatPage, setRiwayatPage] = useState(1);
   const [jatuhTempoPage, setJatuhTempoPage] = useState(1);
@@ -383,10 +385,19 @@ const ModulLegalitas = ({ vehicles, setVehicles, signatories = [] }) => {
       })()}
 
       {activeTab === 'selesai' && (() => {
+        const currentYearStr = String(new Date().getFullYear());
+        const yearsSet = new Set([currentYearStr]);
+        for (const r of riwayat) {
+          const y = String(r.tanggal_pembayaran || '').slice(0, 4);
+          if (/^\d{4}$/.test(y)) yearsSet.add(y);
+        }
+        const availableYears = [...yearsSet].sort((a, b) => b.localeCompare(a));
+
         const keyword = riwayatSearch.trim().toLowerCase();
-        const isFiltered = Boolean(keyword || riwayatJenisFilter !== 'ALL');
-        const filteredRiwayat = riwayat.filter(r => {
-          if (riwayatJenisFilter !== 'ALL' && r.jenis_pengurusan !== riwayatJenisFilter) {
+        const isFiltered = Boolean(keyword || riwayatJenisFilter !== 'ALL' || riwayatYearFilter !== currentYearStr);
+
+        const yearScopedRiwayat = riwayat.filter(r => {
+          if (riwayatYearFilter !== 'ALL' && !String(r.tanggal_pembayaran || '').startsWith(riwayatYearFilter)) {
             return false;
           }
           if (!keyword) return true;
@@ -395,12 +406,30 @@ const ModulLegalitas = ({ vehicles, setVehicles, signatories = [] }) => {
           const jenisLabel = (JENIS_PENGURUSAN_LABELS[r.jenis_pengurusan] || '').toLowerCase();
           return nopol.includes(keyword) || merek.includes(keyword) || jenisLabel.includes(keyword);
         });
+
+        const filteredRiwayat = yearScopedRiwayat.filter(r => (
+          riwayatJenisFilter === 'ALL' || r.jenis_pengurusan === riwayatJenisFilter
+        ));
         const { items: paginatedRiwayat, currentPage: safeRiwayatPage } = paginateItems(filteredRiwayat, riwayatPage);
 
         return (
           <div>
-            <div className="flex flex-col sm:flex-row gap-2 justify-between items-stretch sm:items-center mb-3">
-              <div className="flex flex-col sm:flex-row gap-2 flex-1">
+            <div className="flex flex-col sm:flex-row gap-2 justify-between items-stretch sm:items-center mb-4">
+              <div className="grid grid-cols-1 sm:flex sm:flex-wrap gap-2 flex-1">
+                <select
+                  aria-label="Filter Tahun Pembayaran"
+                  value={riwayatYearFilter}
+                  onChange={e => {
+                    setRiwayatYearFilter(e.target.value);
+                    setRiwayatPage(1);
+                  }}
+                  className="border border-gray-300 rounded-lg px-3 py-2 text-sm font-semibold bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                >
+                  <option value="ALL">Semua Tahun</option>
+                  {availableYears.map((yr) => (
+                    <option key={yr} value={yr}>Tahun {yr}</option>
+                  ))}
+                </select>
                 <input
                   type="text"
                   value={riwayatSearch}
@@ -412,6 +441,7 @@ const ModulLegalitas = ({ vehicles, setVehicles, signatories = [] }) => {
                   className="border border-gray-300 rounded-lg px-3 py-2 text-sm w-full sm:max-w-xs focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                 />
                 <select
+                  aria-label="Filter Jenis Pengurusan"
                   value={riwayatJenisFilter}
                   onChange={e => {
                     setRiwayatJenisFilter(e.target.value);
@@ -429,6 +459,7 @@ const ModulLegalitas = ({ vehicles, setVehicles, signatories = [] }) => {
                     type="button"
                     onClick={() => {
                       setRiwayatSearch('');
+                      setRiwayatYearFilter(currentYearStr);
                       setRiwayatJenisFilter('ALL');
                       setRiwayatPage(1);
                     }}
@@ -439,6 +470,16 @@ const ModulLegalitas = ({ vehicles, setVehicles, signatories = [] }) => {
                 )}
               </div>
             </div>
+
+            <LegalitasCostAnalytics
+              records={yearScopedRiwayat}
+              selectedYear={riwayatYearFilter}
+              selectedJenis={riwayatJenisFilter}
+              onSelectJenis={(jenis) => {
+                setRiwayatJenisFilter(jenis);
+                setRiwayatPage(1);
+              }}
+            />
 
             {/* Mobile Card List (< md) */}
             <div className="md:hidden space-y-3">
