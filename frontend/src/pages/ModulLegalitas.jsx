@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import Select from 'react-select';
 import ModalCetakSuratSamsat from '../components/ModalCetakSuratSamsat';
+import ModalExportExcelLegalitas from '../components/ModalExportExcelLegalitas';
 import LegalitasCostAnalytics from '../components/LegalitasCostAnalytics';
 import Pagination from '../components/Pagination';
 import { paginateItems } from '../utils/pagination';
@@ -32,6 +33,10 @@ const ModulLegalitas = ({ vehicles, setVehicles, signatories = [] }) => {
   const [showCetakSuratModal, setShowCetakSuratModal] = useState(false);
   const [vehicleToCetak, setVehicleToCetak] = useState(null);
 
+  // State untuk Modal Konfigurasi Ekspor Excel Rincian Biaya
+  const [showExportExcelModal, setShowExportExcelModal] = useState(false);
+  const [riwayatForExcel, setRiwayatForExcel] = useState(null);
+
   // UX Guardrail: Pengecekan kelengkapan spesifikasi STNK sebelum cetak
   const handleCetakSurat = (kendaraan) => {
     if (!kendaraan.no_rangka || !kendaraan.no_mesin || !kendaraan.warna || !kendaraan.isi_silinder) {
@@ -44,13 +49,22 @@ const ModulLegalitas = ({ vehicles, setVehicles, signatories = [] }) => {
     setShowCetakSuratModal(true);
   };
   
+  const buildDefaultFormRincian = (yearStr, totalAmount = 0) => ([
+    { uraian: `Pembayaran Biaya Pajak Kendaraan Tahun ${yearStr}`, nominal: Number(totalAmount) || 0 },
+    { uraian: 'Pembayaran Biaya Transport Lokal', nominal: 0 }
+  ]);
+
   const initialForm = {
     vehicleId: '',
     jenisPengurusan: 'PAJAK_1_TAHUN',
     nomorPolisiBaru: '',
     tanggalPembayaran: new Date().toISOString().split('T')[0],
     biayaPengurusan: '',
-    dokumenBuktiUrl: ''
+    dokumenBuktiUrl: '',
+    nomorDokumenBiaya: '',
+    digunakanPada: '',
+    useRincian: false,
+    rincianBiaya: buildDefaultFormRincian(String(new Date().getFullYear()), 0)
   };
 
   const [formData, setFormData] = useState(initialForm);
@@ -76,11 +90,36 @@ const ModulLegalitas = ({ vehicles, setVehicles, signatories = [] }) => {
     setErrorMsg('');
     setSuccessMsg('');
     try {
+      const rincianCleaned = formData.useRincian
+        ? formData.rincianBiaya
+            .map((item) => ({
+              uraian: String(item.uraian || '').trim(),
+              nominal: Math.max(0, Math.round(Number(item.nominal) || 0))
+            }))
+            .filter((item) => item.uraian.length > 0)
+        : null;
+
+      const computedBiaya = rincianCleaned && rincianCleaned.length > 0
+        ? rincianCleaned.reduce((sum, item) => sum + item.nominal, 0)
+        : formData.biayaPengurusan;
+
+      const payload = {
+        vehicleId: formData.vehicleId,
+        jenisPengurusan: formData.jenisPengurusan,
+        nomorPolisiBaru: formData.nomorPolisiBaru,
+        tanggalPembayaran: formData.tanggalPembayaran,
+        biayaPengurusan: computedBiaya,
+        dokumenBuktiUrl: formData.dokumenBuktiUrl,
+        nomorDokumenBiaya: formData.nomorDokumenBiaya,
+        digunakanPada: formData.digunakanPada,
+        ...(formData.useRincian ? { rincianBiaya: rincianCleaned } : (editId ? { rincianBiaya: null } : {}))
+      };
+
       if (editId) {
-        const res = await axios.put(`${API}/legalitas/${editId}`, formData);
+        const res = await axios.put(`${API}/legalitas/${editId}`, payload);
         setSuccessMsg(res.data.message);
       } else {
-        const res = await axios.post(`${API}/legalitas`, formData);
+        const res = await axios.post(`${API}/legalitas`, payload);
         setSuccessMsg(res.data.message);
       }
       
@@ -120,6 +159,8 @@ const ModulLegalitas = ({ vehicles, setVehicles, signatories = [] }) => {
 
   const openModal = (riwayatData = null) => {
     if (riwayatData) {
+      const yearStr = (riwayatData.tanggal_pembayaran || '').slice(0, 4) || String(new Date().getFullYear());
+      const hasSavedRincian = Array.isArray(riwayatData.rincian_biaya) && riwayatData.rincian_biaya.length > 0;
       setEditId(riwayatData.id);
       setFormData({
         vehicleId: riwayatData.vehicleId,
@@ -127,7 +168,16 @@ const ModulLegalitas = ({ vehicles, setVehicles, signatories = [] }) => {
         nomorPolisiBaru: '',
         tanggalPembayaran: riwayatData.tanggal_pembayaran,
         biayaPengurusan: riwayatData.biaya_pengurusan,
-        dokumenBuktiUrl: riwayatData.bukti_dokumen_url || ''
+        dokumenBuktiUrl: riwayatData.bukti_dokumen_url || '',
+        nomorDokumenBiaya: riwayatData.nomor_dokumen_biaya || '',
+        digunakanPada: riwayatData.digunakan_pada || '',
+        useRincian: hasSavedRincian,
+        rincianBiaya: hasSavedRincian
+          ? riwayatData.rincian_biaya.map((item) => ({
+              uraian: item?.uraian || '',
+              nominal: Number(item?.nominal) || 0
+            }))
+          : buildDefaultFormRincian(yearStr, riwayatData.biaya_pengurusan)
       });
     } else {
       setEditId(null);
@@ -516,6 +566,16 @@ const ModulLegalitas = ({ vehicles, setVehicles, signatories = [] }) => {
                       )}
                       <button
                         type="button"
+                        onClick={() => {
+                          setRiwayatForExcel(r);
+                          setShowExportExcelModal(true);
+                        }}
+                        className="bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 px-3 py-1.5 rounded-lg text-xs font-semibold"
+                      >
+                        📊 Export Excel
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => openModal(r)}
                         className="flex-1 bg-gray-100 hover:bg-green-50 text-gray-700 hover:text-green-700 border border-gray-200 py-1.5 rounded-lg text-xs font-semibold"
                       >
@@ -559,7 +619,18 @@ const ModulLegalitas = ({ vehicles, setVehicles, signatories = [] }) => {
                           <a href={r.bukti_dokumen_url} target="_blank" rel="noreferrer" className="text-blue-600 underline">Lihat</a>
                         ) : '-'}
                       </td>
-                      <td className="p-3 text-center space-x-2">
+                      <td className="p-3 text-center space-x-2 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRiwayatForExcel(r);
+                            setShowExportExcelModal(true);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-semibold transition-colors"
+                          title="Export Excel Rincian Biaya (.xlsx)"
+                        >
+                          📊 Excel
+                        </button>
                         <button type="button" onClick={() => openModal(r)} className="text-gray-600 hover:text-green-600 transition-colors" title="Edit">✏️</button>
                         <button type="button" onClick={() => handleDelete(r.id)} className="text-gray-600 hover:text-red-600 transition-colors" title="Hapus">🗑️</button>
                       </td>
@@ -592,7 +663,7 @@ const ModulLegalitas = ({ vehicles, setVehicles, signatories = [] }) => {
       {/* Modal Pembayaran */}
       {showModal && (
         <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="bg-white p-5 sm:p-6 rounded-xl w-full max-w-md shadow-xl max-h-[90vh] overflow-y-auto">
+          <div className={`bg-white p-5 sm:p-6 rounded-xl w-full ${formData.useRincian ? 'max-w-xl' : 'max-w-md'} shadow-xl max-h-[90vh] overflow-y-auto`}>
             <h3 className="text-lg font-bold mb-4">{editId ? 'Edit Pembayaran Pajak' : 'Proses Pembayaran Pajak'}</h3>
             <form onSubmit={handleSubmit}>
               <div className="mb-3">
@@ -652,16 +723,130 @@ const ModulLegalitas = ({ vehicles, setVehicles, signatories = [] }) => {
               </div>
 
               <div className="mb-3">
-                <label className="block text-xs font-semibold mb-1 text-gray-600">Biaya Pengurusan (Rp)</label>
-                <input 
-                  type="number" 
-                  required 
-                  min="0"
-                  placeholder="Misal: 3500000"
-                  className="w-full border rounded px-3 py-2 text-sm focus:ring focus:ring-blue-200"
-                  value={formData.biayaPengurusan}
-                  onChange={e => setFormData({...formData, biayaPengurusan: parseInt(e.target.value) || ''})}
-                />
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-xs font-semibold text-gray-600">Biaya Pengurusan (Rp)</label>
+                  <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(formData.useRincian)}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        const yearStr = (formData.tanggalPembayaran || '').slice(0, 4) || String(new Date().getFullYear());
+                        setFormData((prev) => ({
+                          ...prev,
+                          useRincian: checked,
+                          rincianBiaya:
+                            prev.rincianBiaya && prev.rincianBiaya.length > 0
+                              ? prev.rincianBiaya
+                              : buildDefaultFormRincian(yearStr, prev.biayaPengurusan)
+                        }));
+                      }}
+                      className="rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
+                    />
+                    Rinci komponen biaya
+                  </label>
+                </div>
+
+                {!formData.useRincian ? (
+                  <input 
+                    type="number" 
+                    required 
+                    min="0"
+                    placeholder="Misal: 3500000"
+                    className="w-full border rounded px-3 py-2 text-sm focus:ring focus:ring-blue-200"
+                    value={formData.biayaPengurusan}
+                    onChange={e => setFormData({...formData, biayaPengurusan: e.target.value === '' ? '' : (parseInt(e.target.value, 10) || 0)})}
+                  />
+                ) : (
+                  <div className="border border-emerald-200 bg-emerald-50/40 rounded-lg p-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-semibold text-gray-600">Daftar Rincian Item Biaya</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFormData((prev) => ({
+                            ...prev,
+                            rincianBiaya: [...(prev.rincianBiaya || []), { uraian: '', nominal: 0 }]
+                          }))
+                        }
+                        className="text-[11px] font-semibold text-emerald-700 bg-white border border-emerald-200 px-2 py-1 rounded hover:bg-emerald-50"
+                      >
+                        + Baris
+                      </button>
+                    </div>
+
+                    {(formData.rincianBiaya || []).map((item, idx) => (
+                      <div key={idx} className="grid grid-cols-12 gap-1.5 items-center">
+                        <input
+                          type="text"
+                          required
+                          placeholder="Uraian biaya"
+                          className="col-span-7 bg-white border rounded px-2 py-1 text-xs"
+                          value={item.uraian}
+                          onChange={(e) => {
+                            const updated = formData.rincianBiaya.map((row, rIdx) =>
+                              rIdx === idx ? { ...row, uraian: e.target.value } : row
+                            );
+                            setFormData((prev) => ({ ...prev, rincianBiaya: updated }));
+                          }}
+                        />
+                        <input
+                          type="number"
+                          min="0"
+                          className="col-span-4 bg-white border rounded px-2 py-1 text-xs text-right font-mono"
+                          value={item.nominal}
+                          onChange={(e) => {
+                            const val = e.target.value === '' ? 0 : Math.max(0, parseInt(e.target.value, 10) || 0);
+                            const updated = formData.rincianBiaya.map((row, rIdx) =>
+                              rIdx === idx ? { ...row, nominal: val } : row
+                            );
+                            const sum = updated.reduce((acc, row) => acc + (Number(row.nominal) || 0), 0);
+                            setFormData((prev) => ({ ...prev, rincianBiaya: updated, biayaPengurusan: sum }));
+                          }}
+                        />
+                        <button
+                          type="button"
+                          disabled={formData.rincianBiaya.length <= 1}
+                          onClick={() => {
+                            const updated = formData.rincianBiaya.filter((_, rIdx) => rIdx !== idx);
+                            const sum = updated.reduce((acc, row) => acc + (Number(row.nominal) || 0), 0);
+                            setFormData((prev) => ({ ...prev, rincianBiaya: updated, biayaPengurusan: sum }));
+                          }}
+                          className="col-span-1 text-red-500 hover:text-red-700 disabled:opacity-30 text-xs font-bold text-center"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    ))}
+
+                    <div className="pt-1.5 border-t border-emerald-200 flex justify-between items-center text-xs font-bold text-gray-800">
+                      <span>Total Otomatis</span>
+                      <span>
+                        Rp{' '}
+                        {(formData.rincianBiaya || [])
+                          .reduce((acc, row) => acc + (Number(row.nominal) || 0), 0)
+                          .toLocaleString('id-ID')}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                      <input
+                        type="text"
+                        placeholder="No. Dokumen SPJ (opsional)"
+                        className="bg-white border rounded px-2 py-1 text-xs"
+                        value={formData.nomorDokumenBiaya}
+                        onChange={(e) => setFormData({ ...formData, nomorDokumenBiaya: e.target.value })}
+                      />
+                      <input
+                        type="text"
+                        placeholder="Digunakan pada (misal: Kantor Pusat)"
+                        className="bg-white border rounded px-2 py-1 text-xs"
+                        value={formData.digunakanPada}
+                        onChange={(e) => setFormData({ ...formData, digunakanPada: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="mb-4">
@@ -696,6 +881,18 @@ const ModulLegalitas = ({ vehicles, setVehicles, signatories = [] }) => {
         }}
         vehicle={vehicleToCetak}
         signatories={signatories}
+      />
+
+      {/* Modal Konfigurasi Ekspor Excel Perincian Biaya Legalitas */}
+      <ModalExportExcelLegalitas
+        isOpen={showExportExcelModal}
+        onClose={() => {
+          setShowExportExcelModal(false);
+          setRiwayatForExcel(null);
+        }}
+        riwayat={riwayatForExcel}
+        signatories={signatories}
+        onSaved={fetchRiwayat}
       />
     </div>
   );

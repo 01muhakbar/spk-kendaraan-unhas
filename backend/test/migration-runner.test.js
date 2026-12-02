@@ -70,7 +70,8 @@ test('runMigrations marks legacy vehicle STNK migration and runs RBAC + workflow
     '20261201100000-add-rbac-audit-columns.js',
     '20261201110000-spk-workflow-status-migration.js',
     '20261201120000-ensure-vehicle-legalitas-columns.js',
-    '20261201130000-ensure-riwayat-legalitas-table.js'
+    '20261201130000-ensure-riwayat-legalitas-table.js',
+    '20261202100000-add-rincian-biaya-to-legalitas.js'
   ]);
   assert.ok(addedSpkCols.includes('created_by'));
   assert.ok(addedSpkCols.includes('foto_kondisi_awal'));

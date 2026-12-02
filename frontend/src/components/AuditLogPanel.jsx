@@ -33,6 +33,7 @@ const ACTION_LABELS = {
   UPDATE_LEGALITAS: 'Edit Riwayat Legalitas',
   DELETE_LEGALITAS: 'Hapus Riwayat Legalitas',
   CETAK_SURAT_SAMSAT: 'Cetak Surat SAMSAT',
+  EXPORT_EXCEL_LEGALITAS: 'Ekspor Rincian Biaya (Excel)',
   CREATE_VEHICLE: 'Tambah Kendaraan',
   UPDATE_VEHICLE: 'Edit Kendaraan',
   DELETE_VEHICLE: 'Hapus Kendaraan',

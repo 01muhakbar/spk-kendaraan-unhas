@@ -1,7 +1,9 @@
 const express = require('express');
 const router = express.Router();
+const { DataTypes } = require('sequelize');
 const { Vehicle, RiwayatLegalitas, Signatory, SystemSetting } = require('../../models');
 const { generateSamsatLetterPDF } = require('../../services/samsatPdfGenerator');
+const { generateLegalitasExcel } = require('../../services/legalitasExcelGenerator');
 const sequelize = require('../../config/database');
 const moment = require('moment');
 const { authenticate, authorizeRoles } = require('../../middleware/auth');
@@ -9,14 +11,103 @@ const { getClientIp, logAuditSafe } = require('../../services/auditLogger');
 
 router.use(authenticate, authorizeRoles('ADMIN'));
 
+let legalitasColumnsReady = false;
+async function ensureLegalitasDetailColumns() {
+  if (legalitasColumnsReady) return;
+  try {
+    if (!sequelize || typeof sequelize.getQueryInterface !== 'function') {
+      legalitasColumnsReady = true;
+      return;
+    }
+    const qi = sequelize.getQueryInterface();
+    if (!qi || typeof qi.describeTable !== 'function') {
+      legalitasColumnsReady = true;
+      return;
+    }
+    const cols = await qi.describeTable('riwayat_legalitas');
+    if (cols) {
+      if (!Object.hasOwn(cols, 'rincian_biaya')) {
+        await qi.addColumn('riwayat_legalitas', 'rincian_biaya', { type: DataTypes.JSON, allowNull: true });
+      }
+      if (!Object.hasOwn(cols, 'nomor_dokumen_biaya')) {
+        await qi.addColumn('riwayat_legalitas', 'nomor_dokumen_biaya', { type: DataTypes.STRING(100), allowNull: true });
+      }
+      if (!Object.hasOwn(cols, 'digunakan_pada')) {
+        await qi.addColumn('riwayat_legalitas', 'digunakan_pada', { type: DataTypes.STRING(150), allowNull: true });
+      }
+    }
+    legalitasColumnsReady = true;
+  } catch (err) {
+    if (process.env.NODE_ENV !== 'test') {
+      console.warn('Skip/warn ensureLegalitasDetailColumns:', err.message);
+    }
+    legalitasColumnsReady = true;
+  }
+}
+
+function normalizeRincianBiaya(rincianBiaya) {
+  if (!Array.isArray(rincianBiaya)) return null;
+  const cleaned = rincianBiaya
+    .map((item) => ({
+      uraian: String(item?.uraian || '').trim(),
+      nominal: Math.max(0, Math.round(Number(item?.nominal) || 0))
+    }))
+    .filter((item) => item.uraian.length > 0);
+  return cleaned.length > 0 ? cleaned : null;
+}
+
+async function fetchKopSettingsAndLogo() {
+  const defaultKop = {
+    KOP_KIRI_1: 'KEMENTERIAN PENDIDIKAN TINGGI, SAINS,',
+    KOP_KIRI_2: 'DAN TEKNOLOGI',
+    KOP_KIRI_3: 'UNIVERSITAS HASANUDDIN',
+    KOP_KIRI_4: '',
+    KOP_KANAN_1: 'Jalan Perintis Kemerdekaan Km. 10',
+    KOP_KANAN_2: 'Tamalanrea, Makassar 90245',
+    KOP_KANAN_3: '',
+    KOP_KANAN_4: 'e-mail: office@unhas.ac.id',
+    KOP_KANAN_5: 'Laman: www.unhas.ac.id'
+  };
+
+  const settings = await SystemSetting.findAll();
+  const kopSettings = { ...defaultKop };
+  let logoUrl = null;
+
+  settings.forEach((s) => {
+    if (s.setting_key === 'LOGO_KOP_SURAT') {
+      logoUrl = s.setting_value;
+    } else {
+      kopSettings[s.setting_key] = s.setting_value;
+    }
+  });
+
+  return { kopSettings, logoUrl };
+}
+
 // POST /api/v1/legalitas - Proses transaksi pembayaran pajak
 router.post('/', async (req, res) => {
+  await ensureLegalitasDetailColumns();
   const t = await sequelize.transaction();
 
   try {
-    const { vehicleId, jenisPengurusan, tanggalPembayaran, biayaPengurusan, dokumenBuktiUrl, nomorPolisiBaru } = req.body;
+    const {
+      vehicleId,
+      jenisPengurusan,
+      tanggalPembayaran,
+      biayaPengurusan,
+      dokumenBuktiUrl,
+      nomorPolisiBaru,
+      rincianBiaya,
+      nomorDokumenBiaya,
+      digunakanPada
+    } = req.body;
 
-    if (!vehicleId || !jenisPengurusan || !tanggalPembayaran || biayaPengurusan == null) {
+    const normalizedRincian = normalizeRincianBiaya(rincianBiaya);
+    const effectiveBiaya = normalizedRincian
+      ? normalizedRincian.reduce((sum, item) => sum + item.nominal, 0)
+      : biayaPengurusan;
+
+    if (!vehicleId || !jenisPengurusan || !tanggalPembayaran || effectiveBiaya == null || Number.isNaN(Number(effectiveBiaya))) {
       throw new Error("Lengkapi data yang diwajibkan");
     }
 
@@ -37,8 +128,11 @@ router.post('/', async (req, res) => {
       vehicleId,
       jenis_pengurusan: jenisPengurusan,
       tanggal_pembayaran: tanggalPembayaran,
-      biaya_pengurusan: biayaPengurusan,
-      bukti_dokumen_url: dokumenBuktiUrl || null
+      biaya_pengurusan: effectiveBiaya,
+      bukti_dokumen_url: dokumenBuktiUrl || null,
+      rincian_biaya: normalizedRincian,
+      nomor_dokumen_biaya: nomorDokumenBiaya ? String(nomorDokumenBiaya).trim() : null,
+      digunakan_pada: digunakanPada ? String(digunakanPada).trim() : null
     }, { transaction: t });
 
     // 3. Kalkulasi perpanjangan tanggal jatuh tempo
@@ -79,7 +173,7 @@ router.post('/', async (req, res) => {
         vehicleId,
         nomor_polisi: updateData.nomor_polisi || vehicle.nomor_polisi,
         jenis_pengurusan: jenisPengurusan,
-        biaya_pengurusan: biayaPengurusan,
+        biaya_pengurusan: effectiveBiaya,
         tanggal_pembayaran: tanggalPembayaran
       },
       ipAddress: getClientIp(req)
@@ -101,6 +195,7 @@ router.post('/', async (req, res) => {
 // GET /api/v1/legalitas/riwayat - Mendapatkan riwayat pembayaran
 router.get('/riwayat', async (req, res) => {
   try {
+    await ensureLegalitasDetailColumns();
     const riwayat = await RiwayatLegalitas.findAll({
       include: [{ model: Vehicle, as: 'vehicle' }],
       order: [['tanggal_pembayaran', 'DESC']]
@@ -114,17 +209,44 @@ router.get('/riwayat', async (req, res) => {
 // PUT /api/v1/legalitas/:id - Update riwayat pembayaran
 router.put('/:id', async (req, res) => {
   try {
+    await ensureLegalitasDetailColumns();
     const record = await RiwayatLegalitas.findByPk(req.params.id);
     if (!record) return res.status(404).json({ error: "Data tidak ditemukan" });
 
-    const { jenisPengurusan, tanggalPembayaran, biayaPengurusan, dokumenBuktiUrl, nomorPolisiBaru } = req.body;
-    
-    await record.update({
+    const {
+      jenisPengurusan,
+      tanggalPembayaran,
+      biayaPengurusan,
+      dokumenBuktiUrl,
+      nomorPolisiBaru,
+      rincianBiaya,
+      nomorDokumenBiaya,
+      digunakanPada
+    } = req.body;
+
+    const normalizedRincian = rincianBiaya !== undefined ? normalizeRincianBiaya(rincianBiaya) : undefined;
+    const effectiveBiaya = normalizedRincian
+      ? normalizedRincian.reduce((sum, item) => sum + item.nominal, 0)
+      : biayaPengurusan;
+
+    const updatePayload = {
       jenis_pengurusan: jenisPengurusan,
       tanggal_pembayaran: tanggalPembayaran,
-      biaya_pengurusan: biayaPengurusan,
+      biaya_pengurusan: effectiveBiaya,
       bukti_dokumen_url: dokumenBuktiUrl || null
-    });
+    };
+
+    if (rincianBiaya !== undefined) {
+      updatePayload.rincian_biaya = normalizedRincian;
+    }
+    if (nomorDokumenBiaya !== undefined) {
+      updatePayload.nomor_dokumen_biaya = nomorDokumenBiaya ? String(nomorDokumenBiaya).trim() : null;
+    }
+    if (digunakanPada !== undefined) {
+      updatePayload.digunakan_pada = digunakanPada ? String(digunakanPada).trim() : null;
+    }
+
+    await record.update(updatePayload);
 
     // Update vehicle's nomor polisi if applicable
     if (['PLAT_5_TAHUN', 'PAJAK_1_TAHUN_DAN_PLAT_5_TAHUN'].includes(jenisPengurusan) && nomorPolisiBaru) {
@@ -246,29 +368,7 @@ router.post('/cetak-surat', async (req, res) => {
     };
 
     // Ambil Pengaturan Kop & Logo identik dengan Pratinjau Dokumen SPK
-    const defaultKop = {
-      KOP_KIRI_1: 'KEMENTERIAN PENDIDIKAN TINGGI, SAINS,',
-      KOP_KIRI_2: 'DAN TEKNOLOGI',
-      KOP_KIRI_3: 'UNIVERSITAS HASANUDDIN',
-      KOP_KIRI_4: '',
-      KOP_KANAN_1: 'Jalan Perintis Kemerdekaan Km. 10',
-      KOP_KANAN_2: 'Tamalanrea, Makassar 90245',
-      KOP_KANAN_3: '',
-      KOP_KANAN_4: 'e-mail: office@unhas.ac.id',
-      KOP_KANAN_5: 'Laman: www.unhas.ac.id'
-    };
-
-    const settings = await SystemSetting.findAll();
-    const kopSettings = { ...defaultKop };
-    let logoUrl = null;
-
-    settings.forEach(s => {
-      if (s.setting_key === 'LOGO_KOP_SURAT') {
-        logoUrl = s.setting_value;
-      } else {
-        kopSettings[s.setting_key] = s.setting_value;
-      }
-    });
+    const { kopSettings, logoUrl } = await fetchKopSettingsAndLogo();
 
     const pdfBuffer = await generateSamsatLetterPDF({
       vehicle: sanitizedVehicle,
@@ -301,5 +401,118 @@ router.post('/cetak-surat', async (req, res) => {
     res.status(500).json({ error: "Gagal membuat PDF: " + error.message });
   }
 });
+
+async function handleExportExcel(req, res) {
+  try {
+    await ensureLegalitasDetailColumns();
+    const record = await RiwayatLegalitas.findByPk(req.params.id, {
+      include: [{ model: Vehicle, as: 'vehicle' }]
+    });
+    if (!record) {
+      return res.status(404).json({ error: 'Data riwayat legalitas tidak ditemukan' });
+    }
+
+    const params = { ...req.query, ...(req.body && typeof req.body === 'object' ? req.body : {}) };
+    const hideZeroRows = params.hideZeroRows === true || params.hideZeroRows === 'true' || params.hideZeroRows === '1';
+    const nomorDokumen = typeof params.nomorDokumen === 'string' ? params.nomorDokumen.trim() : '';
+    const pengurusanText = typeof params.pengurusanText === 'string' ? params.pengurusanText.trim() : '';
+    const digunakanPada = typeof params.digunakanPada === 'string' ? params.digunakanPada.trim() : '';
+    const tanggalDokumen = typeof params.tanggalDokumen === 'string' ? params.tanggalDokumen.trim() : '';
+    const saveRincian = params.saveRincian === true || params.saveRincian === 'true';
+
+    const hasRincianPayload = Array.isArray(params.rincianBiaya);
+    const normalizedRincian = hasRincianPayload ? normalizeRincianBiaya(params.rincianBiaya) : null;
+
+    if (saveRincian) {
+      const updatePayload = {};
+      if (hasRincianPayload) {
+        updatePayload.rincian_biaya = normalizedRincian;
+        if (normalizedRincian) {
+          updatePayload.biaya_pengurusan = normalizedRincian.reduce((sum, item) => sum + item.nominal, 0);
+        }
+      }
+      if (typeof params.nomorDokumen === 'string') {
+        updatePayload.nomor_dokumen_biaya = nomorDokumen || null;
+      }
+      if (typeof params.digunakanPada === 'string') {
+        updatePayload.digunakan_pada = digunakanPada || null;
+      }
+      if (Object.keys(updatePayload).length > 0 && typeof record.update === 'function') {
+        await record.update(updatePayload);
+      }
+    }
+
+    const signatories = await Signatory.findAll();
+    const resolveSignatory = (id, fallbackFn) => {
+      if (id !== undefined && id !== null && id !== '') {
+        const found = signatories.find((s) => String(s.id) === String(id));
+        if (found) return found;
+      }
+      return fallbackFn(signatories) || null;
+    };
+
+    const pejabatMengetahui = resolveSignatory(
+      params.pejabatMengetahuiId,
+      (list) => list.find((s) => s.kategori_peran === 'KASUBDIT') || list[0]
+    );
+    const pejabatKeuangan = resolveSignatory(
+      params.pejabatKeuanganId,
+      (list) => list.find((s) => s.kategori_peran === 'TEKNISI')
+        || list.find((s) => !pejabatMengetahui || s.id !== pejabatMengetahui.id)
+    );
+
+    const { kopSettings, logoUrl } = await fetchKopSettingsAndLogo();
+
+    const excelBuffer = await generateLegalitasExcel({
+      record,
+      vehicle: record.vehicle || {},
+      pejabatMengetahui,
+      pejabatKeuangan,
+      kopSettings,
+      logoUrl,
+      options: {
+        hideZeroRows,
+        nomorDokumen: nomorDokumen || undefined,
+        pengurusanText: pengurusanText || undefined,
+        digunakanPada: digunakanPada || undefined,
+        tanggalDokumen: tanggalDokumen || undefined,
+        rincianBiaya: normalizedRincian || undefined
+      }
+    });
+
+    const noPolisiRaw = record.vehicle?.nomor_polisi || 'KENDARAAN';
+    const cleanPlat = String(noPolisiRaw).trim().replace(/\s+/g, '_').replace(/[^A-Za-z0-9_-]/g, '') || 'KENDARAAN';
+    const yearFallback = record.tanggal_pembayaran ? new Date(record.tanggal_pembayaran).getFullYear() : new Date().getFullYear();
+    const docNomorRaw = nomorDokumen || record.nomor_dokumen_biaya || `${String(record.id || '').slice(0, 6)}_Kend-UH_${yearFallback}`;
+    const cleanNomor = String(docNomorRaw).trim().replace(/[\\/]+/g, '-').replace(/[^A-Za-z0-9._-]/g, '_') || 'DOKUMEN';
+    const filename = `Perincian_Biaya_${cleanPlat}_${cleanNomor}.xlsx`;
+
+    await logAuditSafe({
+      userId: req.user?.id,
+      aksi: 'EXPORT_EXCEL_LEGALITAS',
+      entitas: 'LEGALITAS',
+      entitasId: record.id,
+      detailPerubahan: {
+        nomor_polisi: record.vehicle?.nomor_polisi || null,
+        jenis_pengurusan: record.jenis_pengurusan,
+        nomor_dokumen: docNomorRaw,
+        hide_zero_rows: hideZeroRows,
+        saved_rincian: saveRincian
+      },
+      ipAddress: getClientIp(req)
+    });
+
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Length', excelBuffer.length);
+    return res.status(200).send(excelBuffer);
+  } catch (error) {
+    console.error('Gagal mengekspor Excel Perincian Biaya Legalitas:', error);
+    return res.status(500).json({ error: 'Gagal membuat Excel: ' + error.message });
+  }
+}
+
+router.get('/:id/export-excel', handleExportExcel);
+router.post('/:id/export-excel', handleExportExcel);
 
 module.exports = router;

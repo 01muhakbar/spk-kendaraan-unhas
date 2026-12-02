@@ -26,6 +26,18 @@ const RiwayatLegalitas = sequelize.define('RiwayatLegalitas', {
   bukti_dokumen_url: {
     type: DataTypes.STRING,
     allowNull: true
+  },
+  rincian_biaya: {
+    type: DataTypes.JSON,
+    allowNull: true
+  },
+  nomor_dokumen_biaya: {
+    type: DataTypes.STRING(100),
+    allowNull: true
+  },
+  digunakan_pada: {
+    type: DataTypes.STRING(150),
+    allowNull: true
   }
 }, {
   tableName: 'riwayat_legalitas',
