@@ -8,6 +8,7 @@ const LoginPage = () => {
   const location = useLocation();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -47,7 +48,12 @@ const LoginPage = () => {
 
         {error && (
           <div role="alert" className="bg-red-50 border-l-4 border-red-500 text-red-700 p-3 rounded text-sm mb-5">
-            {error}
+            <p className="font-semibold">{error}</p>
+            {error.toLowerCase().includes('email atau password salah') && (
+              <p className="text-xs text-red-600 mt-1">
+                Pastikan tidak ada spasi tambahan dan pengisi otomatis (Autofill) browser tidak memakai password lama. Gunakan ikon 👁️ untuk memeriksa password.
+              </p>
+            )}
           </div>
         )}
 
@@ -58,6 +64,9 @@ const LoginPage = () => {
               type="email"
               required
               autoComplete="email"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="nama@unhas.ac.id"
@@ -67,15 +76,31 @@ const LoginPage = () => {
 
           <div>
             <label className="block text-sm font-semibold text-gray-700 mb-1">Password</label>
-            <input
-              type="password"
-              required
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Masukkan password"
-              className="w-full p-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-600 focus:border-blue-600"
-            />
+            <div className="relative">
+              <input
+                type={showPassword ? 'text' : 'password'}
+                required
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Masukkan password"
+                className="w-full p-2.5 pr-11 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-600 focus:border-blue-600"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-800 px-1.5 py-1 rounded text-sm"
+                title={showPassword ? 'Sembunyikan password' : 'Tampilkan password'}
+                aria-label={showPassword ? 'Sembunyikan password' : 'Tampilkan password'}
+              >
+                {showPassword ? '🙈' : '👁️'}
+              </button>
+            </div>
+            {password && password !== password.trim() && (
+              <p className="text-xs text-amber-700 mt-1">
+                ⚠️ Terdeteksi spasi di awal atau akhir password.
+              </p>
+            )}
           </div>
 
           <button

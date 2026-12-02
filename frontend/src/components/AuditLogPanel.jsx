@@ -5,6 +5,7 @@ import Pagination from './Pagination';
 
 const ACTION_LABELS = {
   LOGIN: 'Login Akun',
+  LOGIN_FAILED: 'Percobaan Login Gagal',
   LOGOUT: 'Logout Akun',
   REGISTER_CLIENT: 'Registrasi Sopir Baru',
   ADMIN_CREATE_USER: 'Buat Akun Baru',
@@ -55,8 +56,18 @@ const ROLE_BADGE_STYLES = {
   CLIENT: 'bg-sky-100 text-sky-900 border-sky-300'
 };
 
+const getDeviceIcon = (deviceInfo) => {
+  if (!deviceInfo) return '🖥️';
+  if (/\(Mobile\)|\(Tablet\)/i.test(deviceInfo)) return '📱';
+  if (/\(API\)/i.test(deviceInfo)) return '🤖';
+  return '💻';
+};
+
 const formatSummaryText = (item) => {
   const d = item.detail_perubahan || {};
+  if (item.aksi === 'LOGIN_FAILED') {
+    return `Password tidak cocok (${d.role || 'USER'})`;
+  }
   if (d.status_sebelum && d.status_sesudah) {
     const nomor = d.nomorSPK ? ` (${d.nomorSPK})` : '';
     const extra = d.catatan_admin ? ` — "${d.catatan_admin}"` : '';
@@ -283,7 +294,7 @@ const AuditLogPanel = () => {
             type="text"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="Cari nama, email, No. SPK, plat, IP..."
+            placeholder="Cari nama, email, No. SPK, perangkat, ID sesi, IP..."
             className="w-full p-2 border border-gray-300 rounded-lg text-sm bg-white"
           />
         </div>
@@ -404,6 +415,26 @@ const AuditLogPanel = () => {
               <div className="text-xs text-gray-700 bg-gray-50 rounded-lg p-2 border border-gray-100 break-words">
                 {formatSummaryText(item)}
               </div>
+              {(item.device_info || item.session_id) && (
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  {item.device_info && (
+                    <span className="inline-flex items-center gap-1 bg-slate-100 text-slate-700 border border-slate-200 px-2 py-0.5 rounded-md font-medium">
+                      <span>{getDeviceIcon(item.device_info)}</span>
+                      <span>{item.device_info}</span>
+                    </span>
+                  )}
+                  {item.session_id && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchInput(item.session_id)}
+                      className="font-mono bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded-md transition-colors"
+                      title="Filter seluruh aktivitas dari sesi perangkat ini"
+                    >
+                      SID: {item.session_id}
+                    </button>
+                  )}
+                </div>
+              )}
               <div className="flex items-center justify-between pt-1 text-[11px] text-gray-400">
                 <span className="font-mono">IP: {item.ip_address || '-'}</span>
                 <button
@@ -425,10 +456,11 @@ const AuditLogPanel = () => {
           <thead className="bg-gray-50 border-b text-xs text-gray-700">
             <tr>
               <th className="p-3 whitespace-nowrap">Waktu</th>
-              <th className="p-3">Aktor & Role</th>
+              <th className="p-3">Aktor &amp; Role</th>
               <th className="p-3">Aktivitas</th>
               <th className="p-3">Entitas</th>
               <th className="p-3">Ringkasan Perubahan</th>
+              <th className="p-3 whitespace-nowrap">Perangkat &amp; Sesi</th>
               <th className="p-3 whitespace-nowrap">IP Address</th>
               <th className="p-3 text-center">Detail</th>
             </tr>
@@ -436,13 +468,13 @@ const AuditLogPanel = () => {
           <tbody>
             {loading ? (
               <tr>
-                <td colSpan="7" className="p-6 text-center text-gray-500 animate-pulse">
+                <td colSpan="8" className="p-6 text-center text-gray-500 animate-pulse">
                   Memuat riwayat aktivitas...
                 </td>
               </tr>
             ) : items.length === 0 ? (
               <tr>
-                <td colSpan="7" className="p-6 text-center text-gray-500">
+                <td colSpan="8" className="p-6 text-center text-gray-500">
                   Tidak ada catatan aktivitas yang sesuai filter.
                 </td>
               </tr>
@@ -468,7 +500,7 @@ const AuditLogPanel = () => {
                     </div>
                   </td>
                   <td className="p-3">
-                    <div className="font-semibold text-gray-800 text-xs">
+                    <div className={`font-semibold text-xs ${item.aksi === 'LOGIN_FAILED' ? 'text-red-700' : 'text-gray-800'}`}>
                       {ACTION_LABELS[item.aksi] || item.aksi}
                     </div>
                     <div className="text-[10px] font-mono text-gray-400">{item.aksi}</div>
@@ -481,6 +513,30 @@ const AuditLogPanel = () => {
                   </td>
                   <td className="p-3 text-xs text-gray-700 max-w-xs truncate" title={formatSummaryText(item)}>
                     {formatSummaryText(item)}
+                  </td>
+                  <td className="p-3 text-xs">
+                    {item.device_info || item.session_id ? (
+                      <div className="flex flex-col gap-1 items-start">
+                        {item.device_info && (
+                          <span className="inline-flex items-center gap-1 text-[11px] text-gray-700 font-medium whitespace-nowrap">
+                            <span>{getDeviceIcon(item.device_info)}</span>
+                            <span>{item.device_info}</span>
+                          </span>
+                        )}
+                        {item.session_id && (
+                          <button
+                            type="button"
+                            onClick={() => setSearchInput(item.session_id)}
+                            className="text-[10px] font-mono bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 px-1.5 py-0.5 rounded transition-colors"
+                            title="Klik untuk memfilter aktivitas dari sesi perangkat ini"
+                          >
+                            SID: {item.session_id}
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <span className="text-gray-400">-</span>
+                    )}
                   </td>
                   <td className="p-3 text-xs font-mono text-gray-500 whitespace-nowrap">
                     {item.ip_address || '-'}
@@ -529,6 +585,8 @@ const AuditLogPanel = () => {
               <div><span className="text-gray-500">Role:</span> <strong>{selectedLog.actor?.role || '-'}</strong></div>
               <div><span className="text-gray-500">Email:</span> <strong>{selectedLog.actor?.email || '-'}</strong></div>
               <div><span className="text-gray-500">IP Address:</span> <strong className="font-mono">{selectedLog.ip_address || '-'}</strong></div>
+              <div><span className="text-gray-500">Perangkat:</span> <strong>{selectedLog.device_info || '-'}</strong></div>
+              <div><span className="text-gray-500">ID Sesi:</span> <strong className="font-mono">{selectedLog.session_id || '-'}</strong></div>
               <div><span className="text-gray-500">Entitas / ID:</span> <strong className="font-mono">{selectedLog.entitas} / {selectedLog.entitas_id}</strong></div>
               <div><span className="text-gray-500">Waktu:</span> <strong>{selectedLog.created_at ? new Date(selectedLog.created_at).toLocaleString('id-ID') : '-'}</strong></div>
             </div>

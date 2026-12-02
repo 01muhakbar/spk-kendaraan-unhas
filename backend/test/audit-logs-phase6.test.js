@@ -2,6 +2,7 @@ const { test, before, after, beforeEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const { randomUUID } = require('node:crypto');
+const bcrypt = require('bcryptjs');
 const { Sequelize } = require('sequelize');
 
 const sequelize = new Sequelize('test', 'test', 'test', { dialect: 'mysql', logging: false });
@@ -178,4 +179,88 @@ test('POST /auth/logout and POST /vehicles record best-effort audit logs when us
   assert.equal(logoutRes.status, 200);
   assert.equal(auditLogs.at(-1).aksi, 'LOGOUT');
   assert.equal(auditLogs.at(-1).user_id, vendorUser.id);
+});
+
+test('ADMIN multi-device login keeps both sessions active and records distinct session_id and device_info in audit logs', async () => {
+  const adminHash = await bcrypt.hash('AdminPass123!', 10);
+  adminUser.password_hash = adminHash;
+
+  mock.method(models.User, 'findOne', async ({ where }) => {
+    for (const u of users.values()) {
+      if (u.email === where?.email) return u;
+    }
+    return null;
+  });
+  mock.method(models.Vehicle, 'create', async (payload) => ({ id: randomUUID(), ...payload }));
+
+  const desktopUA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36';
+  const mobileUA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 Version/17.5 Mobile/15E148 Safari/604.1';
+
+  // Device 1 (Desktop) login
+  const login1 = await fetch(`${base}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'User-Agent': desktopUA },
+    body: JSON.stringify({ email: 'admin@unhas.ac.id', password: 'AdminPass123!' })
+  });
+  assert.equal(login1.status, 200);
+  const body1 = await login1.json();
+  const cookie1 = login1.headers.get('set-cookie').split(';')[0];
+  assert.ok(body1.user.session_id);
+  assert.equal(body1.user.device_info, 'Chrome • Windows (Desktop)');
+
+  // Device 2 (iPhone) login with the exact same Admin account
+  const login2 = await fetch(`${base}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'User-Agent': mobileUA },
+    body: JSON.stringify({ email: 'admin@unhas.ac.id', password: 'AdminPass123!' })
+  });
+  assert.equal(login2.status, 200);
+  const body2 = await login2.json();
+  const cookie2 = login2.headers.get('set-cookie').split(';')[0];
+  assert.ok(body2.user.session_id);
+  assert.notEqual(body2.user.session_id, body1.user.session_id);
+  assert.equal(body2.user.device_info, 'Safari • iPhone (Mobile)');
+
+  // Both sessions remain simultaneously active
+  const me1 = await (await fetch(`${base}/auth/me`, { headers: { Cookie: cookie1 } })).json();
+  const me2 = await (await fetch(`${base}/auth/me`, { headers: { Cookie: cookie2 } })).json();
+  assert.equal(me1.user.session_id, body1.user.session_id);
+  assert.equal(me2.user.session_id, body2.user.session_id);
+
+  // Actions from each device record their respective session_id and device_info
+  const veh1 = await fetch(`${base}/vehicles`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookie1 },
+    body: JSON.stringify({ nomor_polisi: 'DD 1111 AA', merek_type: 'Toyota Fortuner', jenis_kendaraan: 'SUV' })
+  });
+  assert.equal(veh1.status, 201);
+
+  const veh2 = await fetch(`${base}/vehicles`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookie2 },
+    body: JSON.stringify({ nomor_polisi: 'DD 2222 BB', merek_type: 'Toyota Innova', jenis_kendaraan: 'Minibus' })
+  });
+  assert.equal(veh2.status, 201);
+
+  // Failed password attempt logs LOGIN_FAILED with device_info
+  const failedLogin = await fetch(`${base}/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'User-Agent': mobileUA },
+    body: JSON.stringify({ email: 'admin@unhas.ac.id', password: 'WrongPassword!' })
+  });
+  assert.equal(failedLogin.status, 401);
+
+  const logsRes = await fetch(`${base}/admin/audit-logs?limit=20`, { headers: { Cookie: cookie1 } });
+  assert.equal(logsRes.status, 200);
+  const logsJson = await logsRes.json();
+
+  const desktopCreateLog = logsJson.items.find((l) => l.aksi === 'CREATE_VEHICLE' && l.detail_perubahan?.nomor_polisi === 'DD 1111 AA');
+  const mobileCreateLog = logsJson.items.find((l) => l.aksi === 'CREATE_VEHICLE' && l.detail_perubahan?.nomor_polisi === 'DD 2222 BB');
+  const failedLog = logsJson.items.find((l) => l.aksi === 'LOGIN_FAILED');
+
+  assert.equal(desktopCreateLog.session_id, body1.user.session_id);
+  assert.equal(desktopCreateLog.device_info, 'Chrome • Windows (Desktop)');
+  assert.equal(mobileCreateLog.session_id, body2.user.session_id);
+  assert.equal(mobileCreateLog.device_info, 'Safari • iPhone (Mobile)');
+  assert.equal(failedLog.device_info, 'Safari • iPhone (Mobile)');
 });

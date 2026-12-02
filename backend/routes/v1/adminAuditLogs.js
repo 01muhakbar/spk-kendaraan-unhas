@@ -28,6 +28,8 @@ const toPlainLog = (row) => {
     entitas: plain.entitas,
     entitas_id: plain.entitas_id,
     detail_perubahan: detail,
+    session_id: (detail && typeof detail === 'object' ? detail.session_id : null) || null,
+    device_info: (detail && typeof detail === 'object' ? detail.device_info : null) || null,
     ip_address: plain.ip_address || null,
     created_at: plain.created_at || plain.createdAt || null,
     actor: plain.actor
@@ -182,7 +184,7 @@ router.get('/export', async (req, res) => {
       return res.status(200).json(filtered);
     }
 
-    const headers = ['ID', 'Waktu', 'Nama Aktor', 'Email', 'Role', 'Aksi', 'Entitas', 'ID Entitas', 'IP Address', 'Detail Perubahan'];
+    const headers = ['ID', 'Waktu', 'Nama Aktor', 'Email', 'Role', 'Aksi', 'Entitas', 'ID Entitas', 'ID Sesi', 'Perangkat', 'IP Address', 'Detail Perubahan'];
     const csvLines = [
       headers.map(sanitizeCsvCell).join(','),
       ...filtered.map((item) => [
@@ -194,6 +196,8 @@ router.get('/export', async (req, res) => {
         item.aksi,
         item.entitas,
         item.entitas_id,
+        item.session_id || '-',
+        item.device_info || '-',
         item.ip_address || '-',
         item.detail_perubahan ? JSON.stringify(item.detail_perubahan) : ''
       ].map(sanitizeCsvCell).join(','))

@@ -1,5 +1,7 @@
+const { randomUUID } = require('node:crypto');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const { parseDeviceInfo, runWithAuditContext } = require('../services/auditLogger');
 
 const COOKIE_NAME = 'access_token';
 
@@ -22,13 +24,19 @@ const getCookieOptions = () => {
   };
 };
 
-const signAccessToken = (user) => {
+const generateSessionId = () => randomUUID().replace(/-/g, '').slice(0, 12);
+
+const signAccessToken = (user, sessionMeta = {}) => {
+  const sessionId = sessionMeta.sessionId || generateSessionId();
+  const deviceInfo = sessionMeta.deviceInfo || null;
   return jwt.sign(
     {
       sub: user.id,
       role: user.role,
       bengkel_id: user.bengkel_id || null,
-      kendaraan_id: user.kendaraan_id || null
+      kendaraan_id: user.kendaraan_id || null,
+      sid: sessionId,
+      ...(deviceInfo ? { dev: deviceInfo } : {})
     },
     getJwtSecret(),
     { expiresIn: '60m' }
@@ -76,8 +84,12 @@ const authenticate = async (req, res, next) => {
       return res.status(403).json({ message: 'Akun dinonaktifkan.', error: 'Akun dinonaktifkan.' });
     }
 
+    const sessionId = payload.sid || null;
+    const deviceInfo = payload.dev || parseDeviceInfo(req.headers?.['user-agent']);
+
     req.user = user;
-    next();
+    req.authSession = { sessionId, deviceInfo };
+    return runWithAuditContext({ sessionId, deviceInfo }, () => next());
   } catch (err) {
     console.error('Auth middleware error:', err.message);
     return res.status(500).json({ message: 'Gagal memverifikasi sesi autentikasi.', error: 'Gagal memverifikasi sesi autentikasi.' });
@@ -110,6 +122,7 @@ const tryVerifyRequestToken = (req) => {
 module.exports = {
   COOKIE_NAME,
   getCookieOptions,
+  generateSessionId,
   signAccessToken,
   tryVerifyRequestToken,
   authenticate,

@@ -10,11 +10,12 @@ const sequelize = require('../../config/database');
 const {
   COOKIE_NAME,
   getCookieOptions,
+  generateSessionId,
   signAccessToken,
   tryVerifyRequestToken,
   authenticate
 } = require('../../middleware/auth');
-const { getClientIp, logAudit, logAuditSafe } = require('../../services/auditLogger');
+const { getClientIp, parseDeviceInfo, logAudit, logAuditSafe } = require('../../services/auditLogger');
 
 const BCRYPT_ROUNDS = 10;
 
@@ -93,6 +94,7 @@ router.post('/register', async (req, res) => {
           nomor_polisi_daftar: nomorPolisiNormalized
         },
         ipAddress: getClientIp(req),
+        deviceInfo: parseDeviceInfo(req.headers['user-agent']),
         transaction
       });
 
@@ -130,12 +132,26 @@ router.post('/login', async (req, res) => {
       ]
     });
 
+    const deviceInfo = parseDeviceInfo(req.headers['user-agent']);
+    const clientIp = getClientIp(req);
+
     if (!user) {
       return res.status(401).json({ message: 'Email atau password salah.', error: 'Email atau password salah.' });
     }
 
-    const passwordValid = await bcrypt.compare(parsed.data.password, user.password_hash);
+    const passwordValid = user.password_hash
+      ? await bcrypt.compare(parsed.data.password, String(user.password_hash).trim())
+      : false;
     if (!passwordValid) {
+      await logAuditSafe({
+        userId: user.id,
+        aksi: 'LOGIN_FAILED',
+        entitas: 'USER',
+        entitasId: user.id,
+        detailPerubahan: { role: user.role, reason: 'INVALID_PASSWORD' },
+        ipAddress: clientIp,
+        deviceInfo
+      });
       return res.status(401).json({ message: 'Email atau password salah.', error: 'Email atau password salah.' });
     }
 
@@ -147,21 +163,28 @@ router.post('/login', async (req, res) => {
       return res.status(403).json({ message: 'Akun dinonaktifkan', error: 'Akun dinonaktifkan' });
     }
 
-    const token = signAccessToken(user);
+    const sessionId = generateSessionId();
+    const token = signAccessToken(user, { sessionId, deviceInfo });
     res.cookie(COOKIE_NAME, token, getCookieOptions());
 
-    await logAudit({
+    await logAuditSafe({
       userId: user.id,
       aksi: 'LOGIN',
       entitas: 'USER',
       entitasId: user.id,
       detailPerubahan: { role: user.role },
-      ipAddress: getClientIp(req)
+      ipAddress: clientIp,
+      sessionId,
+      deviceInfo
     });
 
     return res.json({
       message: 'Login berhasil.',
-      user: sanitizeUser(user)
+      user: {
+        ...sanitizeUser(user),
+        session_id: sessionId,
+        device_info: deviceInfo
+      }
     });
   } catch (error) {
     console.error('Login error:', error.message);
@@ -179,7 +202,9 @@ router.post('/logout', async (req, res) => {
       entitas: 'USER',
       entitasId: tokenPayload.sub,
       detailPerubahan: { role: tokenPayload.role || null },
-      ipAddress: getClientIp(req)
+      ipAddress: getClientIp(req),
+      sessionId: tokenPayload.sid || null,
+      deviceInfo: tokenPayload.dev || parseDeviceInfo(req.headers['user-agent'])
     });
   }
   const cookieOpts = getCookieOptions();
@@ -200,7 +225,13 @@ router.get('/me', authenticate, async (req, res) => {
     if (!user) {
       return res.status(404).json({ message: 'Akun tidak ditemukan.', error: 'Akun tidak ditemukan.' });
     }
-    return res.json({ user: sanitizeUser(user) });
+    return res.json({
+      user: {
+        ...sanitizeUser(user),
+        session_id: req.authSession?.sessionId || null,
+        device_info: req.authSession?.deviceInfo || null
+      }
+    });
   } catch (error) {
     return res.status(500).json({ message: 'Gagal memuat profil pengguna.', error: 'Gagal memuat profil pengguna.' });
   }
