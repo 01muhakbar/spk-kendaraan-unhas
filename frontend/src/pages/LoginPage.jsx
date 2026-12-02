@@ -22,7 +22,13 @@ const LoginPage = () => {
     setError('');
     setSubmitting(true);
     try {
-      await login(email.trim(), password);
+      const formData = new FormData(e.currentTarget);
+      const rawEmail = String(formData.get('email') ?? email).trim();
+      const rawPassword = String(formData.get('password') ?? password);
+      if (rawEmail && rawEmail !== email) setEmail(rawEmail);
+      if (rawPassword && rawPassword !== password) setPassword(rawPassword);
+
+      await login(rawEmail, rawPassword);
       const dest = location.state?.from?.pathname || '/';
       navigate(dest, { replace: true });
     } catch (err) {
@@ -57,13 +63,15 @@ const LoginPage = () => {
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} autoComplete="on" className="space-y-4">
           <div>
-            <label className="block text-sm font-semibold text-gray-700 mb-1">Email</label>
+            <label htmlFor="login-email" className="block text-sm font-semibold text-gray-700 mb-1">Email</label>
             <input
+              id="login-email"
+              name="email"
               type="email"
               required
-              autoComplete="email"
+              autoComplete="username"
               autoCapitalize="none"
               autoCorrect="off"
               spellCheck={false}
@@ -75,9 +83,11 @@ const LoginPage = () => {
           </div>
 
           <div>
-            <label className="block text-sm font-semibold text-gray-700 mb-1">Password</label>
+            <label htmlFor="login-password" className="block text-sm font-semibold text-gray-700 mb-1">Password</label>
             <div className="relative">
               <input
+                id="login-password"
+                name="password"
                 type={showPassword ? 'text' : 'password'}
                 required
                 autoComplete="current-password"
