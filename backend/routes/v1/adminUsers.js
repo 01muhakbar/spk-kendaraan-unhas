@@ -6,6 +6,7 @@ const router = express.Router();
 const User = require('../../models/User');
 const VendorMaster = require('../../models/VendorMaster');
 const Vehicle = require('../../models/Vehicle');
+const SPK = require('../../models/SPK');
 const sequelize = require('../../config/database');
 const { authenticate, authorizeRoles } = require('../../middleware/auth');
 const { getClientIp, logAudit } = require('../../services/auditLogger');
@@ -29,26 +30,80 @@ const sanitizeUser = (user) => ({
   updated_at: user.updated_at
 });
 
-const adminCreateUserSchema = z.object({
+const optionalNipNikSchema = z.preprocess(
+  (val) => (typeof val === 'string' && val.trim() === '' ? null : val),
+  z.string().trim().min(5, 'NIP/NIK minimal 5 karakter jika diisi').max(30).optional().nullable()
+);
+
+const optionalUuidSchema = (fieldLabel) => z.preprocess(
+  (val) => (typeof val === 'string' && val.trim() === '' ? null : val),
+  z.string().uuid(`${fieldLabel} harus berupa UUID valid`).optional().nullable()
+);
+
+const baseUserFields = {
   nama_lengkap: z.string().trim().min(2, 'Nama lengkap minimal 2 karakter').max(100),
   email: z.string().trim().email('Format email tidak valid').max(100),
   no_hp: z.string().trim().min(8, 'Nomor HP minimal 8 digit').max(20),
-  nip_nik: z.string().trim().max(30).optional().nullable(),
-  password: z.string().min(8, 'Password minimal 8 karakter').max(100),
+  nip_nik: optionalNipNikSchema,
   role: z.enum(['ADMIN', 'VENDOR', 'CLIENT']),
-  bengkel_id: z.string().uuid('bengkel_id harus berupa UUID valid').optional().nullable(),
-  kendaraan_id: z.string().uuid('kendaraan_id harus berupa UUID valid').optional().nullable()
+  bengkel_id: optionalUuidSchema('bengkel_id'),
+  kendaraan_id: optionalUuidSchema('kendaraan_id'),
+  sync_vehicle_driver: z.boolean().optional()
+};
+
+const adminCreateUserSchema = z.object({
+  ...baseUserFields,
+  password: z.string().min(8, 'Password minimal 8 karakter').max(100)
 });
+
+const updateUserSchema = z.object(baseUserFields);
 
 const updateStatusSchema = z.object({
   status_akun: z.enum(['PENDING', 'ACTIVE', 'SUSPENDED']),
-  kendaraan_id: z.string().uuid('kendaraan_id harus berupa UUID valid').optional().nullable(),
-  bengkel_id: z.string().uuid('bengkel_id harus berupa UUID valid').optional().nullable()
+  kendaraan_id: optionalUuidSchema('kendaraan_id'),
+  bengkel_id: optionalUuidSchema('bengkel_id'),
+  sync_vehicle_driver: z.boolean().optional()
 });
 
 const resetPasswordSchema = z.object({
   password: z.string().min(8, 'Password baru minimal 8 karakter').max(100)
 });
+
+async function resolveLinkedEntities({ role, bengkel_id, kendaraan_id }) {
+  if (role === 'VENDOR' && !bengkel_id) {
+    return { status: 400, message: 'Akun VENDOR wajib memilih bengkel_id.' };
+  }
+
+  let vendor = null;
+  if (bengkel_id) {
+    vendor = await VendorMaster.findByPk(bengkel_id);
+    if (!vendor) {
+      return { status: 404, message: 'Bengkel tidak ditemukan di Master Bengkel.' };
+    }
+  }
+
+  let vehicle = null;
+  if (kendaraan_id) {
+    vehicle = await Vehicle.findByPk(kendaraan_id);
+    if (!vehicle) {
+      return { status: 404, message: 'Kendaraan tidak ditemukan di Master Kendaraan.' };
+    }
+  }
+
+  return { vendor, vehicle };
+}
+
+async function syncVehicleDriverIfRequested({ syncDriver, role, vehicle, driverName, transaction }) {
+  if (
+    syncDriver === true &&
+    role === 'CLIENT' &&
+    vehicle &&
+    driverName &&
+    typeof vehicle.update === 'function'
+  ) {
+    await vehicle.update({ nama_sopir: driverName }, { transaction });
+  }
+}
 
 // Semua endpoint di bawah ini eksklusif untuk ADMIN
 router.use(authenticate, authorizeRoles('ADMIN'));
@@ -89,25 +144,12 @@ router.post('/', async (req, res) => {
       return res.status(400).json({ message: firstError, error: firstError, details: parsed.error.issues });
     }
 
-    const { nama_lengkap, no_hp, nip_nik, password, role, bengkel_id, kendaraan_id } = parsed.data;
+    const { nama_lengkap, no_hp, nip_nik, password, role, bengkel_id, kendaraan_id, sync_vehicle_driver } = parsed.data;
     const emailNormalized = parsed.data.email.toLowerCase();
 
-    if (role === 'VENDOR' && !bengkel_id) {
-      return res.status(400).json({ message: 'Akun VENDOR wajib memilih bengkel_id.', error: 'Akun VENDOR wajib memilih bengkel_id.' });
-    }
-
-    if (bengkel_id) {
-      const vendor = await VendorMaster.findByPk(bengkel_id);
-      if (!vendor) {
-        return res.status(404).json({ message: 'Bengkel tidak ditemukan di Master Bengkel.', error: 'Bengkel tidak ditemukan di Master Bengkel.' });
-      }
-    }
-
-    if (kendaraan_id) {
-      const vehicle = await Vehicle.findByPk(kendaraan_id);
-      if (!vehicle) {
-        return res.status(404).json({ message: 'Kendaraan tidak ditemukan di Master Kendaraan.', error: 'Kendaraan tidak ditemukan di Master Kendaraan.' });
-      }
+    const entityResult = await resolveLinkedEntities({ role, bengkel_id, kendaraan_id });
+    if (entityResult.status) {
+      return res.status(entityResult.status).json({ message: entityResult.message, error: entityResult.message });
     }
 
     const existing = await User.findOne({ where: { email: emailNormalized } });
@@ -130,6 +172,14 @@ router.post('/', async (req, res) => {
         kendaraan_id: role === 'CLIENT' ? (kendaraan_id || null) : null
       }, { transaction });
 
+      await syncVehicleDriverIfRequested({
+        syncDriver: sync_vehicle_driver,
+        role,
+        vehicle: entityResult.vehicle,
+        driverName: nama_lengkap,
+        transaction
+      });
+
       await logAudit({
         userId: req.user.id,
         aksi: 'ADMIN_CREATE_USER',
@@ -139,7 +189,8 @@ router.post('/', async (req, res) => {
           role: user.role,
           status_akun: user.status_akun,
           bengkel_id: user.bengkel_id,
-          kendaraan_id: user.kendaraan_id
+          kendaraan_id: user.kendaraan_id,
+          sync_vehicle_driver: Boolean(sync_vehicle_driver)
         },
         ipAddress: getClientIp(req),
         transaction
@@ -157,6 +208,97 @@ router.post('/', async (req, res) => {
       return res.status(409).json({ message: 'Email sudah terdaftar.', error: 'Email sudah terdaftar.' });
     }
     return res.status(500).json({ message: 'Gagal membuat akun pengguna.', error: error.message });
+  }
+});
+
+// PUT /api/v1/admin/users/:id — Perbarui profil, role, & pengikatan kendaraan/bengkel pengguna
+router.put('/:id', async (req, res) => {
+  try {
+    const parsed = updateUserSchema.safeParse(req.body);
+    if (!parsed.success) {
+      const firstError = parsed.error.issues[0]?.message || 'Data pengguna tidak valid.';
+      return res.status(400).json({ message: firstError, error: firstError, details: parsed.error.issues });
+    }
+
+    const targetUser = await User.findByPk(req.params.id);
+    if (!targetUser) {
+      return res.status(404).json({ message: 'Pengguna tidak ditemukan.', error: 'Pengguna tidak ditemukan.' });
+    }
+
+    const { nama_lengkap, no_hp, nip_nik, role, bengkel_id, kendaraan_id, sync_vehicle_driver } = parsed.data;
+    const emailNormalized = parsed.data.email.toLowerCase();
+
+    if (targetUser.id === req.user.id && role !== 'ADMIN') {
+      return res.status(400).json({ message: 'Admin tidak dapat mengubah role akunnya sendiri.', error: 'Admin tidak dapat mengubah role akunnya sendiri.' });
+    }
+
+    const entityResult = await resolveLinkedEntities({ role, bengkel_id, kendaraan_id });
+    if (entityResult.status) {
+      return res.status(entityResult.status).json({ message: entityResult.message, error: entityResult.message });
+    }
+
+    const existing = await User.findOne({ where: { email: emailNormalized } });
+    if (existing && existing.id !== targetUser.id) {
+      return res.status(409).json({ message: 'Email sudah digunakan oleh akun lain.', error: 'Email sudah digunakan oleh akun lain.' });
+    }
+
+    const beforeSnapshot = {
+      nama_lengkap: targetUser.nama_lengkap,
+      email: targetUser.email,
+      role: targetUser.role,
+      bengkel_id: targetUser.bengkel_id,
+      kendaraan_id: targetUser.kendaraan_id
+    };
+
+    await sequelize.transaction(async (transaction) => {
+      await targetUser.update({
+        nama_lengkap,
+        email: emailNormalized,
+        no_hp,
+        nip_nik: nip_nik || null,
+        role,
+        bengkel_id: role === 'VENDOR' ? (bengkel_id || null) : null,
+        kendaraan_id: role === 'CLIENT' ? (kendaraan_id || null) : null
+      }, { transaction });
+
+      await syncVehicleDriverIfRequested({
+        syncDriver: sync_vehicle_driver,
+        role,
+        vehicle: entityResult.vehicle,
+        driverName: nama_lengkap,
+        transaction
+      });
+
+      await logAudit({
+        userId: req.user.id,
+        aksi: 'ADMIN_UPDATE_USER',
+        entitas: 'USER',
+        entitasId: targetUser.id,
+        detailPerubahan: {
+          sebelum: beforeSnapshot,
+          sesudah: {
+            nama_lengkap: targetUser.nama_lengkap,
+            email: targetUser.email,
+            role: targetUser.role,
+            bengkel_id: targetUser.bengkel_id,
+            kendaraan_id: targetUser.kendaraan_id,
+            sync_vehicle_driver: Boolean(sync_vehicle_driver)
+          }
+        },
+        ipAddress: getClientIp(req),
+        transaction
+      });
+    });
+
+    return res.json({
+      message: 'Data akun pengguna berhasil diperbarui.',
+      user: sanitizeUser(targetUser)
+    });
+  } catch (error) {
+    if (error.name === 'SequelizeUniqueConstraintError') {
+      return res.status(409).json({ message: 'Email sudah digunakan oleh akun lain.', error: 'Email sudah digunakan oleh akun lain.' });
+    }
+    return res.status(500).json({ message: 'Gagal memperbarui data pengguna.', error: error.message });
   }
 });
 
@@ -201,6 +343,18 @@ router.patch('/:id/status', async (req, res) => {
       if (Object.hasOwn(parsed.data, 'bengkel_id')) updates.bengkel_id = parsed.data.bengkel_id;
 
       await targetUser.update(updates, { transaction });
+
+      const effectiveVehicleId = updates.kendaraan_id !== undefined ? updates.kendaraan_id : targetUser.kendaraan_id;
+      const vehicleForSync = parsed.data.sync_vehicle_driver && effectiveVehicleId
+        ? await Vehicle.findByPk(effectiveVehicleId, { transaction })
+        : null;
+      await syncVehicleDriverIfRequested({
+        syncDriver: parsed.data.sync_vehicle_driver,
+        role: targetUser.role,
+        vehicle: vehicleForSync,
+        driverName: targetUser.nama_lengkap,
+        transaction
+      });
 
       await logAudit({
         userId: req.user.id,
@@ -259,6 +413,51 @@ router.patch('/:id/reset-password', async (req, res) => {
     return res.json({ message: 'Password pengguna berhasil direset.' });
   } catch (error) {
     return res.status(500).json({ message: 'Gagal mereset password pengguna.', error: error.message });
+  }
+});
+
+// DELETE /api/v1/admin/users/:id — Hapus akun yang belum memiliki riwayat SPK
+router.delete('/:id', async (req, res) => {
+  try {
+    const targetUser = await User.findByPk(req.params.id);
+    if (!targetUser) {
+      return res.status(404).json({ message: 'Pengguna tidak ditemukan.', error: 'Pengguna tidak ditemukan.' });
+    }
+
+    if (targetUser.id === req.user.id) {
+      return res.status(400).json({ message: 'Admin tidak dapat menghapus akunnya sendiri.', error: 'Admin tidak dapat menghapus akunnya sendiri.' });
+    }
+
+    const spkCount = typeof SPK.count === 'function'
+      ? await SPK.count({ where: { created_by: targetUser.id }, paranoid: false })
+      : 0;
+    if (spkCount > 0) {
+      return res.status(409).json({
+        message: 'Akun sudah memiliki riwayat SPK dan tidak dapat dihapus. Gunakan tombol Nonaktifkan (SUSPENDED).',
+        error: 'Akun sudah memiliki riwayat SPK.'
+      });
+    }
+
+    await sequelize.transaction(async (transaction) => {
+      await targetUser.destroy({ transaction });
+      await logAudit({
+        userId: req.user.id,
+        aksi: 'ADMIN_DELETE_USER',
+        entitas: 'USER',
+        entitasId: targetUser.id,
+        detailPerubahan: {
+          nama_lengkap: targetUser.nama_lengkap,
+          email: targetUser.email,
+          role: targetUser.role
+        },
+        ipAddress: getClientIp(req),
+        transaction
+      });
+    });
+
+    return res.json({ message: 'Akun pengguna berhasil dihapus.' });
+  } catch (error) {
+    return res.status(500).json({ message: 'Gagal menghapus akun pengguna.', error: error.message });
   }
 });
 

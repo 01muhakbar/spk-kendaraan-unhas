@@ -9,6 +9,8 @@ const ACTION_LABELS = {
   LOGOUT: 'Logout Akun',
   REGISTER_CLIENT: 'Registrasi Sopir Baru',
   ADMIN_CREATE_USER: 'Buat Akun Baru',
+  ADMIN_UPDATE_USER: 'Edit Data Akun',
+  ADMIN_DELETE_USER: 'Hapus Akun',
   UPDATE_USER_STATUS: 'Ubah Status Akun',
   ADMIN_RESET_PASSWORD: 'Reset Password Akun',
   CREATE_SPK: 'Pengajuan SPK Baru',

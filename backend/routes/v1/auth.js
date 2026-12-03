@@ -34,11 +34,16 @@ const sanitizeUser = (user) => ({
   kendaraan: user.kendaraan || undefined
 });
 
+const optionalNipNikSchema = z.preprocess(
+  (val) => (typeof val === 'string' && val.trim() === '' ? null : val),
+  z.string().trim().min(5, 'NIP/NIK minimal 5 karakter jika diisi').max(30).optional().nullable()
+);
+
 const registerSchema = z.object({
   nama_lengkap: z.string().trim().min(2, 'Nama lengkap minimal 2 karakter').max(100),
   email: z.string().trim().email('Format email tidak valid').max(100),
   no_hp: z.string().trim().min(8, 'Nomor WhatsApp/HP minimal 8 digit').max(20),
-  nip_nik: z.string().trim().min(5, 'NIP/NIK wajib diisi').max(30),
+  nip_nik: optionalNipNikSchema,
   nomor_polisi: z.string().trim().min(3, 'Nomor Polisi kendaraan wajib diisi').max(30),
   password: z.string().min(8, 'Password minimal 8 karakter').max(100)
 });
@@ -74,7 +79,7 @@ router.post('/register', async (req, res) => {
         nama_lengkap: parsed.data.nama_lengkap,
         email: emailNormalized,
         no_hp: parsed.data.no_hp,
-        nip_nik: parsed.data.nip_nik,
+        nip_nik: parsed.data.nip_nik || null,
         nomor_polisi_daftar: nomorPolisiNormalized,
         password_hash: passwordHash,
         role: 'CLIENT',

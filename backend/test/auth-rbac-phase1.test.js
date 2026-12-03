@@ -29,6 +29,9 @@ const makeUserRecord = (raw) => {
       Object.assign(record, values, { updated_at: new Date() });
       usersStore.set(record.id, record);
       return record;
+    },
+    async destroy() {
+      usersStore.delete(record.id);
     }
   });
 };
@@ -53,7 +56,18 @@ beforeEach(async () => {
   vendorsStore = new Map();
 
   const vehicleId = randomUUID();
-  vehiclesStore.set(vehicleId, { id: vehicleId, nomor_polisi: 'DD 1234 AH', merek_type: 'Toyota Innova' });
+  const vehicleRecord = {
+    id: vehicleId,
+    nomor_polisi: 'DD 1234 AH',
+    merek_type: 'Toyota Innova',
+    nama_sopir: 'Sopir Awal',
+    async update(values) {
+      Object.assign(vehicleRecord, values);
+      vehiclesStore.set(vehicleId, vehicleRecord);
+      return vehicleRecord;
+    }
+  };
+  vehiclesStore.set(vehicleId, vehicleRecord);
 
   const vendorId = randomUUID();
   vendorsStore.set(vendorId, { id: vendorId, nama_bengkel: 'PT Inovasi Benua Maritim' });
@@ -135,6 +149,8 @@ beforeEach(async () => {
     usersStore.set(id, row);
     return makeUserRecord(row);
   });
+
+  mock.method(models.SPK, 'count', async () => 0);
 
   mock.method(models.AuditLog, 'create', async (payload) => {
     const entry = { id: auditLogsStore.length + 1, ...payload, created_at: new Date() };
@@ -319,4 +335,106 @@ test('Admin login sets HttpOnly Secure SameSite=Strict cookie and enables admin 
   // Existing token is immediately rejected once user is SUSPENDED
   const meAfterSuspend = await requestJson('/auth/me', { cookie: driverCookie });
   assert.equal(meAfterSuspend.status, 403);
+});
+
+test('POST /auth/register treats NIP/NIK as optional and validates length only when provided', async () => {
+  const emptyNipRes = await requestJson('/auth/register', {
+    method: 'POST',
+    body: {
+      nama_lengkap: 'Sopir Tanpa NIP',
+      email: 'tanpa.nip@unhas.ac.id',
+      no_hp: '081234567890',
+      nip_nik: '',
+      nomor_polisi: 'DD 1234 AH',
+      password: 'DriverPass123!'
+    }
+  });
+  assert.equal(emptyNipRes.status, 201);
+  assert.equal(emptyNipRes.body.user.nip_nik, null);
+  assert.equal(emptyNipRes.body.user.role, 'CLIENT');
+  assert.equal(emptyNipRes.body.user.status_akun, 'PENDING');
+
+  const shortNipRes = await requestJson('/auth/register', {
+    method: 'POST',
+    body: {
+      nama_lengkap: 'Sopir NIP Pendek',
+      email: 'pendek.nip@unhas.ac.id',
+      no_hp: '081234567891',
+      nip_nik: '123',
+      nomor_polisi: 'DD 1234 AH',
+      password: 'DriverPass123!'
+    }
+  });
+  assert.equal(shortNipRes.status, 400);
+});
+
+test('Admin can create, edit, sync vehicle driver, and delete CLIENT (Sopir) accounts safely', async () => {
+  const loginRes = await requestJson('/auth/login', {
+    method: 'POST',
+    body: { email: 'admin@unhas.ac.id', password: 'AdminPass123!' }
+  });
+  assert.equal(loginRes.status, 200);
+  const adminCookie = extractAccessCookie(loginRes.setCookie);
+  const vehicleId = [...vehiclesStore.keys()][0];
+
+  // Create ACTIVE CLIENT directly without NIP/NIK and sync Master Kendaraan nama_sopir
+  const createClientRes = await requestJson('/admin/users', {
+    method: 'POST',
+    cookie: adminCookie,
+    body: {
+      nama_lengkap: 'Hasriyadi',
+      email: 'hasriyadi@unhas.ac.id',
+      no_hp: '081355556666',
+      nip_nik: '',
+      password: 'SopirBaru123!',
+      role: 'CLIENT',
+      kendaraan_id: vehicleId,
+      sync_vehicle_driver: true
+    }
+  });
+  assert.equal(createClientRes.status, 201);
+  assert.equal(createClientRes.body.user.role, 'CLIENT');
+  assert.equal(createClientRes.body.user.status_akun, 'ACTIVE');
+  assert.equal(createClientRes.body.user.nip_nik, null);
+  assert.equal(createClientRes.body.user.kendaraan_id, vehicleId);
+  assert.equal(vehiclesStore.get(vehicleId).nama_sopir, 'Hasriyadi');
+
+  const clientId = createClientRes.body.user.id;
+
+  // Edit CLIENT profile and unbind vehicle
+  const editRes = await requestJson(`/admin/users/${clientId}`, {
+    method: 'PUT',
+    cookie: adminCookie,
+    body: {
+      nama_lengkap: 'Hasriyadi Baru',
+      email: 'hasriyadi.baru@unhas.ac.id',
+      no_hp: '081377778888',
+      nip_nik: '198802022015011001',
+      role: 'CLIENT',
+      kendaraan_id: null
+    }
+  });
+  assert.equal(editRes.status, 200);
+  assert.equal(editRes.body.user.nama_lengkap, 'Hasriyadi Baru');
+  assert.equal(editRes.body.user.nip_nik, '198802022015011001');
+  assert.equal(editRes.body.user.kendaraan_id, null);
+  assert.ok(auditLogsStore.some((log) => log.aksi === 'ADMIN_UPDATE_USER' && log.entitas_id === clientId));
+
+  // Prevent delete when user already has SPK history
+  mock.method(models.SPK, 'count', async () => 2);
+  const blockedDeleteRes = await requestJson(`/admin/users/${clientId}`, {
+    method: 'DELETE',
+    cookie: adminCookie
+  });
+  assert.equal(blockedDeleteRes.status, 409);
+
+  // Allow delete when user has 0 SPKs
+  mock.method(models.SPK, 'count', async () => 0);
+  const deleteRes = await requestJson(`/admin/users/${clientId}`, {
+    method: 'DELETE',
+    cookie: adminCookie
+  });
+  assert.equal(deleteRes.status, 200);
+  assert.equal(usersStore.has(clientId), false);
+  assert.ok(auditLogsStore.some((log) => log.aksi === 'ADMIN_DELETE_USER' && log.entitas_id === clientId));
 });

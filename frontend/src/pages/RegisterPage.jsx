@@ -41,7 +41,7 @@ const RegisterPage = () => {
         nama_lengkap: form.nama_lengkap.trim(),
         email: form.email.trim(),
         no_hp: form.no_hp.trim(),
-        nip_nik: form.nip_nik.trim(),
+        nip_nik: form.nip_nik.trim() || null,
         nomor_polisi: form.nomor_polisi.trim().toUpperCase(),
         password: form.password
       });
@@ -98,12 +98,13 @@ const RegisterPage = () => {
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} autoComplete="off" className="space-y-4">
           <div>
             <label className="block text-sm font-semibold text-gray-700 mb-1">Nama Lengkap *</label>
             <input
               type="text"
               required
+              autoComplete="name"
               value={form.nama_lengkap}
               onChange={(e) => setForm({ ...form, nama_lengkap: e.target.value })}
               placeholder="Contoh: Budi Santoso"
@@ -117,6 +118,7 @@ const RegisterPage = () => {
               <input
                 type="email"
                 required
+                autoComplete="off"
                 value={form.email}
                 onChange={(e) => setForm({ ...form, email: e.target.value })}
                 placeholder="budi@unhas.ac.id"
@@ -128,6 +130,7 @@ const RegisterPage = () => {
               <input
                 type="text"
                 required
+                autoComplete="tel"
                 value={form.no_hp}
                 onChange={(e) => setForm({ ...form, no_hp: e.target.value })}
                 placeholder="0812xxxxxxxx"
@@ -138,13 +141,15 @@ const RegisterPage = () => {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-1">NIP / NIK *</label>
+              <label className="block text-sm font-semibold text-gray-700 mb-1">
+                NIP / NIK <span className="text-xs font-normal text-gray-400">(Opsional)</span>
+              </label>
               <input
                 type="text"
-                required
+                autoComplete="off"
                 value={form.nip_nik}
                 onChange={(e) => setForm({ ...form, nip_nik: e.target.value })}
-                placeholder="Nomor identitas resmi"
+                placeholder="Opsional — isi jika ada"
                 className={inputClass}
               />
             </div>
@@ -153,6 +158,7 @@ const RegisterPage = () => {
               <input
                 type="text"
                 required
+                autoComplete="off"
                 value={form.nomor_polisi}
                 onChange={(e) => setForm({ ...form, nomor_polisi: e.target.value.toUpperCase() })}
                 placeholder="DD 1234 AH"
@@ -168,6 +174,7 @@ const RegisterPage = () => {
                 type="password"
                 required
                 minLength={8}
+                autoComplete="new-password"
                 value={form.password}
                 onChange={(e) => setForm({ ...form, password: e.target.value })}
                 className={inputClass}
@@ -179,6 +186,7 @@ const RegisterPage = () => {
                 type="password"
                 required
                 minLength={8}
+                autoComplete="new-password"
                 value={form.confirmPassword}
                 onChange={(e) => setForm({ ...form, confirmPassword: e.target.value })}
                 className={inputClass}

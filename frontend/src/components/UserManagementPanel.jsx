@@ -1,5 +1,6 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import axios from 'axios';
+import Select from 'react-select';
 import { API } from '../context/AuthContext';
 
 const STATUS_BADGE = {
@@ -8,29 +9,122 @@ const STATUS_BADGE = {
   SUSPENDED: 'bg-red-100 text-red-800 border-red-300'
 };
 
+const ROLE_BADGE = {
+  ADMIN: 'bg-purple-50 text-purple-700 border-purple-200',
+  VENDOR: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+  CLIENT: 'bg-sky-50 text-sky-700 border-sky-200'
+};
+
+const INITIAL_USER_FORM = {
+  nama_lengkap: '',
+  email: '',
+  no_hp: '',
+  nip_nik: '',
+  password: '',
+  role: 'CLIENT',
+  bengkel_id: '',
+  kendaraan_id: '',
+  sync_vehicle_driver: false
+};
+
+const VehicleBinderField = ({
+  vehicles,
+  users,
+  excludeUserId = null,
+  selectedVehicleId,
+  onChangeVehicleId,
+  syncDriver,
+  onChangeSyncDriver,
+  label = 'Ikat ke Kendaraan Dinas (Opsional)'
+}) => {
+  const options = useMemo(
+    () =>
+      vehicles.map((v) => ({
+        value: String(v.id),
+        label: `${(v.nomor_polisi || '').toUpperCase()} — ${v.merek_type || '-'} (Sopir Master: ${v.nama_sopir || '-'})`
+      })),
+    [vehicles]
+  );
+
+  const selectedVehicle = useMemo(
+    () => vehicles.find((v) => String(v.id) === String(selectedVehicleId)) || null,
+    [vehicles, selectedVehicleId]
+  );
+
+  const otherDriversOnVehicle = useMemo(() => {
+    if (!selectedVehicleId) return [];
+    return users.filter(
+      (u) =>
+        u.role === 'CLIENT' &&
+        String(u.kendaraan_id || '') === String(selectedVehicleId) &&
+        (!excludeUserId || String(u.id) !== String(excludeUserId))
+    );
+  }, [users, selectedVehicleId, excludeUserId]);
+
+  return (
+    <div className="space-y-2">
+      <div>
+        <label className="block text-xs font-semibold text-gray-600 mb-1">{label}</label>
+        <Select
+          options={options}
+          value={options.find((opt) => opt.value === String(selectedVehicleId || '')) || null}
+          onChange={(opt) => onChangeVehicleId(opt ? opt.value : '')}
+          placeholder="-- Cari No. Polisi / Merek / Sopir --"
+          isClearable
+          menuPortalTarget={document.body}
+          styles={{
+            control: (base) => ({ ...base, minHeight: '38px', fontSize: '0.875rem', borderColor: '#d1d5db' }),
+            menuPortal: (base) => ({ ...base, zIndex: 9999 })
+          }}
+        />
+      </div>
+
+      {selectedVehicle && (
+        <div className="bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 text-xs text-blue-800 space-y-1">
+          <p>
+            Pengguna di Master Kendaraan: <strong>{selectedVehicle.nama_sopir || 'Belum diisi'}</strong>
+          </p>
+          {otherDriversOnVehicle.length > 0 && (
+            <p className="text-amber-800">
+              Catatan: Akun sopir lain yang terikat ke unit ini:{' '}
+              <strong>{otherDriversOnVehicle.map((d) => `${d.nama_lengkap} (${d.status_akun})`).join(', ')}</strong>
+            </p>
+          )}
+          <label className="inline-flex items-center gap-2 pt-0.5 cursor-pointer text-gray-700 font-medium">
+            <input
+              type="checkbox"
+              checked={Boolean(syncDriver)}
+              onChange={(e) => onChangeSyncDriver(e.target.checked)}
+              className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+            />
+            <span>Perbarui juga nama sopir pada Master Kendaraan</span>
+          </label>
+        </div>
+      )}
+    </div>
+  );
+};
+
 const UserManagementPanel = () => {
   const [users, setUsers] = useState([]);
   const [vendors, setVendors] = useState([]);
   const [vehicles, setVehicles] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
   const [filterRole, setFilterRole] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
   const [showCreateModal, setShowCreateModal] = useState(false);
-  const [createForm, setCreateForm] = useState({
-    nama_lengkap: '',
-    email: '',
-    no_hp: '',
-    nip_nik: '',
-    password: '',
-    role: 'VENDOR',
-    bengkel_id: ''
-  });
+  const [createForm, setCreateForm] = useState(INITIAL_USER_FORM);
+
+  const [editTarget, setEditTarget] = useState(null);
+  const [editForm, setEditForm] = useState(INITIAL_USER_FORM);
 
   const [verifyTarget, setVerifyTarget] = useState(null);
   const [verifyVehicleId, setVerifyVehicleId] = useState('');
+  const [verifySyncDriver, setVerifySyncDriver] = useState(false);
 
   const [resetTarget, setResetTarget] = useState(null);
   const [newPassword, setNewPassword] = useState('');
@@ -58,37 +152,110 @@ const UserManagementPanel = () => {
     loadData();
   }, [loadData]);
 
+  const openVerifyModal = (u) => {
+    let matchedId = u.kendaraan_id ? String(u.kendaraan_id) : '';
+    if (!matchedId && u.nomor_polisi_daftar) {
+      const normalized = u.nomor_polisi_daftar.trim().toUpperCase();
+      const found = vehicles.find((v) => (v.nomor_polisi || '').trim().toUpperCase() === normalized);
+      if (found) matchedId = String(found.id);
+    }
+    setVerifyTarget(u);
+    setVerifyVehicleId(matchedId);
+    setVerifySyncDriver(false);
+  };
+
+  const openEditModal = (u) => {
+    setEditTarget(u);
+    setEditForm({
+      nama_lengkap: u.nama_lengkap || '',
+      email: u.email || '',
+      no_hp: u.no_hp || '',
+      nip_nik: u.nip_nik || '',
+      password: '',
+      role: u.role || 'CLIENT',
+      bengkel_id: u.bengkel_id ? String(u.bengkel_id) : '',
+      kendaraan_id: u.kendaraan_id ? String(u.kendaraan_id) : '',
+      sync_vehicle_driver: false
+    });
+  };
+
   const handleCreateUser = async (e) => {
     e.preventDefault();
     setError('');
     setSuccess('');
     try {
       const payload = {
-        ...createForm,
-        bengkel_id: createForm.role === 'VENDOR' ? createForm.bengkel_id : null
+        nama_lengkap: createForm.nama_lengkap.trim(),
+        email: createForm.email.trim(),
+        no_hp: createForm.no_hp.trim(),
+        nip_nik: createForm.nip_nik.trim() || null,
+        password: createForm.password,
+        role: createForm.role,
+        bengkel_id: createForm.role === 'VENDOR' ? (createForm.bengkel_id || null) : null,
+        kendaraan_id: createForm.role === 'CLIENT' ? (createForm.kendaraan_id || null) : null,
+        sync_vehicle_driver: createForm.role === 'CLIENT' ? Boolean(createForm.sync_vehicle_driver) : false
       };
       const { data } = await axios.post(`${API}/admin/users`, payload);
       setSuccess(data.message || 'Akun berhasil dibuat.');
       setShowCreateModal(false);
-      setCreateForm({ nama_lengkap: '', email: '', no_hp: '', nip_nik: '', password: '', role: 'VENDOR', bengkel_id: '' });
+      setCreateForm(INITIAL_USER_FORM);
       loadData();
     } catch (err) {
       setError(err?.response?.data?.message || err?.response?.data?.error || 'Gagal membuat akun.');
     }
   };
 
-  const handleStatusUpdate = async (userId, status_akun, kendaraan_id = undefined) => {
+  const handleEditUser = async (e) => {
+    e.preventDefault();
+    if (!editTarget) return;
+    setError('');
+    setSuccess('');
+    try {
+      const payload = {
+        nama_lengkap: editForm.nama_lengkap.trim(),
+        email: editForm.email.trim(),
+        no_hp: editForm.no_hp.trim(),
+        nip_nik: editForm.nip_nik.trim() || null,
+        role: editForm.role,
+        bengkel_id: editForm.role === 'VENDOR' ? (editForm.bengkel_id || null) : null,
+        kendaraan_id: editForm.role === 'CLIENT' ? (editForm.kendaraan_id || null) : null,
+        sync_vehicle_driver: editForm.role === 'CLIENT' ? Boolean(editForm.sync_vehicle_driver) : false
+      };
+      const { data } = await axios.put(`${API}/admin/users/${editTarget.id}`, payload);
+      setSuccess(data.message || 'Data akun berhasil diperbarui.');
+      setEditTarget(null);
+      loadData();
+    } catch (err) {
+      setError(err?.response?.data?.message || err?.response?.data?.error || 'Gagal memperbarui akun.');
+    }
+  };
+
+  const handleStatusUpdate = async (userId, status_akun, kendaraan_id = undefined, sync_vehicle_driver = false) => {
     setError('');
     setSuccess('');
     try {
       const payload = { status_akun };
       if (kendaraan_id !== undefined) payload.kendaraan_id = kendaraan_id || null;
+      if (sync_vehicle_driver) payload.sync_vehicle_driver = true;
       const { data } = await axios.patch(`${API}/admin/users/${userId}/status`, payload);
       setSuccess(data.message || 'Status akun diperbarui.');
       setVerifyTarget(null);
       loadData();
     } catch (err) {
       setError(err?.response?.data?.message || err?.response?.data?.error || 'Gagal memperbarui status.');
+    }
+  };
+
+  const handleDeleteUser = async (u) => {
+    if (!window.confirm(`Hapus permanen akun "${u.nama_lengkap}" (${u.email})?`)) return;
+    setError('');
+    setSuccess('');
+    try {
+      const { data } = await axios.delete(`${API}/admin/users/${u.id}`);
+      setSuccess(data.message || 'Akun berhasil dihapus.');
+      loadData();
+    } catch (err) {
+      setError(err?.response?.data?.message || err?.response?.data?.error || 'Gagal menghapus akun.');
     }
   };
 
@@ -107,13 +274,32 @@ const UserManagementPanel = () => {
     }
   };
 
-  const filteredUsers = users.filter((u) => {
-    if (filterRole && u.role !== filterRole) return false;
-    if (filterStatus && u.status_akun !== filterStatus) return false;
-    return true;
-  });
+  const filteredUsers = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return users.filter((u) => {
+      if (filterRole && u.role !== filterRole) return false;
+      if (filterStatus && u.status_akun !== filterStatus) return false;
+      if (!q) return true;
+      const haystacks = [
+        u.nama_lengkap,
+        u.email,
+        u.no_hp,
+        u.nip_nik,
+        u.nomor_polisi_daftar,
+        u.kendaraan?.nomor_polisi,
+        u.kendaraan?.merek_type,
+        u.bengkel?.nama_bengkel
+      ];
+      return haystacks.some((val) => val && String(val).toLowerCase().includes(q));
+    });
+  }, [users, filterRole, filterStatus, searchQuery]);
 
-  const pendingCount = users.filter((u) => u.status_akun === 'PENDING').length;
+  const stats = useMemo(() => ({
+    total: users.length,
+    client: users.filter((u) => u.role === 'CLIENT').length,
+    vendor: users.filter((u) => u.role === 'VENDOR').length,
+    pending: users.filter((u) => u.status_akun === 'PENDING').length
+  }), [users]);
 
   return (
     <div className="bg-gray-50 p-4 sm:p-6 rounded-xl border border-gray-200 mt-4 sm:mt-6 max-w-5xl">
@@ -121,22 +307,61 @@ const UserManagementPanel = () => {
         <div>
           <h3 className="font-bold text-base sm:text-lg text-gray-800 flex flex-wrap items-center gap-2">
             <span>Manajemen Akun &amp; Verifikasi Pengguna</span>
-            {pendingCount > 0 && (
+            {stats.pending > 0 && (
               <span className="bg-yellow-500 text-white text-xs font-bold px-2 py-0.5 rounded-full">
-                {pendingCount} Menunggu Verifikasi
+                {stats.pending} Menunggu Verifikasi
               </span>
             )}
           </h3>
           <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
-            Setujui pendaftaran sopir baru, buat akun bengkel rekanan (Vendor) / Admin, dan reset password.
+            Kelola akun Sopir (Client), Bengkel Rekanan (Vendor), dan Admin Rektorat beserta ikatan kendaraan dinas.
           </p>
         </div>
         <button
           type="button"
-          onClick={() => setShowCreateModal(true)}
+          onClick={() => {
+            setCreateForm(INITIAL_USER_FORM);
+            setShowCreateModal(true);
+          }}
           className="bg-blue-700 hover:bg-blue-800 text-white px-4 py-2.5 sm:py-2 rounded-lg text-sm font-semibold shadow-sm shrink-0 w-full sm:w-auto text-center"
         >
-          + Tambah Akun Admin / Vendor
+          + Tambah Akun Pengguna
+        </button>
+      </div>
+
+      {/* Ringkasan Cepat & Pintasan Filter */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-4">
+        <button
+          type="button"
+          onClick={() => { setFilterRole(''); setFilterStatus(''); }}
+          className={`text-left px-3 py-2 rounded-lg border text-xs transition-colors ${!filterRole && !filterStatus ? 'bg-blue-50 border-blue-300 text-blue-800' : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-100'}`}
+        >
+          <span className="block text-[11px] text-gray-500">Total Akun</span>
+          <span className="text-base font-bold">{stats.total}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => { setFilterRole('CLIENT'); setFilterStatus(''); }}
+          className={`text-left px-3 py-2 rounded-lg border text-xs transition-colors ${filterRole === 'CLIENT' && !filterStatus ? 'bg-sky-50 border-sky-300 text-sky-800' : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-100'}`}
+        >
+          <span className="block text-[11px] text-gray-500">Sopir (CLIENT)</span>
+          <span className="text-base font-bold">{stats.client}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => { setFilterRole('VENDOR'); setFilterStatus(''); }}
+          className={`text-left px-3 py-2 rounded-lg border text-xs transition-colors ${filterRole === 'VENDOR' && !filterStatus ? 'bg-indigo-50 border-indigo-300 text-indigo-800' : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-100'}`}
+        >
+          <span className="block text-[11px] text-gray-500">Bengkel (VENDOR)</span>
+          <span className="text-base font-bold">{stats.vendor}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => { setFilterRole(''); setFilterStatus('PENDING'); }}
+          className={`text-left px-3 py-2 rounded-lg border text-xs transition-colors ${filterStatus === 'PENDING' ? 'bg-yellow-50 border-yellow-300 text-yellow-800' : 'bg-white border-gray-200 text-gray-700 hover:bg-gray-100'}`}
+        >
+          <span className="block text-[11px] text-gray-500">Perlu Verifikasi</span>
+          <span className="text-base font-bold">{stats.pending}</span>
         </button>
       </div>
 
@@ -151,21 +376,28 @@ const UserManagementPanel = () => {
         </div>
       )}
 
-      <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2.5 sm:gap-3 mb-4">
+      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 mb-4">
+        <input
+          type="text"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder="Cari nama, email, HP, NIP/NIK, atau plat..."
+          className="sm:col-span-2 border border-gray-300 rounded-lg px-3 py-2 sm:py-1.5 text-sm bg-white"
+        />
         <select
           value={filterRole}
           onChange={(e) => setFilterRole(e.target.value)}
-          className="border border-gray-300 rounded-lg px-3 py-2 sm:py-1.5 text-sm bg-white w-full sm:w-auto"
+          className="border border-gray-300 rounded-lg px-3 py-2 sm:py-1.5 text-sm bg-white w-full"
         >
           <option value="">Semua Role</option>
-          <option value="ADMIN">ADMIN</option>
-          <option value="VENDOR">VENDOR</option>
-          <option value="CLIENT">CLIENT</option>
+          <option value="CLIENT">CLIENT (Sopir)</option>
+          <option value="VENDOR">VENDOR (Bengkel)</option>
+          <option value="ADMIN">ADMIN (Rektorat)</option>
         </select>
         <select
           value={filterStatus}
           onChange={(e) => setFilterStatus(e.target.value)}
-          className="border border-gray-300 rounded-lg px-3 py-2 sm:py-1.5 text-sm bg-white w-full sm:w-auto"
+          className="border border-gray-300 rounded-lg px-3 py-2 sm:py-1.5 text-sm bg-white w-full"
         >
           <option value="">Semua Status</option>
           <option value="PENDING">PENDING</option>
@@ -192,7 +424,7 @@ const UserManagementPanel = () => {
               <div className="min-w-0">
                 <p className="font-bold text-sm text-gray-900 break-words">{u.nama_lengkap}</p>
                 <p className="text-xs text-gray-500 break-all">{u.email} • {u.no_hp}</p>
-                {u.nip_nik && <p className="text-[11px] text-gray-400">NIP/NIK: {u.nip_nik}</p>}
+                <p className="text-[11px] text-gray-400">NIP/NIK: {u.nip_nik || '-'}</p>
               </div>
               <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border shrink-0 ${STATUS_BADGE[u.status_akun] || ''}`}>
                 {u.status_akun}
@@ -201,7 +433,9 @@ const UserManagementPanel = () => {
             <div className="grid grid-cols-2 gap-2 text-xs">
               <div>
                 <span className="text-gray-400 block text-[11px]">Role</span>
-                <span className="font-semibold text-gray-800">{u.role}</span>
+                <span className={`inline-block px-2 py-0.5 rounded border text-[11px] font-semibold ${ROLE_BADGE[u.role] || ''}`}>
+                  {u.role}
+                </span>
               </div>
               <div>
                 <span className="text-gray-400 block text-[11px]">Entitas Terkait</span>
@@ -211,7 +445,7 @@ const UserManagementPanel = () => {
                     <>
                       <span>{u.kendaraan ? `${u.kendaraan.nomor_polisi} (${u.kendaraan.merek_type})` : 'Kendaraan belum diikat'}</span>
                       {u.nomor_polisi_daftar && (
-                        <span className="block text-[11px] text-gray-400">Input: {u.nomor_polisi_daftar}</span>
+                        <span className="block text-[11px] text-gray-400">Input daftar: {u.nomor_polisi_daftar}</span>
                       )}
                     </>
                   )}
@@ -223,15 +457,19 @@ const UserManagementPanel = () => {
               {u.status_akun === 'PENDING' && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setVerifyTarget(u);
-                    setVerifyVehicleId(u.kendaraan_id || '');
-                  }}
+                  onClick={() => openVerifyModal(u)}
                   className="flex-1 bg-green-600 hover:bg-green-700 text-white px-3 py-1.5 rounded-lg text-xs font-semibold"
                 >
                   Verifikasi
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => openEditModal(u)}
+                className="flex-1 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 px-3 py-1.5 rounded-lg text-xs font-semibold"
+              >
+                Edit
+              </button>
               {u.status_akun === 'ACTIVE' && (
                 <button
                   type="button"
@@ -260,6 +498,13 @@ const UserManagementPanel = () => {
               >
                 Reset PW
               </button>
+              <button
+                type="button"
+                onClick={() => handleDeleteUser(u)}
+                className="bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 px-3 py-1.5 rounded-lg text-xs font-semibold"
+              >
+                Hapus
+              </button>
             </div>
           </div>
         ))}
@@ -270,7 +515,7 @@ const UserManagementPanel = () => {
         <table className="w-full text-left text-sm text-gray-700">
           <thead className="bg-gray-100 text-gray-700 border-b">
             <tr>
-              <th className="p-3">Nama & Email</th>
+              <th className="p-3">Nama &amp; Identitas</th>
               <th className="p-3">Role</th>
               <th className="p-3">Entitas Terkait</th>
               <th className="p-3 text-center">Status</th>
@@ -289,14 +534,20 @@ const UserManagementPanel = () => {
                 <td className="p-3">
                   <p className="font-semibold text-gray-900">{u.nama_lengkap}</p>
                   <p className="text-xs text-gray-500">{u.email} • {u.no_hp}</p>
-                  {u.nip_nik && <p className="text-xs text-gray-400">NIP/NIK: {u.nip_nik}</p>}
+                  <p className="text-xs text-gray-400">NIP/NIK: {u.nip_nik || '-'}</p>
                 </td>
-                <td className="p-3 font-semibold text-xs">{u.role}</td>
+                <td className="p-3">
+                  <span className={`inline-block px-2 py-0.5 rounded border text-xs font-semibold ${ROLE_BADGE[u.role] || ''}`}>
+                    {u.role}
+                  </span>
+                </td>
                 <td className="p-3 text-xs">
                   {u.role === 'VENDOR' && (u.bengkel?.nama_bengkel || 'Belum pilih bengkel')}
                   {u.role === 'CLIENT' && (
                     <div>
-                      <p>{u.kendaraan ? `${u.kendaraan.nomor_polisi} (${u.kendaraan.merek_type})` : 'Kendaraan belum diikat'}</p>
+                      <p className="font-medium text-gray-800">
+                        {u.kendaraan ? `${u.kendaraan.nomor_polisi} (${u.kendaraan.merek_type})` : 'Kendaraan belum diikat'}
+                      </p>
                       {u.nomor_polisi_daftar && (
                         <p className="text-gray-400">Input daftar: {u.nomor_polisi_daftar}</p>
                       )}
@@ -310,19 +561,23 @@ const UserManagementPanel = () => {
                   </span>
                 </td>
                 <td className="p-3 text-center">
-                  <div className="flex items-center justify-center gap-2 flex-wrap">
+                  <div className="flex items-center justify-center gap-1.5 flex-wrap">
                     {u.status_akun === 'PENDING' && (
                       <button
                         type="button"
-                        onClick={() => {
-                          setVerifyTarget(u);
-                          setVerifyVehicleId(u.kendaraan_id || '');
-                        }}
+                        onClick={() => openVerifyModal(u)}
                         className="bg-green-600 hover:bg-green-700 text-white px-2.5 py-1 rounded text-xs font-semibold"
                       >
                         Verifikasi
                       </button>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(u)}
+                      className="bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 px-2.5 py-1 rounded text-xs font-semibold"
+                    >
+                      Edit
+                    </button>
                     {u.status_akun === 'ACTIVE' && (
                       <button
                         type="button"
@@ -351,6 +606,14 @@ const UserManagementPanel = () => {
                     >
                       Reset PW
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteUser(u)}
+                      className="bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 px-2.5 py-1 rounded text-xs font-semibold"
+                      title="Hapus akun yang belum memiliki SPK"
+                    >
+                      Hapus
+                    </button>
                   </div>
                 </td>
               </tr>
@@ -359,23 +622,35 @@ const UserManagementPanel = () => {
         </table>
       </div>
 
-      {/* Modal Buat Akun Internal (Admin / Vendor) */}
+      {/* Modal Tambah Akun Baru (Client / Vendor / Admin) */}
       {showCreateModal && (
         <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-xl w-full max-w-md p-5 sm:p-6 shadow-xl max-h-[90vh] overflow-y-auto">
-            <h4 className="text-lg font-bold text-gray-800 mb-4">Tambah Akun Internal (Langsung Aktif)</h4>
-            <form onSubmit={handleCreateUser} className="space-y-3">
+            <h4 className="text-lg font-bold text-gray-800 mb-4">Tambah Akun Baru (Langsung Aktif)</h4>
+            <form onSubmit={handleCreateUser} autoComplete="off" className="space-y-3">
               <div>
                 <label className="block text-xs font-semibold text-gray-600 mb-1">Role Akun *</label>
                 <select
                   value={createForm.role}
-                  onChange={(e) => setCreateForm({ ...createForm, role: e.target.value })}
+                  onChange={(e) => setCreateForm({ ...createForm, role: e.target.value, bengkel_id: '', kendaraan_id: '', sync_vehicle_driver: false })}
                   className="w-full p-2 border border-gray-300 rounded text-sm"
                 >
+                  <option value="CLIENT">CLIENT (Sopir / Pengguna Kendaraan)</option>
                   <option value="VENDOR">VENDOR (Bengkel Rekanan)</option>
                   <option value="ADMIN">ADMIN (Rektorat)</option>
                 </select>
               </div>
+
+              {createForm.role === 'CLIENT' && (
+                <VehicleBinderField
+                  vehicles={vehicles}
+                  users={users}
+                  selectedVehicleId={createForm.kendaraan_id}
+                  onChangeVehicleId={(val) => setCreateForm({ ...createForm, kendaraan_id: val })}
+                  syncDriver={createForm.sync_vehicle_driver}
+                  onChangeSyncDriver={(val) => setCreateForm({ ...createForm, sync_vehicle_driver: val })}
+                />
+              )}
 
               {createForm.role === 'VENDOR' && (
                 <div>
@@ -409,6 +684,7 @@ const UserManagementPanel = () => {
                 <input
                   type="email"
                   required
+                  autoComplete="off"
                   value={createForm.email}
                   onChange={(e) => setCreateForm({ ...createForm, email: e.target.value })}
                   className="w-full p-2 border border-gray-300 rounded text-sm"
@@ -426,10 +702,11 @@ const UserManagementPanel = () => {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-gray-600 mb-1">NIP / NIK</label>
+                  <label className="block text-xs font-semibold text-gray-600 mb-1">NIP / NIK (Opsional)</label>
                   <input
                     type="text"
                     value={createForm.nip_nik}
+                    placeholder="Opsional"
                     onChange={(e) => setCreateForm({ ...createForm, nip_nik: e.target.value })}
                     className="w-full p-2 border border-gray-300 rounded text-sm"
                   />
@@ -441,6 +718,7 @@ const UserManagementPanel = () => {
                   type="password"
                   required
                   minLength={8}
+                  autoComplete="new-password"
                   value={createForm.password}
                   onChange={(e) => setCreateForm({ ...createForm, password: e.target.value })}
                   className="w-full p-2 border border-gray-300 rounded text-sm"
@@ -460,26 +738,131 @@ const UserManagementPanel = () => {
         </div>
       )}
 
+      {/* Modal Edit Akun Pengguna */}
+      {editTarget && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-xl w-full max-w-md p-5 sm:p-6 shadow-xl max-h-[90vh] overflow-y-auto">
+            <h4 className="text-lg font-bold text-gray-800 mb-1">Edit Akun Pengguna</h4>
+            <p className="text-xs text-gray-500 mb-4">
+              Perbarui profil, role, atau ikatan kendaraan dinas akun sopir.
+            </p>
+            <form onSubmit={handleEditUser} className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-gray-600 mb-1">Role Akun *</label>
+                <select
+                  value={editForm.role}
+                  onChange={(e) => setEditForm({ ...editForm, role: e.target.value, bengkel_id: '', kendaraan_id: '', sync_vehicle_driver: false })}
+                  className="w-full p-2 border border-gray-300 rounded text-sm"
+                >
+                  <option value="CLIENT">CLIENT (Sopir / Pengguna Kendaraan)</option>
+                  <option value="VENDOR">VENDOR (Bengkel Rekanan)</option>
+                  <option value="ADMIN">ADMIN (Rektorat)</option>
+                </select>
+              </div>
+
+              {editForm.role === 'CLIENT' && (
+                <VehicleBinderField
+                  vehicles={vehicles}
+                  users={users}
+                  excludeUserId={editTarget.id}
+                  selectedVehicleId={editForm.kendaraan_id}
+                  onChangeVehicleId={(val) => setEditForm({ ...editForm, kendaraan_id: val })}
+                  syncDriver={editForm.sync_vehicle_driver}
+                  onChangeSyncDriver={(val) => setEditForm({ ...editForm, sync_vehicle_driver: val })}
+                />
+              )}
+
+              {editForm.role === 'VENDOR' && (
+                <div>
+                  <label className="block text-xs font-semibold text-gray-600 mb-1">Bengkel Terkait *</label>
+                  <select
+                    required
+                    value={editForm.bengkel_id}
+                    onChange={(e) => setEditForm({ ...editForm, bengkel_id: e.target.value })}
+                    className="w-full p-2 border border-gray-300 rounded text-sm"
+                  >
+                    <option value="">-- Pilih Master Bengkel --</option>
+                    {vendors.map((v) => (
+                      <option key={v.id} value={v.id}>{v.nama_bengkel}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-600 mb-1">Nama Lengkap *</label>
+                <input
+                  type="text"
+                  required
+                  value={editForm.nama_lengkap}
+                  onChange={(e) => setEditForm({ ...editForm, nama_lengkap: e.target.value })}
+                  className="w-full p-2 border border-gray-300 rounded text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-gray-600 mb-1">Email *</label>
+                <input
+                  type="email"
+                  required
+                  value={editForm.email}
+                  onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
+                  className="w-full p-2 border border-gray-300 rounded text-sm"
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-600 mb-1">No. HP *</label>
+                  <input
+                    type="text"
+                    required
+                    value={editForm.no_hp}
+                    onChange={(e) => setEditForm({ ...editForm, no_hp: e.target.value })}
+                    className="w-full p-2 border border-gray-300 rounded text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-600 mb-1">NIP / NIK (Opsional)</label>
+                  <input
+                    type="text"
+                    value={editForm.nip_nik}
+                    placeholder="Kosongkan jika tidak ada"
+                    onChange={(e) => setEditForm({ ...editForm, nip_nik: e.target.value })}
+                    className="w-full p-2 border border-gray-300 rounded text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-3 border-t">
+                <button type="button" onClick={() => setEditTarget(null)} className="w-full sm:w-auto px-4 py-2.5 sm:py-2 text-sm rounded-lg bg-gray-100 hover:bg-gray-200 font-medium">
+                  Batal
+                </button>
+                <button type="submit" className="w-full sm:w-auto px-4 py-2.5 sm:py-2 text-sm rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-semibold">
+                  Simpan Perubahan
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* Modal Verifikasi Sopir PENDING */}
       {verifyTarget && (
         <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-xl w-full max-w-md p-5 sm:p-6 shadow-xl max-h-[90vh] overflow-y-auto">
             <h4 className="text-lg font-bold text-gray-800 mb-2">Verifikasi Akun Sopir</h4>
             <p className="text-sm text-gray-600 mb-4">
-              Periksa kecocokan identitas: <strong>{verifyTarget.nama_lengkap}</strong> ({verifyTarget.nip_nik || '-'}), plat pendaftaran: <strong>{verifyTarget.nomor_polisi_daftar || '-'}</strong>.
+              Periksa kecocokan identitas: <strong>{verifyTarget.nama_lengkap}</strong> (NIP/NIK: {verifyTarget.nip_nik || '-'}), plat pendaftaran: <strong>{verifyTarget.nomor_polisi_daftar || '-'}</strong>.
             </p>
             <div className="mb-4">
-              <label className="block text-xs font-semibold text-gray-600 mb-1">Ikat ke Kendaraan Dinas (Opsional)</label>
-              <select
-                value={verifyVehicleId}
-                onChange={(e) => setVerifyVehicleId(e.target.value)}
-                className="w-full p-2 border border-gray-300 rounded text-sm"
-              >
-                <option value="">-- Tidak diikat ke 1 kendaraan --</option>
-                {vehicles.map((v) => (
-                  <option key={v.id} value={v.id}>{v.nomor_polisi} — {v.merek_type} ({v.nama_sopir || 'Tanpa Sopir'})</option>
-                ))}
-              </select>
+              <VehicleBinderField
+                vehicles={vehicles}
+                users={users}
+                excludeUserId={verifyTarget.id}
+                selectedVehicleId={verifyVehicleId}
+                onChangeVehicleId={setVerifyVehicleId}
+                syncDriver={verifySyncDriver}
+                onChangeSyncDriver={setVerifySyncDriver}
+              />
             </div>
             <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-3 border-t">
               <button type="button" onClick={() => setVerifyTarget(null)} className="w-full sm:w-auto px-4 py-2.5 sm:py-2 text-sm rounded-lg bg-gray-100 hover:bg-gray-200 font-medium">
@@ -494,7 +877,7 @@ const UserManagementPanel = () => {
               </button>
               <button
                 type="button"
-                onClick={() => handleStatusUpdate(verifyTarget.id, 'ACTIVE', verifyVehicleId)}
+                onClick={() => handleStatusUpdate(verifyTarget.id, 'ACTIVE', verifyVehicleId, verifySyncDriver)}
                 className="w-full sm:w-auto px-4 py-2.5 sm:py-2 text-sm rounded-lg bg-green-600 hover:bg-green-700 text-white font-semibold"
               >
                 Setujui (ACTIVE)
