@@ -6,33 +6,94 @@ const express = require('express');
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-rbac-jwt-secret-key-2026';
 
 const models = require('../models');
+const sequelize = require('../config/database');
 const { signAccessToken } = require('../middleware/auth');
+const { parseNomorSpkParts, sortSpkRecords } = require('../utils/spkOrder');
 
-test('GET /api/v1/spk and SPK exports order PENGAJUAN (unnumbered) ahead of issued SPKs', async (t) => {
+test('parseNomorSpkParts and sortSpkRecords sort by PENGAJUAN first, Year DESC, then numeric No. SPK DESC', async () => {
+  assert.deepEqual(parseNomorSpkParts({ nomorSPK: '266/RT/P-Kend/2026', tahun: 2027, nomorUrut: 999 }), {
+    tahun: 2026,
+    nomorUrut: 266
+  });
+  assert.deepEqual(parseNomorSpkParts({ nomorSPK: '1000/RT/P-Kend/2025' }), {
+    tahun: 2025,
+    nomorUrut: 1000
+  });
+
+  const unsorted = [
+    { id: '2025-1000', nomorSPK: '1000/RT/P-Kend/2025', tahun: 2025, nomorUrut: 1000, status: 'ARSIP', tanggalLaporan: '2025-12-30' },
+    { id: '2026-266', nomorSPK: '266/RT/P-Kend/2026', tahun: 2027, nomorUrut: 999, status: 'SPK_TERBIT', tanggalLaporan: '2026-09-10' },
+    { id: '2026-386', nomorSPK: '386/RT/P-Kend/2026', tahun: 2026, nomorUrut: 386, status: 'SPK_TERBIT', tanggalLaporan: '2026-11-30' },
+    { id: '2026-388', nomorSPK: '388/RT/P-Kend/2026', tahun: 2026, nomorUrut: 388, status: 'SPK_TERBIT', tanggalLaporan: '2026-12-03' },
+    { id: '2026-387', nomorSPK: '387/RT/P-Kend/2026', tahun: 2026, nomorUrut: 387, status: 'SPK_TERBIT', tanggalLaporan: '2026-11-30' },
+    { id: 'pengajuan-new', nomorSPK: null, tahun: 2026, nomorUrut: null, status: 'PENGAJUAN', tanggalLaporan: '2026-12-03', createdAt: '2026-12-03T10:00:00Z' }
+  ];
+
+  const sortedDesc = sortSpkRecords(unsorted, 'nomor_desc');
+  assert.deepEqual(
+    sortedDesc.map((s) => s.id),
+    ['pengajuan-new', '2026-388', '2026-387', '2026-386', '2026-266', '2025-1000']
+  );
+
+  // Verify frontend ESM utility matches exact sorting rules across all modes
+  const { sortSpks } = await import('../../frontend/src/utils/spkSort.js');
+  assert.deepEqual(
+    sortSpks(unsorted, 'nomor_desc').map((s) => s.id),
+    ['pengajuan-new', '2026-388', '2026-387', '2026-386', '2026-266', '2025-1000']
+  );
+  assert.deepEqual(
+    sortSpks(unsorted, 'nomor_asc').map((s) => s.id),
+    ['2025-1000', '2026-266', '2026-386', '2026-387', '2026-388', 'pengajuan-new']
+  );
+});
+
+test('GET /api/v1/spk, exports, and POST /spk/import enforce deterministic SPK number & year ordering', async (t) => {
   const originals = {
     userFindByPk: models.User.findByPk,
     spkFindAll: models.SPK.findAll,
-    auditCreate: models.AuditLog.create
+    spkBulkCreate: models.SPK.bulkCreate,
+    vehicleFindOne: models.Vehicle.findOne,
+    vendorFindOne: models.VendorMaster.findOne,
+    auditCreate: models.AuditLog.create,
+    transaction: sequelize.transaction
   };
 
   t.after(() => {
     models.User.findByPk = originals.userFindByPk;
     models.SPK.findAll = originals.spkFindAll;
+    models.SPK.bulkCreate = originals.spkBulkCreate;
+    models.Vehicle.findOne = originals.vehicleFindOne;
+    models.VendorMaster.findOne = originals.vendorFindOne;
     models.AuditLog.create = originals.auditCreate;
+    sequelize.transaction = originals.transaction;
   });
 
   models.User.findByPk = async (id) => ({
     id,
     role: 'ADMIN',
     is_active: true,
-    email: 'admin@unhas.ac.id'
+    email: 'admin@unhas.ac.id',
+    nama_lengkap: 'Admin Rektorat'
   });
   models.AuditLog.create = async (entry) => entry;
+  sequelize.transaction = async () => ({ commit: async () => {}, rollback: async () => {} });
+  models.Vehicle.findOne = async () => ({ id: 'veh-1', nomor_polisi: 'DD 1926 XAN' });
+  models.VendorMaster.findOne = async () => ({ id: 'ven-1', nama_bengkel: 'PT Inovasi Benua Maritim' });
+
+  const importedRows = [];
+  models.SPK.bulkCreate = async (rows) => {
+    importedRows.push(...rows);
+    return rows;
+  };
 
   const capturedOrders = [];
   models.SPK.findAll = async (options = {}) => {
     capturedOrders.push(options.order || []);
-    return [];
+    return [
+      { id: 'r-266', nomorSPK: '266/RT/P-Kend/2026', tahun: 2027, nomorUrut: 999, status: 'SPK_TERBIT', tanggalLaporan: '2026-09-10' },
+      { id: 'r-387', nomorSPK: '387/RT/P-Kend/2026', tahun: 2026, nomorUrut: 387, status: 'SPK_TERBIT', tanggalLaporan: '2026-11-30' },
+      { id: 'r-388', nomorSPK: '388/RT/P-Kend/2026', tahun: 2026, nomorUrut: 388, status: 'SPK_TERBIT', tanggalLaporan: '2026-12-03' }
+    ];
   };
 
   const spkRouter = require('../routes/v1/spk');
@@ -48,7 +109,18 @@ test('GET /api/v1/spk and SPK exports order PENGAJUAN (unnumbered) ahead of issu
   const baseUrl = `http://127.0.0.1:${port}/api/v1/spk`;
   const adminToken = signAccessToken({ id: 'admin-1', role: 'ADMIN' });
 
-  for (const endpoint of ['/', '/export/csv', '/export/json']) {
+  const listRes = await fetch(`${baseUrl}/`, {
+    headers: { Authorization: `Bearer ${adminToken}` }
+  });
+  assert.equal(listRes.status, 200);
+  const listData = await listRes.json();
+  assert.deepEqual(listData.map((r) => r.nomorSPK), [
+    '388/RT/P-Kend/2026',
+    '387/RT/P-Kend/2026',
+    '266/RT/P-Kend/2026'
+  ]);
+
+  for (const endpoint of ['/export/csv', '/export/json']) {
     const res = await fetch(`${baseUrl}${endpoint}`, {
       headers: { Authorization: `Bearer ${adminToken}` }
     });
@@ -66,6 +138,25 @@ test('GET /api/v1/spk and SPK exports order PENGAJUAN (unnumbered) ahead of issu
       ['createdAt', 'DESC']
     ]);
   }
+
+  const importRes = await fetch(`${baseUrl}/import`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${adminToken}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify([
+      {
+        Nomor_SPK: '266/RT/P-Kend/2026',
+        Tanggal_Laporan: '2026-09-10',
+        Nomor_Polisi: 'DD 1926 XAN',
+        Nama_Bengkel: 'PT Inovasi Benua Maritim'
+      }
+    ])
+  });
+  assert.equal(importRes.status, 200);
+  assert.equal(importedRows[0].nomorUrut, 266);
+  assert.equal(importedRows[0].tahun, 2026);
 });
 
 test('SQL ordering places newly submitted PENGAJUAN (nomorUrut NULL) at the top of Riwayat SPK', () => {

@@ -18,6 +18,7 @@ const { getClientIp, logAudit } = require('../../services/auditLogger');
 const { sanitizeCsvCell } = require('../../utils/csvSafe');
 const { generateSpkPDF } = require('../../services/spkPdfGenerator');
 const { addClient, removeClient, broadcastSpkEvent, broadcastBulkSpkTransitions } = require('../../services/spkEventsHub');
+const { parseNomorSpkParts, sortSpkRecords } = require('../../utils/spkOrder');
 
 const toPlainSpk = (record) => (record && typeof record.toJSON === 'function' ? record.toJSON() : record);
 
@@ -314,7 +315,7 @@ router.get('/export/csv', authorizeRoles('ADMIN', 'VENDOR'), async (req, res) =>
       order: SPK_LIST_ORDER
     });
 
-    const rows = buildExportRows(list);
+    const rows = buildExportRows(sortSpkRecords(list));
     const headers = [
       'ID', 'Nomor SPK', 'Status', 'Tanggal Laporan', 'Tanggal Persetujuan',
       'Tanggal Masuk Bengkel', 'No. Polisi', 'Merek/Type', 'Bengkel', 'Daftar Kerusakan', 'Masa Garansi'
@@ -355,7 +356,7 @@ router.get('/export/json', authorizeRoles('ADMIN', 'VENDOR'), async (req, res) =
       order: SPK_LIST_ORDER
     });
 
-    const rows = buildExportRows(list);
+    const rows = buildExportRows(sortSpkRecords(list));
 
     await logAudit({
       userId: req.user.id,
@@ -421,7 +422,7 @@ router.get('/', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), async (req, res) =>
       include: SPK_INCLUDES,
       order: SPK_LIST_ORDER
     });
-    res.json(data);
+    res.json(sortSpkRecords(data));
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -949,9 +950,18 @@ router.post('/import', authorizeRoles('ADMIN'), async (req, res) => {
           }));
         }
 
+        const parsedParts = parseNomorSpkParts({
+          nomorSPK,
+          nomorUrut: item.nomorUrut,
+          tahun: item.tahun,
+          tanggalLaporan
+        });
+
         processedDataArray.push({
           ...item,
           nomorSPK,
+          nomorUrut: parsedParts.nomorUrut,
+          tahun: parsedParts.tahun || new Date().getFullYear(),
           tanggalLaporan,
           vehicleId,
           vendorId,
@@ -974,6 +984,7 @@ router.post('/import', authorizeRoles('ADMIN'), async (req, res) => {
     await SPK.bulkCreate(processedDataArray, {
       updateOnDuplicate: [
         'nomorUrut',
+        'tahun',
         'tanggalLaporan',
         'daftarKerusakan',
         'tabelPengecekan',

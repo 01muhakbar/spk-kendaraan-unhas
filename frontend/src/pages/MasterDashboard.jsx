@@ -17,6 +17,7 @@ import TabelPekerjaanModal from '../components/TabelPekerjaanModal';
 import AuditLogPanel from '../components/AuditLogPanel';
 import Pagination from '../components/Pagination';
 import { ROWS_PER_PAGE, paginateItems } from '../utils/pagination';
+import { sortSpks } from '../utils/spkSort';
 import JSZip from 'jszip';
 import html2pdf from 'html2pdf.js';
 
@@ -57,6 +58,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
   const [searchKeyword, setSearchKeyword] = useState('');
   const [vehicleSearchQuery, setVehicleSearchQuery] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
+  const [spkSortMode, setSpkSortMode] = useState('nomor_desc');
   
   // Pagination State
   const [spkPage, setSpkPage] = useState(1);
@@ -1005,17 +1007,20 @@ const MasterDashboard = ({ onSettingsSaved }) => {
               // Menghasilkan daftar status unik dari data SPK yang ada
               const uniqueStatuses = [...new Set(spks.map(s => s.status))].filter(Boolean);
 
-              // Memfilter spk berdasarkan kata kunci (Nomor SPK atau Nomor Polisi) dan Status
-              const filteredSpks = spks.filter(spk => {
-                const keywordLower = searchKeyword.toLowerCase();
-                const matchesKeyword = 
-                  (spk.nomorSPK || '').toLowerCase().includes(keywordLower) ||
-                  (spk.vehicle?.nomor_polisi || '').toLowerCase().includes(keywordLower);
-                
-                const matchesStatus = filterStatus ? spk.status === filterStatus : true;
-                
-                return matchesKeyword && matchesStatus;
-              });
+              // Memfilter spk berdasarkan kata kunci (Nomor SPK atau Nomor Polisi) dan Status, lalu urutkan deterministik
+              const filteredSpks = sortSpks(
+                spks.filter(spk => {
+                  const keywordLower = searchKeyword.toLowerCase();
+                  const matchesKeyword =
+                    (spk.nomorSPK || '').toLowerCase().includes(keywordLower) ||
+                    (spk.vehicle?.nomor_polisi || '').toLowerCase().includes(keywordLower);
+
+                  const matchesStatus = filterStatus ? spk.status === filterStatus : true;
+
+                  return matchesKeyword && matchesStatus;
+                }),
+                spkSortMode
+              );
 
               const { items: currentSpks, currentPage: safeSpkPage } = paginateItems(filteredSpks, spkPage, ROWS_PER_PAGE);
 
@@ -1198,6 +1203,19 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                           {uniqueStatuses.map(status => (
                             <option key={status} value={status}>{status}</option>
                           ))}
+                        </select>
+                        <select
+                          aria-label="Urutkan Riwayat SPK"
+                          className="border border-gray-300 rounded-lg px-3 py-2 text-sm w-full sm:w-56 focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+                          value={spkSortMode}
+                          onChange={(e) => {
+                            setSpkSortMode(e.target.value);
+                            setSpkPage(1);
+                          }}
+                        >
+                          <option value="nomor_desc">Urut: Tahun Terbaru &amp; No. SPK ↓</option>
+                          <option value="nomor_asc">Urut: Tahun Terlama &amp; No. SPK ↑</option>
+                          <option value="tanggal_desc">Urut: Tanggal Laporan Terbaru</option>
                         </select>
                       </div>
                     </div>
