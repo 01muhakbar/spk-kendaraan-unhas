@@ -85,6 +85,13 @@ const SPK_INCLUDES = [
   { model: VendorMaster, as: 'vendor' }
 ];
 
+const SPK_LIST_ORDER = [
+  [sequelize.literal("CASE WHEN status = 'PENGAJUAN' THEN 0 ELSE 1 END"), 'ASC'],
+  ['tahun', 'DESC'],
+  ['nomorUrut', 'DESC'],
+  ['createdAt', 'DESC']
+];
+
 const VALID_SPK_STATUSES = [
   'PENGAJUAN',
   'SPK_TERBIT',
@@ -304,7 +311,7 @@ router.get('/export/csv', authorizeRoles('ADMIN', 'VENDOR'), async (req, res) =>
     const list = await SPK.findAll({
       where,
       include: SPK_INCLUDES,
-      order: [['tahun', 'DESC'], ['nomorUrut', 'DESC'], ['createdAt', 'DESC']]
+      order: SPK_LIST_ORDER
     });
 
     const rows = buildExportRows(list);
@@ -345,7 +352,7 @@ router.get('/export/json', authorizeRoles('ADMIN', 'VENDOR'), async (req, res) =
     const list = await SPK.findAll({
       where,
       include: SPK_INCLUDES,
-      order: [['tahun', 'DESC'], ['nomorUrut', 'DESC'], ['createdAt', 'DESC']]
+      order: SPK_LIST_ORDER
     });
 
     const rows = buildExportRows(list);
@@ -412,11 +419,7 @@ router.get('/', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), async (req, res) =>
     const data = await SPK.findAll({
       where,
       include: SPK_INCLUDES,
-      order: [
-        ['tahun', 'DESC'],
-        ['nomorUrut', 'DESC'],
-        ['createdAt', 'DESC']
-      ]
+      order: SPK_LIST_ORDER
     });
     res.json(data);
   } catch (error) {

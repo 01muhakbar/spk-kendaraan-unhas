@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { Link, MemoryRouter, Routes, Route } from 'react-router-dom';
+import { Link, MemoryRouter, Routes, Route, useLocation, useNavigate } from 'react-router-dom';
 import { createRoot } from 'react-dom/client';
 import axios from 'axios';
 import Papa from 'papaparse';
@@ -34,6 +34,8 @@ const SPK_STATUS_BADGE = {
 
 const MasterDashboard = ({ onSettingsSaved }) => {
   const { user } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
   const isAdmin = user?.role === 'ADMIN';
   const isVendor = user?.role === 'VENDOR';
   const isClient = user?.role === 'CLIENT';
@@ -116,7 +118,13 @@ const MasterDashboard = ({ onSettingsSaved }) => {
   // Edit & Error states
   const [editData, setEditData] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
-  const [successMsg, setSuccessMsg] = useState('');
+  const [successMsg, setSuccessMsg] = useState(() => location.state?.spkCreatedNotice || '');
+
+  useEffect(() => {
+    if (location.state?.spkCreatedNotice) {
+      navigate(location.pathname, { replace: true, state: {} });
+    }
+  }, [location.pathname, location.state, navigate]);
 
   // Form Data States
   const initialVehicleForm = {

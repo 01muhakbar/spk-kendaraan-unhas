@@ -252,7 +252,12 @@ const CreateSPK = () => {
         foto_kondisi_awal: formData.foto_kondisi_awal?.trim() || null
       };
       await axios.post(`${API}/spk`, payload);
-      navigate('/', { replace: true });
+      navigate('/', {
+        replace: true,
+        state: {
+          spkCreatedNotice: 'Pengajuan SPK berhasil dikirim dan ditempatkan di bagian teratas daftar Riwayat SPK Terbaru.'
+        }
+      });
     } catch (error) {
       if (!error.response) {
         setErrorMsg('Gagal terhubung ke server (Network Error). Pastikan backend aktif.');
