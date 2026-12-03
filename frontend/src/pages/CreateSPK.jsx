@@ -273,28 +273,6 @@ const CreateSPK = () => {
   const sectionClass = "bg-white p-6 rounded-xl border border-gray-200 shadow-sm";
   const labelClass = "block text-sm font-semibold text-gray-700 mb-1.5";
 
-  const ErrorAlert = () => {
-    if (errorMsg) {
-      return (
-        <div className="bg-red-50 border-l-4 border-red-500 p-4 mb-6 text-sm text-red-700 rounded-r shadow-sm">
-          <p className="font-bold">Error!</p>
-          <p>{errorMsg}</p>
-        </div>
-      );
-    }
-    
-    if (selectedKendaraan?.status_legalitas === 'EXPIRED') {
-      return (
-        <div className="bg-red-50 border-l-4 border-red-500 p-4 mb-6 text-sm text-red-700 rounded-r shadow-sm">
-          <p className="font-bold">Peringatan Legalitas!</p>
-          <p>SPK tidak dapat diterbitkan. Pajak kendaraan ini telah mati (EXPIRED). Harap selesaikan administrasi legalitas terlebih dahulu di Menu Manajemen Legalitas.</p>
-        </div>
-      );
-    }
-
-    return null;
-  };
-
   return (
     <div className="max-w-5xl mx-auto">
       {/* Header */}
@@ -303,7 +281,19 @@ const CreateSPK = () => {
         <p className="text-blue-100 text-sm mt-1">Isi satu form — sistem akan mengisi otomatis ke 5 lembar surat</p>
       </div>
 
-      <ErrorAlert />
+      {errorMsg && (
+        <div className="bg-red-50 border-l-4 border-red-500 p-4 mb-6 text-sm text-red-700 rounded-r shadow-sm">
+          <p className="font-bold">Error!</p>
+          <p>{errorMsg}</p>
+        </div>
+      )}
+
+      {selectedKendaraan?.status_legalitas === 'EXPIRED' && (
+        <div className="bg-amber-50 border-l-4 border-amber-500 p-4 mb-6 text-sm text-amber-800 rounded-r shadow-sm">
+          <p className="font-bold">Informasi Legalitas Kendaraan</p>
+          <p>Status pajak/legalitas kendaraan ini tercatat <strong>EXPIRED</strong>. Pembuatan SPK perbaikan tetap diizinkan — silakan lanjutkan pengajuan SPK dan selesaikan administrasi pajak pada Menu Legalitas bila diperlukan.</p>
+        </div>
+      )}
 
       <form onSubmit={handleSubmit} className="space-y-6">
 
@@ -523,7 +513,7 @@ const CreateSPK = () => {
           </button>
           <button
             type="submit"
-            disabled={submitting || uploadingPhoto || selectedKendaraan?.status_legalitas === 'EXPIRED'}
+            disabled={submitting || uploadingPhoto}
             className="bg-blue-600 text-white px-10 py-3.5 rounded-xl font-bold text-base hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed transition-all shadow-lg hover:shadow-xl hover:-translate-y-0.5 transform"
           >
             {submitting ? 'Mengirim Pengajuan...' : '📨 Kirim Pengajuan SPK'}
