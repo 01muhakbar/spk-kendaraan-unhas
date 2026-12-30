@@ -179,6 +179,8 @@ const MasterDashboard = ({ onSettingsSaved }) => {
   const [downloadProgress, setDownloadProgress] = useState({ current: 0, total: 0 });
   
   // Settings State
+  const [settingsSubTab, setSettingsSubTab] = useState('users');
+  const [settingsLiveConnected, setSettingsLiveConnected] = useState(false);
   const [logoPreview, setLogoPreview] = useState(null);
   const [logoFile, setLogoFile] = useState(null);
   const [savedLogoUrl, setSavedLogoUrl] = useState(null);
@@ -187,6 +189,10 @@ const MasterDashboard = ({ onSettingsSaved }) => {
   const [savingKop, setSavingKop] = useState(false);
   const [logoError, setLogoError] = useState('');
   const [kopError, setKopError] = useState('');
+  const [titleSuccess, setTitleSuccess] = useState('');
+  const [logoSuccess, setLogoSuccess] = useState('');
+  const [kopSuccess, setKopSuccess] = useState('');
+  const [lembarSuccess, setLembarSuccess] = useState('');
   const logoInput = useRef(null);
   const logoSaveLock = useRef(false);
   const kopSaveLock = useRef(false);
@@ -305,6 +311,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
     let vehicleEs = null;
     let signatoryEs = null;
     let vendorEs = null;
+    let settingsEs = null;
     try {
       userEs = new EventSource(`${API}/admin/users/events`, { withCredentials: true });
       userEs.addEventListener('user_update', () => {
@@ -391,14 +398,43 @@ const MasterDashboard = ({ onSettingsSaved }) => {
       // fallback ignore
     }
 
+    try {
+      settingsEs = new EventSource(`${API}/settings/events`);
+      settingsEs.addEventListener('connected', () => setSettingsLiveConnected(true));
+      settingsEs.addEventListener('settings_update', async (event) => {
+        try {
+          const payload = JSON.parse(event.data);
+          if (payload?.logo_url) {
+            setSavedLogoUrl(resolveLogoUrl(payload.logo_url));
+          }
+          if (payload?.kop && typeof payload.kop === 'object') {
+            setKopSettings((prev) => ({ ...prev, ...payload.kop }));
+          } else if (payload?.APP_TITLE) {
+            setKopSettings((prev) => ({ ...prev, APP_TITLE: payload.APP_TITLE }));
+          }
+          if (payload?.scope === 'LEMBAR') {
+            const latestLembar = await fetchLembar();
+            setLembarSettings(latestLembar);
+          }
+        } catch {
+          // ignore malformed payload
+        }
+      });
+      settingsEs.onerror = () => setSettingsLiveConnected(false);
+    } catch {
+      // fallback ignore
+    }
+
     return () => {
       if (userEs) userEs.close();
       if (vehicleEs) vehicleEs.close();
       if (signatoryEs) signatoryEs.close();
       if (vendorEs) vendorEs.close();
+      if (settingsEs) settingsEs.close();
       setVehicleLiveConnected(false);
       setSignatoryLiveConnected(false);
       setVendorLiveConnected(false);
+      setSettingsLiveConnected(false);
     };
   }, [isAdmin, loadPendingUsersCount, loadTrashedSpks]);
 
@@ -1220,16 +1256,45 @@ const MasterDashboard = ({ onSettingsSaved }) => {
   };
 
   // Settings
+  const DEFAULT_KOP_TEXTS = {
+    KOP_KIRI_1: 'KEMENTERIAN PENDIDIKAN TINGGI, SAINS,',
+    KOP_KIRI_2: 'DAN TEKNOLOGI',
+    KOP_KIRI_3: 'UNIVERSITAS HASANUDDIN',
+    KOP_KIRI_4: '',
+    KOP_KANAN_1: 'Jalan Perintis Kemerdekaan Km. 10',
+    KOP_KANAN_2: 'Tamalanrea, Makassar 90245',
+    KOP_KANAN_3: 'Telepon (0411) 586200',
+    KOP_KANAN_4: 'e-mail: office@unhas.ac.id',
+    KOP_KANAN_5: 'Laman: www.unhas.ac.id'
+  };
+
+  const DEFAULT_LEMBAR_TEXTS = {
+    LEMBAR1_PENGANTAR: 'Dengan hormat dilaporkan bahwa kendaraan dinas operasional Universitas Hasanuddin:',
+    LEMBAR1_DUGAAN: 'Adapun dugaan kerusakan sebagai berikut:',
+    LEMBAR1_PENUTUP: 'Demikian laporan ini dibuat dengan sebenar-benarnya untuk dapat ditindaklanjuti sebagaimana mestinya.',
+    LEMBAR2_JUDUL: 'Surat Pengantar Pemeriksaan Kendaraan Dinas',
+    LEMBAR2_PENGANTAR: 'Bersama ini kami sampaikan bahwa berdasarkan bukti pengecekan fisik terlampir pada tanggal {{tanggal_laporan}}, mohon bantuan Tim Teknisi Kendaraan Dinas Universitas Hasanuddin untuk melakukan pemeriksaan/pengecekan fisik terhadap kendaraan dinas dengan data sebagai berikut:',
+    LEMBAR2_PENUTUP: 'Demikian surat pengantar ini dibuat untuk dapat ditindaklanjuti sebagaimana mestinya.',
+    LEMBAR3_JUDUL: 'Bukti Pengecekan / Pemeriksaan Fisik Kendaraan Dinas',
+    LEMBAR3_PENUTUP: 'Demikian hasil pengecekan ini kami laporkan untuk dapat ditindaklanjuti.',
+    LEMBAR4_JUDUL: 'PERMINTAAN PEMERIKSAAN / PERBAIKAN KENDARAAN',
+    LEMBAR4_PENGANTAR: 'Mohon diperiksa/diperbaiki Kendaraan Dinas Universitas Hasanuddin:',
+    LEMBAR4_PEKERJAAN: 'Adapun pekerjaan yang dimohonkan:',
+    LEMBAR4_PENUTUP: 'Demikian surat permintaan ini disampaikan, atas perhatian dan kerja samanya diucapkan terima kasih.',
+    LEMBAR5_JUDUL: 'Tanda Terima Pekerjaan Perbaikan Kendaraan Dinas',
+    LEMBAR5_PENGANTAR: 'Pada hari ini, {{tanggal_masuk_bengkel}} atau {{tanggal_masuk_terbilang}}, telah diserahterimakan kendaraan dinas sebagai berikut:'
+  };
+
   const handleLogoSelection = (event) => {
     const file = event.target.files[0];
-    setErrorMsg('');
-    setSuccessMsg('');
+    setLogoError('');
+    setLogoSuccess('');
     if (!file) {
       setLogoFile(null);
       return;
     }
     if (!LOGO_TYPES.includes(file.type) || file.size > MAX_LOGO_BYTES) {
-      setErrorMsg(!LOGO_TYPES.includes(file.type) ? 'Format logo harus JPG, PNG, atau GIF.' : 'Ukuran logo maksimal 4 MB.');
+      setLogoError(!LOGO_TYPES.includes(file.type) ? 'Format logo harus JPG, PNG, atau GIF.' : 'Ukuran logo maksimal 4 MB.');
       setLogoFile(null);
       event.target.value = '';
       return;
@@ -1241,19 +1306,19 @@ const MasterDashboard = ({ onSettingsSaved }) => {
     if (!logoFile || logoSaveLock.current) return;
     logoSaveLock.current = true;
     setSavingLogo(true);
-    setErrorMsg('');
-    setSuccessMsg('');
+    setLogoError('');
+    setLogoSuccess('');
     const formData = new FormData();
     formData.append('logo', logoFile);
     try {
       const { data } = await axios.post(`${API}/settings/logo`, formData);
       setSavedLogoUrl(resolveLogoUrl(data.logo_url));
       onSettingsSaved?.({ logo_url: data.logo_url });
-      setSuccessMsg('Logo resmi berhasil diunggah dan disimpan!');
+      setLogoSuccess('Logo resmi berhasil diunggah dan langsung diterapkan!');
       setLogoError('');
       setLogoFile(null);
       if (logoInput.current) logoInput.current.value = '';
-      setTimeout(() => setSuccessMsg(''), 5000); // Hilang dalam 5 detik
+      setTimeout(() => setLogoSuccess(''), 5000);
     } catch (err) {
       setLogoError(`Gagal menyimpan logo: ${getErrorMessage(err)}`);
     } finally {
@@ -1265,19 +1330,34 @@ const MasterDashboard = ({ onSettingsSaved }) => {
   const handleSaveKopSettings = async (e, titleOnly = false) => {
     e.preventDefault();
     if (!kopLoaded || kopSaveLock.current) return;
+    if (titleOnly) {
+      const trimmedTitle = (kopSettings.APP_TITLE || '').trim();
+      if (trimmedTitle.length < 2) {
+        setKopError('Judul aplikasi minimal 2 karakter dan tidak boleh kosong.');
+        return;
+      }
+    }
     kopSaveLock.current = true;
     setSavingKop(true);
-    setErrorMsg('');
-    setSuccessMsg('');
+    setKopError('');
+    if (titleOnly) setTitleSuccess('');
+    else setKopSuccess('');
     try {
-      const values = titleOnly ? { APP_TITLE: kopSettings.APP_TITLE } : { ...kopSettings };
+      const values = titleOnly
+        ? { APP_TITLE: (kopSettings.APP_TITLE || '').trim() }
+        : { ...kopSettings, APP_TITLE: (kopSettings.APP_TITLE || '').trim() || 'SPK Kendaraan UNHAS' };
       await axios.post(`${API}/settings/kop`, values);
       onSettingsSaved?.(values);
-      setSuccessMsg('Pengaturan teks dan tata letak Kop Surat berhasil disimpan!');
+      if (titleOnly) {
+        setTitleSuccess('Judul aplikasi berhasil disimpan dan langsung diterapkan!');
+        setTimeout(() => setTitleSuccess(''), 5000);
+      } else {
+        setKopSuccess('Pengaturan teks dan tata letak Kop Surat berhasil disimpan!');
+        setTimeout(() => setKopSuccess(''), 5000);
+      }
       setKopError('');
-      setTimeout(() => setSuccessMsg(''), 5000);
     } catch (err) {
-      setKopError(`Gagal menyimpan pengaturan kop surat: ${getErrorMessage(err)}`);
+      setKopError(`Gagal menyimpan pengaturan: ${getErrorMessage(err)}`);
     } finally {
       kopSaveLock.current = false;
       setSavingKop(false);
@@ -1289,13 +1369,13 @@ const MasterDashboard = ({ onSettingsSaved }) => {
     if (!lembarLoaded || lembarSaveLock.current) return;
     lembarSaveLock.current = true;
     setSavingLembar(true);
-    setErrorMsg('');
-    setSuccessMsg('');
+    setLembarError('');
+    setLembarSuccess('');
     try {
       await axios.post(`${API}/settings/lembar`, lembarSettings);
-      setSuccessMsg('Pengaturan teks lembar cetak berhasil disimpan!');
+      setLembarSuccess('Pengaturan teks lembar cetak (1–5) berhasil disimpan!');
       setLembarError('');
-      setTimeout(() => setSuccessMsg(''), 5000);
+      setTimeout(() => setLembarSuccess(''), 5000);
     } catch (err) {
       setLembarError(`Gagal menyimpan pengaturan teks lembar: ${getErrorMessage(err)}`);
     } finally {
@@ -2970,234 +3050,418 @@ const MasterDashboard = ({ onSettingsSaved }) => {
             {/* TAB: SETTINGS */}
             {activeTab === 'settings' && isAdmin && (
               <div>
-                <h2 className="text-lg sm:text-xl font-bold mb-4 text-gray-800">Pengaturan Sistem</h2>
-                <SuccessAlert message={successMsg} onClose={() => setSuccessMsg('')} />
-                <div className="mb-6">
-                  <UserManagementPanel />
+                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 mb-4">
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h2 className="text-lg sm:text-xl font-bold text-gray-800">Pengaturan Sistem</h2>
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
+                          settingsLiveConnected
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-gray-100 text-gray-500 border-gray-200'
+                        }`}
+                        title={settingsLiveConnected ? 'Pengaturan tersinkronisasi secara realtime' : 'Menghubungkan sinkronisasi realtime...'}
+                      >
+                        <span className={`w-2 h-2 rounded-full ${settingsLiveConnected ? 'bg-emerald-500 animate-pulse' : 'bg-gray-400'}`}></span>
+                        {settingsLiveConnected ? 'Live Sync' : 'Offline'}
+                      </span>
+                    </div>
+                    <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
+                      Kelola akun pengguna, identitas &amp; kop surat institusi, serta teks standar lembar cetak SPK.
+                    </p>
+                  </div>
                 </div>
-                
-                <div className="bg-gray-50 p-4 sm:p-6 rounded-xl border border-gray-200 max-w-xl">
-                  <h3 className="font-semibold text-base sm:text-lg text-gray-800 mb-2">Identitas Aplikasi</h3>
-                  <p className="text-xs sm:text-sm text-gray-500 mb-4">Ubah judul aplikasi dan logo resmi yang muncul pada dokumen cetak SPK maupun navbar.</p>
-                  
-                  {kopError && (
-                    <div className="bg-red-50 border-l-4 border-red-500 p-3 mb-4 text-sm text-red-700 rounded shadow-sm">
-                      <p>{kopError}</p>
-                      <button type="button" onClick={() => fetchData('settings')} className="text-blue-700 underline mt-1">Coba Muat Ulang</button>
-                    </div>
-                  )}
 
-                  <fieldset disabled={!kopLoaded || savingKop} className="mb-6 min-w-0 disabled:opacity-60">
-                    <label className="block text-xs font-semibold mb-1 text-gray-600">Judul Aplikasi</label>
-                    <input 
-                      type="text" 
-                      className={inputClass} 
-                      value={kopSettings.APP_TITLE || ''} 
-                      onChange={e => setKopSettings({...kopSettings, APP_TITLE: e.target.value})} 
-                      placeholder="SPK Kendaraan UNHAS" 
-                    />
-                    <div className="mt-2 sm:text-right">
-                      <button type="button" onClick={e => handleSaveKopSettings(e, true)} className="w-full sm:w-auto bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 sm:py-2 rounded-lg font-semibold text-sm transition-colors shadow-sm">
-                        💾 Simpan Judul
-                      </button>
-                    </div>
-                  </fieldset>
+                {/* Navigasi Sub-Tab Pengaturan */}
+                <div className="flex border-b border-gray-200 mb-5 overflow-x-auto" role="tablist" aria-label="Sub-tab Pengaturan Sistem">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={settingsSubTab === 'users'}
+                    onClick={() => setSettingsSubTab('users')}
+                    className={`cursor-pointer px-4 py-2.5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap inline-flex items-center gap-1.5 transition-colors ${
+                      settingsSubTab === 'users'
+                        ? 'border-blue-600 text-blue-700 bg-blue-50/70'
+                        : 'border-transparent text-gray-600 hover:text-gray-900 hover:bg-gray-50'
+                    }`}
+                  >
+                    <span>Manajemen Akun</span>
+                    {pendingUsersCount > 0 && (
+                      <span className="bg-amber-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full leading-none">
+                        {pendingUsersCount}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={settingsSubTab === 'identity'}
+                    onClick={() => setSettingsSubTab('identity')}
+                    className={`cursor-pointer px-4 py-2.5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-colors ${
+                      settingsSubTab === 'identity'
+                        ? 'border-blue-600 text-blue-700 bg-blue-50/70'
+                        : 'border-transparent text-gray-600 hover:text-gray-900 hover:bg-gray-50'
+                    }`}
+                  >
+                    Identitas &amp; Kop Surat
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={settingsSubTab === 'lembar'}
+                    onClick={() => setSettingsSubTab('lembar')}
+                    className={`cursor-pointer px-4 py-2.5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-colors ${
+                      settingsSubTab === 'lembar'
+                        ? 'border-blue-600 text-blue-700 bg-blue-50/70'
+                        : 'border-transparent text-gray-600 hover:text-gray-900 hover:bg-gray-50'
+                    }`}
+                  >
+                    Teks Lembar Cetak (1–5)
+                  </button>
+                </div>
 
-                  <hr className="my-6 border-gray-300" />
-                  
-                  <h4 className="font-semibold text-gray-700 border-b border-gray-300 pb-2 mb-3">Logo Institusi</h4>
-                  
-                  {logoError && (
-                    <div className="bg-red-50 border-l-4 border-red-500 p-3 mb-4 text-sm text-red-700 rounded shadow-sm">
-                      <p>{logoError}</p>
-                      <button type="button" onClick={() => fetchData('settings')} className="text-blue-700 underline mt-1">Coba Muat Ulang</button>
-                    </div>
-                  )}
+                {/* SUB-TAB 1: MANAJEMEN AKUN */}
+                {settingsSubTab === 'users' && (
+                  <div className="mb-6">
+                    <UserManagementPanel />
+                  </div>
+                )}
 
-                  <div className="flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-6 mb-4">
-                    <div className="w-24 h-24 shrink-0 bg-white border border-gray-300 rounded-md flex items-center justify-center overflow-hidden p-2 mx-auto sm:mx-0">
-                      {logoPreview ? <img src={logoPreview} alt="Logo Preview" className="max-w-full max-h-full object-contain" /> : <span className="text-xs text-gray-400">Tanpa Logo</span>}
+                {/* SUB-TAB 2: IDENTITAS APLIKASI & KOP SURAT */}
+                {settingsSubTab === 'identity' && (
+                  <div className="space-y-6 max-w-4xl">
+                    {/* Identitas Aplikasi & Logo */}
+                    <div className="bg-gray-50 p-4 sm:p-6 rounded-xl border border-gray-200">
+                      <h3 className="font-semibold text-base sm:text-lg text-gray-800 mb-1">Identitas Aplikasi &amp; Logo Institusi</h3>
+                      <p className="text-xs sm:text-sm text-gray-500 mb-4">
+                        Ubah judul aplikasi dan logo resmi yang tampil pada navbar, halaman login/register, dokumen SPK, surat SAMSAT, dan SPJ Excel.
+                      </p>
+
+                      {kopError && (
+                        <div role="alert" className="bg-red-50 border-l-4 border-red-500 p-3 mb-4 text-sm text-red-700 rounded shadow-sm">
+                          <p>{kopError}</p>
+                          <button type="button" onClick={() => fetchData('settings')} className="cursor-pointer text-blue-700 underline mt-1 text-xs font-semibold">Coba Muat Ulang</button>
+                        </div>
+                      )}
+                      <SuccessAlert message={titleSuccess} onClose={() => setTitleSuccess('')} />
+
+                      <fieldset disabled={!kopLoaded || savingKop} className="mb-6 min-w-0 disabled:opacity-60">
+                        <label htmlFor="setting-app-title" className="block text-xs font-semibold mb-1 text-gray-700">
+                          Judul Aplikasi <span className="text-red-500">*</span>
+                        </label>
+                        <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center">
+                          <input
+                            id="setting-app-title"
+                            type="text"
+                            maxLength={150}
+                            className="flex-1 p-2.5 border border-gray-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                            value={kopSettings.APP_TITLE || ''}
+                            onChange={e => setKopSettings({ ...kopSettings, APP_TITLE: e.target.value })}
+                            placeholder="SPK Kendaraan UNHAS"
+                          />
+                          <button
+                            type="button"
+                            onClick={e => handleSaveKopSettings(e, true)}
+                            disabled={!kopLoaded || savingKop}
+                            className="cursor-pointer disabled:opacity-50 w-full sm:w-auto bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-lg font-semibold text-sm transition-colors shadow-xs shrink-0"
+                          >
+                            {savingKop ? 'Menyimpan...' : 'Simpan Judul'}
+                          </button>
+                        </div>
+                      </fieldset>
+
+                      <hr className="my-5 border-gray-300" />
+
+                      <h4 className="font-semibold text-sm text-gray-800 mb-2">Logo Institusi</h4>
+                      {logoError && (
+                        <div role="alert" className="bg-red-50 border-l-4 border-red-500 p-3 mb-4 text-sm text-red-700 rounded shadow-sm flex justify-between items-center gap-2">
+                          <span>{logoError}</span>
+                          <button type="button" onClick={() => setLogoError('')} className="cursor-pointer font-bold text-lg leading-none" aria-label="Tutup error logo">&times;</button>
+                        </div>
+                      )}
+                      <SuccessAlert message={logoSuccess} onClose={() => setLogoSuccess('')} />
+
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-4 mb-4">
+                        <div className="w-24 h-24 shrink-0 bg-white border border-gray-300 rounded-lg flex items-center justify-center overflow-hidden p-2 mx-auto sm:mx-0">
+                          {logoPreview ? (
+                            <img src={logoPreview} alt="Pratinjau Logo Institusi" className="max-w-full max-h-full object-contain" />
+                          ) : (
+                            <span className="text-xs text-gray-400">Tanpa Logo</span>
+                          )}
+                        </div>
+                        <div className="min-w-0 max-w-full flex-1 space-y-2">
+                          <input
+                            ref={logoInput}
+                            id="setting-logo-file"
+                            aria-label="Logo Institusi"
+                            type="file"
+                            accept="image/jpeg,image/png,image/gif"
+                            disabled={savingLogo}
+                            onChange={handleLogoSelection}
+                            className="block w-full text-xs sm:text-sm text-gray-600 file:cursor-pointer file:mr-3 file:py-2 file:px-3.5 file:rounded-lg file:border-0 file:text-xs sm:file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
+                          />
+                          <p className="text-[11px] text-gray-500">
+                            Format yang didukung: <strong>JPG, PNG, atau GIF</strong> • Ukuran maksimal <strong>4 MB</strong>. Logo disimpan permanen di Cloudinary &amp; database.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={handleSaveLogo}
+                            disabled={!logoFile || savingLogo}
+                            aria-busy={savingLogo}
+                            className={`${btnClass} w-full sm:w-auto min-w-36 py-2 disabled:opacity-50 disabled:cursor-not-allowed`}
+                          >
+                            {savingLogo ? 'Mengunggah...' : 'Simpan Logo'}
+                          </button>
+                        </div>
+                      </div>
                     </div>
-                    <div className="min-w-0 max-w-full flex-1">
-                      <input ref={logoInput} aria-label="Logo Institusi" type="file" accept="image/jpeg,image/png,image/gif" disabled={savingLogo} onChange={handleLogoSelection} className="block w-full text-xs sm:text-sm text-gray-500 file:mr-3 file:py-2 file:px-3.5 file:rounded-md file:border-0 file:text-xs sm:file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100" />
+
+                    {/* Teks & Tata Letak Kop Surat + Live Preview */}
+                    <div className="bg-gray-50 p-4 sm:p-6 rounded-xl border border-gray-200">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+                        <div>
+                          <h3 className="font-semibold text-base sm:text-lg text-gray-800">Teks &amp; Tata Letak Kop Surat</h3>
+                          <p className="text-xs sm:text-sm text-gray-500">Atur baris teks identitas institusi (kiri) dan alamat/kontak (kanan).</p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!kopLoaded || savingKop}
+                          onClick={() => setKopSettings((prev) => ({ ...prev, ...DEFAULT_KOP_TEXTS }))}
+                          className="cursor-pointer px-3 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-xs font-semibold text-gray-700 self-start sm:self-auto"
+                          title="Mengisi ulang form dengan teks default UNHAS (belum tersimpan sebelum klik Simpan)"
+                        >
+                          Muat Teks Default
+                        </button>
+                      </div>
+
+                      {/* Pratinjau Langsung Kop Surat */}
+                      <div className="bg-white border border-gray-300 rounded-lg p-4 mb-5 shadow-2xs">
+                        <span className="block text-[10px] font-bold uppercase tracking-wider text-gray-400 mb-2">Pratinjau Kop Surat Dokumen</span>
+                        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pb-3 border-b-2 border-gray-800">
+                          <div className="flex items-center gap-3">
+                            <div className="w-14 h-14 shrink-0 flex items-center justify-center">
+                              {logoPreview ? (
+                                <img src={logoPreview} alt="Logo Kop" className="max-w-full max-h-full object-contain" />
+                              ) : (
+                                <span className="text-[10px] text-gray-400 border border-dashed border-gray-300 p-2 rounded">Logo</span>
+                              )}
+                            </div>
+                            <div className="text-center sm:text-left leading-tight">
+                              {kopSettings.KOP_KIRI_1 && <p className="text-xs font-semibold text-gray-900">{kopSettings.KOP_KIRI_1}</p>}
+                              {kopSettings.KOP_KIRI_2 && <p className="text-xs font-semibold text-gray-900">{kopSettings.KOP_KIRI_2}</p>}
+                              {kopSettings.KOP_KIRI_3 && <p className="text-sm font-extrabold text-gray-900">{kopSettings.KOP_KIRI_3}</p>}
+                              {kopSettings.KOP_KIRI_4 && <p className="text-xs font-semibold text-gray-800">{kopSettings.KOP_KIRI_4}</p>}
+                            </div>
+                          </div>
+                          <div className="text-center sm:text-right text-[11px] text-gray-700 leading-snug">
+                            {kopSettings.KOP_KANAN_1 && <p>{kopSettings.KOP_KANAN_1}</p>}
+                            {kopSettings.KOP_KANAN_2 && <p>{kopSettings.KOP_KANAN_2}</p>}
+                            {kopSettings.KOP_KANAN_3 && <p>{kopSettings.KOP_KANAN_3}</p>}
+                            {kopSettings.KOP_KANAN_4 && <p>{kopSettings.KOP_KANAN_4}</p>}
+                            {kopSettings.KOP_KANAN_5 && <p>{kopSettings.KOP_KANAN_5}</p>}
+                          </div>
+                        </div>
+                      </div>
+
+                      <SuccessAlert message={kopSuccess} onClose={() => setKopSuccess('')} />
+
+                      <form onSubmit={handleSaveKopSettings} className="space-y-6">
+                        <fieldset disabled={!kopLoaded || savingKop} className="min-w-0 space-y-6 disabled:opacity-60">
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                            {/* Bagian Kiri */}
+                            <div className="space-y-2">
+                              <h4 className="font-semibold text-gray-700 border-b border-gray-300 pb-2 mb-3 text-sm">Teks Utama (Sebelah Logo)</h4>
+                              <div>
+                                <label htmlFor="kop-kiri-1" className="block text-xs font-semibold mb-1 text-gray-600">Baris 1</label>
+                                <input id="kop-kiri-1" type="text" maxLength={200} className={inputClass} value={kopSettings.KOP_KIRI_1 || ''} onChange={e => setKopSettings({ ...kopSettings, KOP_KIRI_1: e.target.value })} placeholder="KEMENTERIAN PENDIDIKAN TINGGI, SAINS," />
+                              </div>
+                              <div>
+                                <label htmlFor="kop-kiri-2" className="block text-xs font-semibold mb-1 text-gray-600">Baris 2</label>
+                                <input id="kop-kiri-2" type="text" maxLength={200} className={inputClass} value={kopSettings.KOP_KIRI_2 || ''} onChange={e => setKopSettings({ ...kopSettings, KOP_KIRI_2: e.target.value })} placeholder="DAN TEKNOLOGI" />
+                              </div>
+                              <div>
+                                <label htmlFor="kop-kiri-3" className="block text-xs font-semibold mb-1 text-gray-600">Baris 3</label>
+                                <input id="kop-kiri-3" type="text" maxLength={200} className={inputClass} value={kopSettings.KOP_KIRI_3 || ''} onChange={e => setKopSettings({ ...kopSettings, KOP_KIRI_3: e.target.value })} placeholder="UNIVERSITAS HASANUDDIN" />
+                              </div>
+                              <div>
+                                <label htmlFor="kop-kiri-4" className="block text-xs font-semibold mb-1 text-gray-600">Baris 4 (Opsional)</label>
+                                <input id="kop-kiri-4" type="text" maxLength={200} className={inputClass} value={kopSettings.KOP_KIRI_4 || ''} onChange={e => setKopSettings({ ...kopSettings, KOP_KIRI_4: e.target.value })} placeholder="Cth: FAKULTAS KEDOKTERAN (opsional)" />
+                              </div>
+                            </div>
+
+                            {/* Bagian Kanan */}
+                            <div className="space-y-2">
+                              <h4 className="font-semibold text-gray-700 border-b border-gray-300 pb-2 mb-3 text-sm">Teks Alamat &amp; Kontak (Kanan)</h4>
+                              <div>
+                                <label htmlFor="kop-kanan-1" className="block text-xs font-semibold mb-1 text-gray-600">Baris 1</label>
+                                <input id="kop-kanan-1" type="text" maxLength={200} className={inputClass} value={kopSettings.KOP_KANAN_1 || ''} onChange={e => setKopSettings({ ...kopSettings, KOP_KANAN_1: e.target.value })} placeholder="Jalan Perintis Kemerdekaan Km. 10" />
+                              </div>
+                              <div>
+                                <label htmlFor="kop-kanan-2" className="block text-xs font-semibold mb-1 text-gray-600">Baris 2</label>
+                                <input id="kop-kanan-2" type="text" maxLength={200} className={inputClass} value={kopSettings.KOP_KANAN_2 || ''} onChange={e => setKopSettings({ ...kopSettings, KOP_KANAN_2: e.target.value })} placeholder="Tamalanrea, Makassar 90245" />
+                              </div>
+                              <div>
+                                <label htmlFor="kop-kanan-3" className="block text-xs font-semibold mb-1 text-gray-600">Baris 3</label>
+                                <input id="kop-kanan-3" type="text" maxLength={200} className={inputClass} value={kopSettings.KOP_KANAN_3 || ''} onChange={e => setKopSettings({ ...kopSettings, KOP_KANAN_3: e.target.value })} placeholder="Telepon (0411) 586200" />
+                              </div>
+                              <div>
+                                <label htmlFor="kop-kanan-4" className="block text-xs font-semibold mb-1 text-gray-600">Baris 4</label>
+                                <input id="kop-kanan-4" type="text" maxLength={200} className={inputClass} value={kopSettings.KOP_KANAN_4 || ''} onChange={e => setKopSettings({ ...kopSettings, KOP_KANAN_4: e.target.value })} placeholder="e-mail: office@unhas.ac.id" />
+                              </div>
+                              <div>
+                                <label htmlFor="kop-kanan-5" className="block text-xs font-semibold mb-1 text-gray-600">Baris 5</label>
+                                <input id="kop-kanan-5" type="text" maxLength={200} className={inputClass} value={kopSettings.KOP_KANAN_5 || ''} onChange={e => setKopSettings({ ...kopSettings, KOP_KANAN_5: e.target.value })} placeholder="Laman: www.unhas.ac.id" />
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-2 border-t border-gray-200">
+                            <span className="text-xs text-gray-500">Perubahan Kop Surat langsung berlaku untuk cetak SPK, SAMSAT, dan Excel.</span>
+                            <button type="submit" disabled={!kopLoaded || savingKop} className={`${btnClass} w-full sm:w-auto py-2.5 sm:py-2 px-5 disabled:opacity-50`}>
+                              {savingKop ? 'Menyimpan...' : 'Simpan Pengaturan Kop'}
+                            </button>
+                          </div>
+                        </fieldset>
+                      </form>
                     </div>
                   </div>
-                  <button type="button" onClick={handleSaveLogo} disabled={!logoFile || savingLogo} aria-busy={savingLogo} className={`${btnClass} w-full sm:w-auto min-w-32 py-2.5 sm:py-2 disabled:opacity-50 disabled:cursor-not-allowed`}>{savingLogo ? 'Menyimpan...' : '💾 Simpan Logo'}</button>
-                </div>
-                
-                <div className="bg-gray-50 p-4 sm:p-6 rounded-xl border border-gray-200 mt-6 max-w-4xl">
-                  <h3 className="font-semibold text-lg text-gray-800 mb-2">Teks & Tata Letak Kop Surat</h3>
-                  <p className="text-sm text-gray-500 mb-4">Atur baris teks identitas institusi (kiri) dan kontak (kanan).</p>
-                  
-                  {kopError && (
-                    <div className="bg-red-50 border-l-4 border-red-500 p-3 mb-4 text-sm text-red-700 rounded shadow-sm">
-                      <p>{kopError}</p>
+                )}
+
+                {/* SUB-TAB 3: PENGATURAN TEKS LEMBAR CETAK (1-5) */}
+                {settingsSubTab === 'lembar' && (
+                  <div className="bg-gray-50 p-4 sm:p-6 rounded-xl border border-gray-200 max-w-4xl mb-8">
+                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 mb-4">
+                      <div>
+                        <h3 className="font-semibold text-base sm:text-lg text-gray-800 mb-1">Pengaturan Teks Lembar Cetak (1–5)</h3>
+                        <p className="text-xs sm:text-sm text-gray-500 leading-relaxed">
+                          Ubah teks statis pada masing-masing lembar SPK. Variabel dinamis yang didukung:{' '}
+                          <code className="bg-white border border-gray-200 px-1.5 py-0.5 rounded text-blue-700">{'{{tanggal_laporan}}'}</code>,{' '}
+                          <code className="bg-white border border-gray-200 px-1.5 py-0.5 rounded text-blue-700">{'{{tanggal_masuk_bengkel}}'}</code>, dan{' '}
+                          <code className="bg-white border border-gray-200 px-1.5 py-0.5 rounded text-blue-700">{'{{tanggal_masuk_terbilang}}'}</code>.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!lembarLoaded || savingLembar}
+                        onClick={() => setLembarSettings({ ...DEFAULT_LEMBAR_TEXTS })}
+                        className="cursor-pointer px-3 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-xs font-semibold text-gray-700 shrink-0 self-start"
+                        title="Mengisi ulang form dengan teks default (belum tersimpan sebelum klik Simpan)"
+                      >
+                        Muat Teks Default
+                      </button>
                     </div>
-                  )}
 
-                  <form onSubmit={handleSaveKopSettings} className="space-y-6">
-                    <fieldset disabled={!kopLoaded || savingKop} className="min-w-0 space-y-6 disabled:opacity-60">
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                      {/* Bagian Kiri */}
-                      <div className="space-y-2">
-                        <h4 className="font-semibold text-gray-700 border-b border-gray-300 pb-2 mb-3">Teks Utama (Sebelah Logo)</h4>
-                        <div>
-                          <label className="block text-xs font-semibold mb-1 text-gray-600">Baris 1</label>
-                          <input type="text" className={inputClass} value={kopSettings.KOP_KIRI_1 || ''} onChange={e => setKopSettings({...kopSettings, KOP_KIRI_1: e.target.value})} placeholder="KEMENTERIAN PENDIDIKAN TINGGI, SAINS," />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-semibold mb-1 text-gray-600">Baris 2</label>
-                          <input type="text" className={inputClass} value={kopSettings.KOP_KIRI_2 || ''} onChange={e => setKopSettings({...kopSettings, KOP_KIRI_2: e.target.value})} placeholder="DAN TEKNOLOGI" />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-semibold mb-1 text-gray-600">Baris 3</label>
-                          <input type="text" className={inputClass} value={kopSettings.KOP_KIRI_3 || ''} onChange={e => setKopSettings({...kopSettings, KOP_KIRI_3: e.target.value})} placeholder="UNIVERSITAS HASANUDDIN" />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-semibold mb-1 text-gray-600">Baris 4</label>
-                          <input type="text" className={inputClass} value={kopSettings.KOP_KIRI_4 || ''} onChange={e => setKopSettings({...kopSettings, KOP_KIRI_4: e.target.value})} placeholder="Cth: FAKULTAS KEDOKTERAN (opsional)" />
-                        </div>
+                    {lembarError && (
+                      <div role="alert" className="bg-red-50 border-l-4 border-red-500 p-3 mb-4 text-sm text-red-700 rounded shadow-sm">
+                        <p>{lembarError}</p>
                       </div>
+                    )}
 
-                      {/* Bagian Kanan */}
-                      <div className="space-y-2">
-                        <h4 className="font-semibold text-gray-700 border-b border-gray-300 pb-2 mb-3">Teks Alamat & Kontak (Kanan)</h4>
-                        <div>
-                          <label className="block text-xs font-semibold mb-1 text-gray-600">Baris 1</label>
-                          <input type="text" className={inputClass} value={kopSettings.KOP_KANAN_1 || ''} onChange={e => setKopSettings({...kopSettings, KOP_KANAN_1: e.target.value})} placeholder="Jalan Perintis Kemerdekaan Km. 10" />
+                    <form onSubmit={handleSaveLembarSettings} className="space-y-5">
+                      <fieldset disabled={!lembarLoaded || savingLembar} className="min-w-0 space-y-5 disabled:opacity-60">
+                        {/* LEMBAR 1 */}
+                        <div className="p-4 border border-gray-300 rounded-lg bg-white shadow-2xs">
+                          <h4 className="font-bold text-gray-800 mb-3 text-base border-b pb-2">Lembar 1 — Laporan Kerusakan Kendaraan</h4>
+                          <div className="space-y-3">
+                            <div>
+                              <label htmlFor="lembar1-pengantar" className="block text-xs font-semibold mb-1 text-gray-600">Teks Pengantar</label>
+                              <textarea id="lembar1-pengantar" maxLength={1000} className={inputClass} rows="2" value={lembarSettings.LEMBAR1_PENGANTAR || ''} onChange={e => setLembarSettings({ ...lembarSettings, LEMBAR1_PENGANTAR: e.target.value })}></textarea>
+                            </div>
+                            <div>
+                              <label htmlFor="lembar1-dugaan" className="block text-xs font-semibold mb-1 text-gray-600">Teks Dugaan Kerusakan</label>
+                              <textarea id="lembar1-dugaan" maxLength={1000} className={inputClass} rows="2" value={lembarSettings.LEMBAR1_DUGAAN || ''} onChange={e => setLembarSettings({ ...lembarSettings, LEMBAR1_DUGAAN: e.target.value })}></textarea>
+                            </div>
+                            <div>
+                              <label htmlFor="lembar1-penutup" className="block text-xs font-semibold mb-1 text-gray-600">Teks Penutup</label>
+                              <textarea id="lembar1-penutup" maxLength={1000} className={inputClass} rows="2" value={lembarSettings.LEMBAR1_PENUTUP || ''} onChange={e => setLembarSettings({ ...lembarSettings, LEMBAR1_PENUTUP: e.target.value })}></textarea>
+                            </div>
+                          </div>
                         </div>
-                        <div>
-                          <label className="block text-xs font-semibold mb-1 text-gray-600">Baris 2</label>
-                          <input type="text" className={inputClass} value={kopSettings.KOP_KANAN_2 || ''} onChange={e => setKopSettings({...kopSettings, KOP_KANAN_2: e.target.value})} placeholder="Tamalanrea, Makassar 90245" />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-semibold mb-1 text-gray-600">Baris 3</label>
-                          <input type="text" className={inputClass} value={kopSettings.KOP_KANAN_3 || ''} onChange={e => setKopSettings({...kopSettings, KOP_KANAN_3: e.target.value})} placeholder="Telepon (0411) 586200" />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-semibold mb-1 text-gray-600">Baris 4</label>
-                          <input type="text" className={inputClass} value={kopSettings.KOP_KANAN_4 || ''} onChange={e => setKopSettings({...kopSettings, KOP_KANAN_4: e.target.value})} placeholder="e-mail: office@unhas.ac.id" />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-semibold mb-1 text-gray-600">Baris 5</label>
-                          <input type="text" className={inputClass} value={kopSettings.KOP_KANAN_5 || ''} onChange={e => setKopSettings({...kopSettings, KOP_KANAN_5: e.target.value})} placeholder="Laman: www.unhas.ac.id" />
-                        </div>
-                      </div>
-                    </div>
-                    
-                    <button type="submit" className={`${btnClass} w-full sm:w-auto py-2.5 sm:py-2`}>💾 Simpan Pengaturan Kop</button>
-                    </fieldset>
-                  </form>
-                </div>
 
-                <div className="bg-gray-50 p-4 sm:p-6 rounded-xl border border-gray-200 mt-6 max-w-4xl mb-8">
-                  <h3 className="font-semibold text-lg text-gray-800 mb-2">Pengaturan Teks Lembar Cetak (1-5)</h3>
-                  <p className="text-sm text-gray-500 mb-4">Ubah teks statis pada masing-masing lembar SPK. Gunakan <code>{'{'}{'{'}tanggal_laporan{'}'}{'}'}</code> atau <code>{'{'}{'{'}tanggal_masuk_bengkel{'}'}{'}'}</code> untuk menyisipkan variabel tanggal yang dinamis.</p>
-
-                  {lembarError && (
-                    <div className="bg-red-50 border-l-4 border-red-500 p-3 mb-4 text-sm text-red-700 rounded shadow-sm">
-                      <p>{lembarError}</p>
-                    </div>
-                  )}
-
-                  <form onSubmit={handleSaveLembarSettings} className="space-y-6">
-                    <fieldset disabled={!lembarLoaded || savingLembar} className="min-w-0 space-y-6 disabled:opacity-60">
-                      
-                      {/* LEMBAR 1 */}
-                      <div className="p-4 border border-gray-300 rounded bg-white shadow-sm">
-                        <h4 className="font-bold text-gray-800 mb-3 text-lg border-b pb-2">Lembar 1</h4>
-                        <div className="space-y-3">
-                          <div>
-                            <label className="block text-xs font-semibold mb-1 text-gray-600">Teks Pengantar</label>
-                            <textarea className={inputClass} rows="2" value={lembarSettings.LEMBAR1_PENGANTAR || ''} onChange={e => setLembarSettings({...lembarSettings, LEMBAR1_PENGANTAR: e.target.value})}></textarea>
-                          </div>
-                          <div>
-                            <label className="block text-xs font-semibold mb-1 text-gray-600">Teks Dugaan Kerusakan</label>
-                            <textarea className={inputClass} rows="2" value={lembarSettings.LEMBAR1_DUGAAN || ''} onChange={e => setLembarSettings({...lembarSettings, LEMBAR1_DUGAAN: e.target.value})}></textarea>
-                          </div>
-                          <div>
-                            <label className="block text-xs font-semibold mb-1 text-gray-600">Teks Penutup</label>
-                            <textarea className={inputClass} rows="2" value={lembarSettings.LEMBAR1_PENUTUP || ''} onChange={e => setLembarSettings({...lembarSettings, LEMBAR1_PENUTUP: e.target.value})}></textarea>
+                        {/* LEMBAR 2 */}
+                        <div className="p-4 border border-gray-300 rounded-lg bg-white shadow-2xs">
+                          <h4 className="font-bold text-gray-800 mb-3 text-base border-b pb-2">Lembar 2 — Surat Pengantar Pemeriksaan</h4>
+                          <div className="space-y-3">
+                            <div>
+                              <label htmlFor="lembar2-judul" className="block text-xs font-semibold mb-1 text-gray-600">Judul Lembar</label>
+                              <input id="lembar2-judul" type="text" maxLength={1000} className={inputClass} value={lembarSettings.LEMBAR2_JUDUL || ''} onChange={e => setLembarSettings({ ...lembarSettings, LEMBAR2_JUDUL: e.target.value })} />
+                            </div>
+                            <div>
+                              <label htmlFor="lembar2-pengantar" className="block text-xs font-semibold mb-1 text-gray-600">Teks Pengantar (Gunakan {'{{tanggal_laporan}}'})</label>
+                              <textarea id="lembar2-pengantar" maxLength={1000} className={inputClass} rows="3" value={lembarSettings.LEMBAR2_PENGANTAR || ''} onChange={e => setLembarSettings({ ...lembarSettings, LEMBAR2_PENGANTAR: e.target.value })}></textarea>
+                            </div>
+                            <div>
+                              <label htmlFor="lembar2-penutup" className="block text-xs font-semibold mb-1 text-gray-600">Teks Penutup</label>
+                              <textarea id="lembar2-penutup" maxLength={1000} className={inputClass} rows="2" value={lembarSettings.LEMBAR2_PENUTUP || ''} onChange={e => setLembarSettings({ ...lembarSettings, LEMBAR2_PENUTUP: e.target.value })}></textarea>
+                            </div>
                           </div>
                         </div>
-                      </div>
 
-                      {/* LEMBAR 2 */}
-                      <div className="p-4 border border-gray-300 rounded bg-white shadow-sm">
-                        <h4 className="font-bold text-gray-800 mb-3 text-lg border-b pb-2">Lembar 2</h4>
-                        <div className="space-y-3">
-                          <div>
-                            <label className="block text-xs font-semibold mb-1 text-gray-600">Judul Lembar</label>
-                            <input type="text" className={inputClass} value={lembarSettings.LEMBAR2_JUDUL || ''} onChange={e => setLembarSettings({...lembarSettings, LEMBAR2_JUDUL: e.target.value})} />
-                          </div>
-                          <div>
-                            <label className="block text-xs font-semibold mb-1 text-gray-600">Teks Pengantar (Gunakan {'{'}{'{'}tanggal_laporan{'}'}{'}'})</label>
-                            <textarea className={inputClass} rows="3" value={lembarSettings.LEMBAR2_PENGANTAR || ''} onChange={e => setLembarSettings({...lembarSettings, LEMBAR2_PENGANTAR: e.target.value})}></textarea>
-                          </div>
-                          <div>
-                            <label className="block text-xs font-semibold mb-1 text-gray-600">Teks Penutup</label>
-                            <textarea className={inputClass} rows="2" value={lembarSettings.LEMBAR2_PENUTUP || ''} onChange={e => setLembarSettings({...lembarSettings, LEMBAR2_PENUTUP: e.target.value})}></textarea>
+                        {/* LEMBAR 3 */}
+                        <div className="p-4 border border-gray-300 rounded-lg bg-white shadow-2xs">
+                          <h4 className="font-bold text-gray-800 mb-3 text-base border-b pb-2">Lembar 3 — Bukti Pengecekan Fisik Teknisi</h4>
+                          <div className="space-y-3">
+                            <div>
+                              <label htmlFor="lembar3-judul" className="block text-xs font-semibold mb-1 text-gray-600">Judul Lembar</label>
+                              <input id="lembar3-judul" type="text" maxLength={1000} className={inputClass} value={lembarSettings.LEMBAR3_JUDUL || ''} onChange={e => setLembarSettings({ ...lembarSettings, LEMBAR3_JUDUL: e.target.value })} />
+                            </div>
+                            <div>
+                              <label htmlFor="lembar3-penutup" className="block text-xs font-semibold mb-1 text-gray-600">Teks Penutup</label>
+                              <textarea id="lembar3-penutup" maxLength={1000} className={inputClass} rows="2" value={lembarSettings.LEMBAR3_PENUTUP || ''} onChange={e => setLembarSettings({ ...lembarSettings, LEMBAR3_PENUTUP: e.target.value })}></textarea>
+                            </div>
                           </div>
                         </div>
-                      </div>
 
-                      {/* LEMBAR 3 */}
-                      <div className="p-4 border border-gray-300 rounded bg-white shadow-sm">
-                        <h4 className="font-bold text-gray-800 mb-3 text-lg border-b pb-2">Lembar 3</h4>
-                        <div className="space-y-3">
-                          <div>
-                            <label className="block text-xs font-semibold mb-1 text-gray-600">Judul Lembar</label>
-                            <input type="text" className={inputClass} value={lembarSettings.LEMBAR3_JUDUL || ''} onChange={e => setLembarSettings({...lembarSettings, LEMBAR3_JUDUL: e.target.value})} />
-                          </div>
-                          <div>
-                            <label className="block text-xs font-semibold mb-1 text-gray-600">Teks Penutup</label>
-                            <textarea className={inputClass} rows="2" value={lembarSettings.LEMBAR3_PENUTUP || ''} onChange={e => setLembarSettings({...lembarSettings, LEMBAR3_PENUTUP: e.target.value})}></textarea>
+                        {/* LEMBAR 4 */}
+                        <div className="p-4 border border-gray-300 rounded-lg bg-white shadow-2xs">
+                          <h4 className="font-bold text-gray-800 mb-3 text-base border-b pb-2">Lembar 4 — Permintaan Pemeriksaan / Perbaikan ke Bengkel</h4>
+                          <div className="space-y-3">
+                            <div>
+                              <label htmlFor="lembar4-judul" className="block text-xs font-semibold mb-1 text-gray-600">Judul Lembar</label>
+                              <input id="lembar4-judul" type="text" maxLength={1000} className={inputClass} value={lembarSettings.LEMBAR4_JUDUL || ''} onChange={e => setLembarSettings({ ...lembarSettings, LEMBAR4_JUDUL: e.target.value })} />
+                            </div>
+                            <div>
+                              <label htmlFor="lembar4-pengantar" className="block text-xs font-semibold mb-1 text-gray-600">Teks Pengantar</label>
+                              <textarea id="lembar4-pengantar" maxLength={1000} className={inputClass} rows="2" value={lembarSettings.LEMBAR4_PENGANTAR || ''} onChange={e => setLembarSettings({ ...lembarSettings, LEMBAR4_PENGANTAR: e.target.value })}></textarea>
+                            </div>
+                            <div>
+                              <label htmlFor="lembar4-pekerjaan" className="block text-xs font-semibold mb-1 text-gray-600">Teks Pekerjaan</label>
+                              <textarea id="lembar4-pekerjaan" maxLength={1000} className={inputClass} rows="2" value={lembarSettings.LEMBAR4_PEKERJAAN || ''} onChange={e => setLembarSettings({ ...lembarSettings, LEMBAR4_PEKERJAAN: e.target.value })}></textarea>
+                            </div>
+                            <div>
+                              <label htmlFor="lembar4-penutup" className="block text-xs font-semibold mb-1 text-gray-600">Teks Penutup</label>
+                              <textarea id="lembar4-penutup" maxLength={1000} className={inputClass} rows="2" value={lembarSettings.LEMBAR4_PENUTUP || ''} onChange={e => setLembarSettings({ ...lembarSettings, LEMBAR4_PENUTUP: e.target.value })}></textarea>
+                            </div>
                           </div>
                         </div>
-                      </div>
 
-                      {/* LEMBAR 4 */}
-                      <div className="p-4 border border-gray-300 rounded bg-white shadow-sm">
-                        <h4 className="font-bold text-gray-800 mb-3 text-lg border-b pb-2">Lembar 4</h4>
-                        <div className="space-y-3">
-                          <div>
-                            <label className="block text-xs font-semibold mb-1 text-gray-600">Judul Lembar</label>
-                            <input type="text" className={inputClass} value={lembarSettings.LEMBAR4_JUDUL || ''} onChange={e => setLembarSettings({...lembarSettings, LEMBAR4_JUDUL: e.target.value})} />
-                          </div>
-                          <div>
-                            <label className="block text-xs font-semibold mb-1 text-gray-600">Teks Pengantar</label>
-                            <textarea className={inputClass} rows="2" value={lembarSettings.LEMBAR4_PENGANTAR || ''} onChange={e => setLembarSettings({...lembarSettings, LEMBAR4_PENGANTAR: e.target.value})}></textarea>
-                          </div>
-                          <div>
-                            <label className="block text-xs font-semibold mb-1 text-gray-600">Teks Pekerjaan</label>
-                            <textarea className={inputClass} rows="2" value={lembarSettings.LEMBAR4_PEKERJAAN || ''} onChange={e => setLembarSettings({...lembarSettings, LEMBAR4_PEKERJAAN: e.target.value})}></textarea>
-                          </div>
-                          <div>
-                            <label className="block text-xs font-semibold mb-1 text-gray-600">Teks Penutup</label>
-                            <textarea className={inputClass} rows="2" value={lembarSettings.LEMBAR4_PENUTUP || ''} onChange={e => setLembarSettings({...lembarSettings, LEMBAR4_PENUTUP: e.target.value})}></textarea>
+                        {/* LEMBAR 5 */}
+                        <div className="p-4 border border-gray-300 rounded-lg bg-white shadow-2xs">
+                          <h4 className="font-bold text-gray-800 mb-3 text-base border-b pb-2">Lembar 5 — Tanda Terima Pekerjaan Perbaikan</h4>
+                          <div className="space-y-3">
+                            <div>
+                              <label htmlFor="lembar5-judul" className="block text-xs font-semibold mb-1 text-gray-600">Judul Lembar</label>
+                              <input id="lembar5-judul" type="text" maxLength={1000} className={inputClass} value={lembarSettings.LEMBAR5_JUDUL || ''} onChange={e => setLembarSettings({ ...lembarSettings, LEMBAR5_JUDUL: e.target.value })} />
+                            </div>
+                            <div>
+                              <label htmlFor="lembar5-pengantar" className="block text-xs font-semibold mb-1 text-gray-600">Teks Pengantar (Gunakan {'{{tanggal_masuk_bengkel}}'} dan {'{{tanggal_masuk_terbilang}}'})</label>
+                              <textarea id="lembar5-pengantar" maxLength={1000} className={inputClass} rows="3" value={lembarSettings.LEMBAR5_PENGANTAR || ''} onChange={e => setLembarSettings({ ...lembarSettings, LEMBAR5_PENGANTAR: e.target.value })}></textarea>
+                            </div>
                           </div>
                         </div>
-                      </div>
 
-                      {/* LEMBAR 5 */}
-                      <div className="p-4 border border-gray-300 rounded bg-white shadow-sm">
-                        <h4 className="font-bold text-gray-800 mb-3 text-lg border-b pb-2">Lembar 5</h4>
-                        <div className="space-y-3">
-                          <div>
-                            <label className="block text-xs font-semibold mb-1 text-gray-600">Judul Lembar</label>
-                            <input type="text" className={inputClass} value={lembarSettings.LEMBAR5_JUDUL || ''} onChange={e => setLembarSettings({...lembarSettings, LEMBAR5_JUDUL: e.target.value})} />
-                          </div>
-                          <div>
-                            <label className="block text-xs font-semibold mb-1 text-gray-600">Teks Pengantar (Gunakan {'{'}{'{'}tanggal_masuk_bengkel{'}'}{'}'} dan {'{'}{'{'}tanggal_masuk_terbilang{'}'}{'}'})</label>
-                            <textarea className={inputClass} rows="3" value={lembarSettings.LEMBAR5_PENGANTAR || ''} onChange={e => setLembarSettings({...lembarSettings, LEMBAR5_PENGANTAR: e.target.value})}></textarea>
-                          </div>
+                        <SuccessAlert message={lembarSuccess} onClose={() => setLembarSuccess('')} />
+
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-2 border-t border-gray-200">
+                          <span className="text-xs text-gray-500">Perubahan langsung diterapkan ke Pratinjau Cetak &amp; PDF SPK.</span>
+                          <button type="submit" disabled={!lembarLoaded || savingLembar} className={`${btnClass} w-full sm:w-auto py-2.5 sm:py-2 px-5 disabled:opacity-50`}>
+                            {savingLembar ? 'Menyimpan...' : 'Simpan Pengaturan Teks Lembar'}
+                          </button>
                         </div>
-                      </div>
-
-                      <button type="submit" className={`${btnClass} w-full sm:w-auto py-2.5 sm:py-2`}>💾 Simpan Pengaturan Teks Lembar</button>
-                    </fieldset>
-                  </form>
-                </div>
+                      </fieldset>
+                    </form>
+                  </div>
+                )}
               </div>
             )}
 

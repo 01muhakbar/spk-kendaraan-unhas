@@ -203,29 +203,58 @@ router.post('/kop', authenticate, authorizeRoles('ADMIN'), async (req, res) => {
     if (!entries.length || entries.some(key => typeof req.body[key] !== 'string')) {
       return res.status(400).json({ error: 'Pengaturan harus berisi teks yang valid.' });
     }
+    if (entries.includes('APP_TITLE')) {
+      const trimmedTitle = req.body.APP_TITLE.trim();
+      if (trimmedTitle.length < 2) {
+        return res.status(400).json({ error: 'Judul aplikasi minimal 2 karakter dan tidak boleh kosong.' });
+      }
+      if (trimmedTitle.length > 150) {
+        return res.status(400).json({ error: 'Judul aplikasi maksimal 150 karakter.' });
+      }
+    }
+    if (entries.some(key => key !== 'APP_TITLE' && req.body[key].length > 200)) {
+      return res.status(400).json({ error: 'Setiap baris teks Kop Surat maksimal 200 karakter.' });
+    }
+
+    const sanitizedValues = {};
+    for (const key of entries) {
+      sanitizedValues[key] = key === 'APP_TITLE' ? req.body[key].trim() : req.body[key];
+    }
+
     await sequelize.transaction(async (transaction) => {
       for (const key of entries) {
         await SystemSetting.upsert({
           setting_key: key,
-          setting_value: req.body[key]
+          setting_value: sanitizedValues[key]
         }, { transaction });
       }
     });
+
+    const isTitleOnly = entries.includes('APP_TITLE') && entries.length === 1;
 
     await logAuditSafe({
       userId: req.user?.id,
       aksi: 'UPDATE_KOP_SETTINGS',
       entitas: 'SETTINGS',
-      entitasId: entries.includes('APP_TITLE') && entries.length === 1 ? 'APP_TITLE' : 'KOP_SURAT',
-      detailPerubahan: { updated_keys: entries, ...(entries.includes('APP_TITLE') ? { app_title: req.body.APP_TITLE } : {}) },
+      entitasId: isTitleOnly ? 'APP_TITLE' : 'KOP_SURAT',
+      detailPerubahan: {
+        updated_keys: entries,
+        ...(entries.includes('APP_TITLE') ? { app_title: sanitizedValues.APP_TITLE } : {})
+      },
       ipAddress: getClientIp(req)
     });
 
-    if (entries.includes('APP_TITLE')) {
-      broadcastSettingsUpdate({ APP_TITLE: req.body.APP_TITLE });
-    }
+    broadcastSettingsUpdate({
+      scope: isTitleOnly ? 'APP_TITLE' : 'KOP',
+      ...(entries.includes('APP_TITLE') ? { APP_TITLE: sanitizedValues.APP_TITLE } : {}),
+      kop: sanitizedValues
+    });
     
-    res.json({ message: 'Pengaturan Kop Surat berhasil disimpan' });
+    res.json({
+      message: isTitleOnly
+        ? 'Judul aplikasi berhasil disimpan.'
+        : 'Pengaturan Kop Surat berhasil disimpan.'
+    });
   } catch (error) {
     settingsError(res, error, 'Gagal menyimpan kop surat. Silakan coba lagi.');
   }
@@ -233,6 +262,7 @@ router.post('/kop', authenticate, authorizeRoles('ADMIN'), async (req, res) => {
 
 // GET /api/v1/settings/lembar
 router.get('/lembar', authenticate, authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   try {
     if (!SystemSetting) throw new Error('SystemSetting model is not loaded');
     const keys = [
@@ -290,6 +320,9 @@ router.post('/lembar', authenticate, authorizeRoles('ADMIN'), async (req, res) =
     if (!entries.length || entries.some(key => typeof req.body[key] !== 'string')) {
       return res.status(400).json({ error: 'Pengaturan harus berisi teks yang valid.' });
     }
+    if (entries.some(key => req.body[key].length > 1000)) {
+      return res.status(400).json({ error: 'Setiap teks lembar cetak maksimal 1000 karakter.' });
+    }
     await sequelize.transaction(async (transaction) => {
       for (const key of entries) {
         await SystemSetting.upsert({
@@ -307,8 +340,13 @@ router.post('/lembar', authenticate, authorizeRoles('ADMIN'), async (req, res) =
       detailPerubahan: { updated_keys: entries },
       ipAddress: getClientIp(req)
     });
+
+    broadcastSettingsUpdate({
+      scope: 'LEMBAR',
+      updated_keys: entries
+    });
     
-    res.json({ message: 'Pengaturan teks lembar berhasil disimpan' });
+    res.json({ message: 'Pengaturan teks lembar cetak berhasil disimpan.' });
   } catch (error) {
     settingsError(res, error, 'Gagal menyimpan pengaturan teks lembar. Silakan coba lagi.');
   }

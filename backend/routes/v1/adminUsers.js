@@ -1,5 +1,6 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
+const { Op } = require('sequelize');
 const { z } = require('zod');
 const router = express.Router();
 
@@ -15,6 +16,7 @@ const {
   removeUserEventsClient,
   broadcastUserEvent
 } = require('../../services/userEventsHub');
+const { broadcastVehicleEvent } = require('../../services/vehicleEventsHub');
 
 const BCRYPT_ROUNDS = 10;
 
@@ -107,7 +109,23 @@ async function syncVehicleDriverIfRequested({ syncDriver, role, vehicle, driverN
     typeof vehicle.update === 'function'
   ) {
     await vehicle.update({ nama_sopir: driverName }, { transaction });
+    return typeof vehicle.toJSON === 'function'
+      ? vehicle.toJSON()
+      : { ...vehicle, nama_sopir: driverName };
   }
+  return null;
+}
+
+async function isLastActiveAdmin(targetUser) {
+  if (!targetUser || targetUser.role !== 'ADMIN' || targetUser.status_akun !== 'ACTIVE') {
+    return false;
+  }
+  const activeAdmins = await User.findAll({
+    where: { role: 'ADMIN', status_akun: 'ACTIVE' },
+    attributes: ['id']
+  });
+  if (!Array.isArray(activeAdmins)) return false;
+  return activeAdmins.length <= 1;
 }
 
 // Semua endpoint di bawah ini eksklusif untuk ADMIN
@@ -182,6 +200,7 @@ router.post('/', async (req, res) => {
 
     const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
 
+    let syncedVehicle = null;
     const createdUser = await sequelize.transaction(async (transaction) => {
       const user = await User.create({
         nama_lengkap,
@@ -195,7 +214,7 @@ router.post('/', async (req, res) => {
         kendaraan_id: role === 'CLIENT' ? (kendaraan_id || null) : null
       }, { transaction });
 
-      await syncVehicleDriverIfRequested({
+      syncedVehicle = await syncVehicleDriverIfRequested({
         syncDriver: sync_vehicle_driver,
         role,
         vehicle: entityResult.vehicle,
@@ -224,6 +243,9 @@ router.post('/', async (req, res) => {
 
     const sanitized = sanitizeUser(createdUser);
     broadcastUserEvent({ type: 'USER_CREATED', user: sanitized });
+    if (syncedVehicle) {
+      broadcastVehicleEvent({ type: 'VEHICLE_UPDATED', vehicle: syncedVehicle, actorName: req.user?.nama_lengkap || null });
+    }
 
     return res.status(201).json({
       message: `Akun ${role} berhasil dibuat dan langsung aktif.`,
@@ -258,6 +280,13 @@ router.put('/:id', async (req, res) => {
       return res.status(400).json({ message: 'Admin tidak dapat mengubah role akunnya sendiri.', error: 'Admin tidak dapat mengubah role akunnya sendiri.' });
     }
 
+    if (targetUser.role === 'ADMIN' && role !== 'ADMIN' && await isLastActiveAdmin(targetUser)) {
+      return res.status(409).json({
+        message: 'Tidak dapat mengubah role karena ini adalah satu-satunya akun Admin aktif.',
+        error: 'Tidak dapat mengubah role karena ini adalah satu-satunya akun Admin aktif.'
+      });
+    }
+
     const entityResult = await resolveLinkedEntities({ role, bengkel_id, kendaraan_id });
     if (entityResult.status) {
       return res.status(entityResult.status).json({ message: entityResult.message, error: entityResult.message });
@@ -276,6 +305,7 @@ router.put('/:id', async (req, res) => {
       kendaraan_id: targetUser.kendaraan_id
     };
 
+    let syncedVehicle = null;
     await sequelize.transaction(async (transaction) => {
       await targetUser.update({
         nama_lengkap,
@@ -287,7 +317,7 @@ router.put('/:id', async (req, res) => {
         kendaraan_id: role === 'CLIENT' ? (kendaraan_id || null) : null
       }, { transaction });
 
-      await syncVehicleDriverIfRequested({
+      syncedVehicle = await syncVehicleDriverIfRequested({
         syncDriver: sync_vehicle_driver,
         role,
         vehicle: entityResult.vehicle,
@@ -318,6 +348,9 @@ router.put('/:id', async (req, res) => {
 
     const sanitized = sanitizeUser(targetUser);
     broadcastUserEvent({ type: 'USER_UPDATED', user: sanitized });
+    if (syncedVehicle) {
+      broadcastVehicleEvent({ type: 'VEHICLE_UPDATED', vehicle: syncedVehicle, actorName: req.user?.nama_lengkap || null });
+    }
 
     return res.json({
       message: 'Data akun pengguna berhasil diperbarui.',
@@ -349,6 +382,13 @@ router.patch('/:id/status', async (req, res) => {
       return res.status(400).json({ message: 'Admin tidak dapat menonaktifkan akunnya sendiri.', error: 'Admin tidak dapat menonaktifkan akunnya sendiri.' });
     }
 
+    if (targetUser.role === 'ADMIN' && parsed.data.status_akun !== 'ACTIVE' && await isLastActiveAdmin(targetUser)) {
+      return res.status(409).json({
+        message: 'Tidak dapat menonaktifkan satu-satunya akun Admin aktif.',
+        error: 'Tidak dapat menonaktifkan satu-satunya akun Admin aktif.'
+      });
+    }
+
     if (parsed.data.kendaraan_id) {
       const vehicle = await Vehicle.findByPk(parsed.data.kendaraan_id);
       if (!vehicle) {
@@ -366,6 +406,7 @@ router.patch('/:id/status', async (req, res) => {
     const oldStatus = targetUser.status_akun;
     const oldVehicleId = targetUser.kendaraan_id;
 
+    let syncedVehicle = null;
     await sequelize.transaction(async (transaction) => {
       const updates = { status_akun: parsed.data.status_akun };
       if (Object.hasOwn(parsed.data, 'kendaraan_id')) updates.kendaraan_id = parsed.data.kendaraan_id;
@@ -377,7 +418,7 @@ router.patch('/:id/status', async (req, res) => {
       const vehicleForSync = parsed.data.sync_vehicle_driver && effectiveVehicleId
         ? await Vehicle.findByPk(effectiveVehicleId, { transaction })
         : null;
-      await syncVehicleDriverIfRequested({
+      syncedVehicle = await syncVehicleDriverIfRequested({
         syncDriver: parsed.data.sync_vehicle_driver,
         role: targetUser.role,
         vehicle: vehicleForSync,
@@ -403,6 +444,9 @@ router.patch('/:id/status', async (req, res) => {
 
     const sanitized = sanitizeUser(targetUser);
     broadcastUserEvent({ type: 'USER_STATUS_UPDATED', user: sanitized });
+    if (syncedVehicle) {
+      broadcastVehicleEvent({ type: 'VEHICLE_UPDATED', vehicle: syncedVehicle, actorName: req.user?.nama_lengkap || null });
+    }
 
     return res.json({
       message: `Status akun berhasil diubah menjadi ${parsed.data.status_akun}.`,
@@ -460,13 +504,29 @@ router.delete('/:id', async (req, res) => {
       return res.status(400).json({ message: 'Admin tidak dapat menghapus akunnya sendiri.', error: 'Admin tidak dapat menghapus akunnya sendiri.' });
     }
 
+    if (await isLastActiveAdmin(targetUser)) {
+      return res.status(409).json({
+        message: 'Tidak dapat menghapus satu-satunya akun Admin aktif.',
+        error: 'Tidak dapat menghapus satu-satunya akun Admin aktif.'
+      });
+    }
+
     const spkCount = typeof SPK.count === 'function'
-      ? await SPK.count({ where: { created_by: targetUser.id }, paranoid: false })
+      ? await SPK.count({
+          where: {
+            [Op.or]: [
+              { created_by: targetUser.id },
+              { approved_by: targetUser.id },
+              { updated_by: targetUser.id }
+            ]
+          },
+          paranoid: false
+        })
       : 0;
     if (spkCount > 0) {
       return res.status(409).json({
-        message: 'Akun sudah memiliki riwayat SPK dan tidak dapat dihapus. Gunakan tombol Nonaktifkan (SUSPENDED).',
-        error: 'Akun sudah memiliki riwayat SPK.'
+        message: 'Akun sudah memiliki keterkaitan dengan riwayat SPK dan tidak dapat dihapus. Gunakan tombol Nonaktifkan (SUSPENDED).',
+        error: 'Akun sudah memiliki keterkaitan dengan riwayat SPK.'
       });
     }
 
