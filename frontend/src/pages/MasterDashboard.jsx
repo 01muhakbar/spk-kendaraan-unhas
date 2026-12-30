@@ -19,7 +19,7 @@ import Pagination from '../components/Pagination';
 import { ROWS_PER_PAGE, paginateItems } from '../utils/pagination';
 import { sortSpks } from '../utils/spkSort';
 import { formatSpkStatus } from '../constants/spkStatuses';
-import { getSpkNotaAuditState, isSpkWaitingNota, resolveVendorRate } from '../utils/tabelPekerjaan';
+import { extractSpkBillingTotals, getSpkNotaAuditState, isSpkWaitingNota, resolveVendorRate } from '../utils/tabelPekerjaan';
 import {
   STNK_JENIS_KENDARAAN_OPTIONS,
   STNK_MODEL_KENDARAAN_OPTIONS,
@@ -2171,6 +2171,45 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                     </div>
                   )}
 
+                  {(isAdmin || isVendor) && (() => {
+                    const costAgg = filteredSpks.reduce((acc, item) => {
+                      const b = extractSpkBillingTotals(item);
+                      if (b.grandTotal > 0) {
+                        acc.count += 1;
+                        acc.sparepart += b.subtotalSparepart;
+                        acc.jasa += b.subtotalJasa;
+                        acc.grandTotal += b.grandTotal;
+                        acc.manualItems += b.jumlahItemJasaManual;
+                      }
+                      return acc;
+                    }, { count: 0, sparepart: 0, jasa: 0, grandTotal: 0, manualItems: 0 });
+                    if (costAgg.grandTotal <= 0) return null;
+                    return (
+                      <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl px-4 py-2.5 mb-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-bold text-emerald-900">
+                            💰 Ringkasan Biaya ({costAgg.count} SPK terisi):
+                          </span>
+                          <span className="text-gray-700">
+                            Sparepart: <strong className="font-mono text-gray-900">Rp {costAgg.sparepart.toLocaleString('id-ID')}</strong>
+                          </span>
+                          <span className="text-gray-400">•</span>
+                          <span className="text-gray-700">
+                            Jasa Service: <strong className="font-mono text-gray-900">Rp {costAgg.jasa.toLocaleString('id-ID')}</strong>
+                          </span>
+                          {costAgg.manualItems > 0 && (
+                            <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-bold">
+                              {costAgg.manualItems} item jasa manual
+                            </span>
+                          )}
+                        </div>
+                        <div className="font-bold text-sm text-emerald-900 font-mono">
+                          Grand Total: Rp {costAgg.grandTotal.toLocaleString('id-ID')}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
                   {isClient && (
                     <div className="bg-slate-50 border border-slate-200 text-slate-700 rounded-lg px-3.5 py-2.5 mb-4 text-xs leading-relaxed">
                       <strong>Alur Pengajuan SPK:</strong> <strong>Pengajuan</strong> (masih bisa diedit/dibatalkan) → <strong>SPK Terbit</strong> (dokumen resmi &amp; PDF siap diunduh) → <strong>Dalam Perbaikan</strong> → <strong>Selesai</strong> → <strong>Arsip</strong>. Daftar ini menampilkan riwayat SPK yang diajukan melalui akun Anda; klik <strong>Detail</strong> pada baris SPK untuk melihat daftar kerusakan, alasan penolakan, foto bukti, dan nota.
@@ -2366,6 +2405,29 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                               </div>
                             )}
 
+                            {(isAdmin || isVendor) && (() => {
+                              const b = extractSpkBillingTotals(spk);
+                              if (b.grandTotal <= 0) return null;
+                              return (
+                                <div className="mb-2.5 bg-emerald-50/70 border border-emerald-200 rounded-lg px-2.5 py-1.5 text-[11px] flex flex-wrap items-center justify-between gap-1.5">
+                                  <span className="text-emerald-900 font-semibold">
+                                    Biaya:{' '}
+                                    <strong className="font-mono">Rp {b.grandTotal.toLocaleString('id-ID')}</strong>
+                                  </span>
+                                  <span className="text-gray-600">
+                                    {b.isStructured
+                                      ? `Part Rp ${b.subtotalSparepart.toLocaleString('id-ID')} + Jasa Rp ${b.subtotalJasa.toLocaleString('id-ID')}`
+                                      : 'Total Perbaikan'}
+                                    {b.jumlahItemJasaManual > 0 && (
+                                      <span className="ml-1 px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 border border-amber-300 font-bold text-[10px]">
+                                        Manual
+                                      </span>
+                                    )}
+                                  </span>
+                                </div>
+                              );
+                            })()}
+
                             {/* Tombol Transisi Status */}
                             <div className="mb-2.5">
                               {renderStatusActionButtons(spk, true)}
@@ -2518,8 +2580,38 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                                   )}
                                 </div>
                               ) : (
-                                spk.vendor?.nama_bengkel || <span className="text-xs italic text-gray-400">Belum ditetapkan</span>
+                                <div>
+                                  {spk.vendor?.nama_bengkel || <span className="text-xs italic text-gray-400">Belum ditetapkan</span>}
+                                </div>
                               )}
+                              {(isAdmin || isVendor) && (() => {
+                                const b = extractSpkBillingTotals(spk);
+                                if (b.grandTotal <= 0) return null;
+                                return (
+                                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
+                                    <span
+                                      className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-mono font-bold"
+                                      title={
+                                        b.isStructured
+                                          ? `Sparepart: Rp ${b.subtotalSparepart.toLocaleString('id-ID')} | Jasa Service (${b.tarifJasaPersen}%${b.jumlahItemJasaManual > 0 ? ' + penyesuaian manual' : ''}): Rp ${b.subtotalJasa.toLocaleString('id-ID')}`
+                                          : 'Total Biaya Perbaikan'
+                                      }
+                                    >
+                                      Rp {b.grandTotal.toLocaleString('id-ID')}
+                                    </span>
+                                    {b.isStructured && (
+                                      <span className="text-gray-500">
+                                        (Part {b.subtotalSparepart.toLocaleString('id-ID')} + Jasa {b.subtotalJasa.toLocaleString('id-ID')})
+                                      </span>
+                                    )}
+                                    {b.jumlahItemJasaManual > 0 && (
+                                      <span className="px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 border border-amber-300 font-bold text-[10px]">
+                                        {b.jumlahItemJasaManual} Manual
+                                      </span>
+                                    )}
+                                  </div>
+                                );
+                              })()}
                             </td>
                             <td className="p-3 text-center">
                               <div className="flex flex-col items-center gap-1.5">
@@ -4346,6 +4438,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
             spk={activeDetailSpk}
             canEdit={canEditDetailSpk}
             canDownloadPdf={canDownloadDetailPdf}
+            canViewFinancials={isAdmin || isVendor}
             canUploadNota={(isAdmin || isVendor) && isSpkWaitingNota(activeDetailSpk)}
             downloadingPdf={downloadingSpkId === activeDetailSpk.id}
             downloadingRincianPdf={downloadingRincianId === activeDetailSpk.id}

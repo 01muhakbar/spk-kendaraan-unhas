@@ -53,6 +53,7 @@ const ClientSpkDetailModal = ({
   spk,
   canEdit = false,
   canDownloadPdf = false,
+  canViewFinancials = false,
   canUploadNota = false,
   downloadingPdf = false,
   downloadingRincianPdf = false,
@@ -151,8 +152,8 @@ const ClientSpkDetailModal = ({
           </button>
         </div>
 
-        {/* Penanda Audit Khusus: ARSIP Override Tanpa Nota */}
-        {spk.override_tanpa_nota && (
+        {/* Penanda Audit Khusus: ARSIP Override Tanpa Nota (khusus Admin & Vendor) */}
+        {canViewFinancials && spk.override_tanpa_nota && (
           <div role="alert" className="bg-red-50 border-l-4 border-red-600 rounded-lg p-3.5 text-xs text-red-900 space-y-1">
             <p className="font-bold">⚠️ Audit Flag: ARSIP — Override Tanpa Nota</p>
             <p><strong>Alasan Override:</strong> {spk.override_reason || '-'}</p>
@@ -207,8 +208,8 @@ const ClientSpkDetailModal = ({
           </div>
         )}
 
-        {/* Ringkasan Tanggal, SLA, Nota & Garansi */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
+        {/* Ringkasan Tanggal, SLA, Garansi (& Nota khusus Admin/Vendor) */}
+        <div className={`grid grid-cols-2 ${canViewFinancials ? 'sm:grid-cols-3' : 'sm:grid-cols-4'} gap-2.5 text-xs`}>
           <div className="bg-white border border-gray-200 rounded-lg p-2.5">
             <span className="text-gray-500 block text-[11px]">Tanggal Laporan</span>
             <strong className="text-gray-900">{formatDateId(spk.tanggalLaporan)}</strong>
@@ -223,21 +224,25 @@ const ClientSpkDetailModal = ({
               {formatDateId(spk.tanggalMasukBengkel)} → {formatDateId(spk.tanggalSelesaiBengkel)}
             </strong>
             {leadTimeDays !== null && (
-              <span className="text-[11px] text-blue-700 font-semibold">SLA: {formatLeadTimeLabel(leadTimeDays)}</span>
+              <span className="text-[11px] text-blue-700 font-semibold">{formatLeadTimeLabel(leadTimeDays)}</span>
             )}
           </div>
           <div className="bg-white border border-gray-200 rounded-lg p-2.5">
             <span className="text-gray-500 block text-[11px]">Masa Garansi</span>
             <strong className="text-gray-900">{spk.masaGaransi || '—'}</strong>
           </div>
-          <div className="bg-white border border-gray-200 rounded-lg p-2.5">
-            <span className="text-gray-500 block text-[11px]">Nomor Nota / Invoice</span>
-            <strong className="text-gray-900 font-mono break-all">{spk.nomor_nota || '—'}</strong>
-          </div>
-          <div className="bg-white border border-gray-200 rounded-lg p-2.5">
-            <span className="text-gray-500 block text-[11px]">Tanggal Nota</span>
-            <strong className="text-gray-900">{formatDateId(spk.tanggal_nota)}</strong>
-          </div>
+          {canViewFinancials && (
+            <>
+              <div className="bg-white border border-gray-200 rounded-lg p-2.5">
+                <span className="text-gray-500 block text-[11px]">Nomor Nota / Invoice</span>
+                <strong className="text-gray-900 font-mono break-all">{spk.nomor_nota || '—'}</strong>
+              </div>
+              <div className="bg-white border border-gray-200 rounded-lg p-2.5">
+                <span className="text-gray-500 block text-[11px]">Tanggal Nota</span>
+                <strong className="text-gray-900">{formatDateId(spk.tanggal_nota)}</strong>
+              </div>
+            </>
+          )}
         </div>
 
         {/* Daftar Dugaan Kerusakan */}
@@ -258,8 +263,25 @@ const ClientSpkDetailModal = ({
           )}
         </div>
 
-        {/* Rincian Pekerjaan & Biaya Realisasi (Itemized dengan Harga Satuan Indikatif & Audit Jasa Manual) */}
-        {(hasItemizedCostRows || billing.grandTotal > 0) && (
+        {/* Daftar Pekerjaan Realisasi (tanpa nominal rupiah — khusus Pengemudi/CLIENT) */}
+        {!canViewFinancials && tabelPekerjaan.length > 0 && (
+          <div>
+            <h2 className="text-xs font-bold uppercase tracking-wider text-gray-500 mb-2">
+              Realisasi Pekerjaan Bengkel ({tabelPekerjaan.length} item)
+            </h2>
+            <ol className="list-decimal list-inside space-y-1 bg-blue-50/50 border border-blue-200 rounded-lg p-3 text-sm text-gray-800">
+              {tabelPekerjaan.map((row, idx) => (
+                <li key={idx}>
+                  {row.jenisPekerjaan}
+                  {(row.kuantitas || row.satuan) ? ` (${[row.kuantitas, row.satuan].filter(Boolean).join(' ')})` : ''}
+                </li>
+              ))}
+            </ol>
+          </div>
+        )}
+
+        {/* Rincian Pekerjaan & Biaya Realisasi — Eksklusif Admin & Vendor */}
+        {canViewFinancials && (hasItemizedCostRows || billing.grandTotal > 0) && (
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-xs font-bold uppercase tracking-wider text-gray-500">
@@ -296,7 +318,9 @@ const ClientSpkDetailModal = ({
                       <th scope="col" className="p-2">Keterangan / Item</th>
                       <th scope="col" className="p-2 text-center">Qty</th>
                       <th scope="col" className="p-2 text-right whitespace-nowrap">Sparepart (Rp)</th>
-                      <th scope="col" className="p-2 text-right whitespace-nowrap">Jasa ({billing.tarifJasaPersen}%)</th>
+                      <th scope="col" className="p-2 text-right whitespace-nowrap">
+                        Jasa ({billing.tarifJasaPersen}%{billing.jumlahItemJasaManual > 0 ? ' / Manual' : ''})
+                      </th>
                       <th scope="col" className="p-2 text-right whitespace-nowrap">Jumlah (Rp)</th>
                     </tr>
                   </thead>
@@ -375,11 +399,11 @@ const ClientSpkDetailModal = ({
           </div>
         )}
 
-        {/* Bukti Foto & Dokumen Nota */}
-        {(fotoAwalUrl || fotoHasilUrl || notaUrl) && (
+        {/* Bukti Foto (& Dokumen Nota khusus Admin/Vendor) */}
+        {(fotoAwalUrl || fotoHasilUrl || (canViewFinancials && notaUrl)) && (
           <div>
             <h2 className="text-xs font-bold uppercase tracking-wider text-gray-500 mb-2">
-              Dokumentasi Foto &amp; Nota Perbaikan
+              {canViewFinancials ? 'Dokumentasi Foto & Nota Perbaikan' : 'Dokumentasi Foto Perbaikan'}
             </h2>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               {fotoAwalUrl && (
@@ -418,7 +442,7 @@ const ClientSpkDetailModal = ({
                   </a>
                 </div>
               )}
-              {notaUrl && (
+              {canViewFinancials && notaUrl && (
                 <div className="border border-gray-200 rounded-lg p-2.5 bg-gray-50 flex flex-col gap-2">
                   <span className="text-[11px] font-semibold text-gray-700">
                     Dokumen / Nota Bengkel{spk.nomor_nota ? ` (${spk.nomor_nota})` : ''}
@@ -489,7 +513,7 @@ const ClientSpkDetailModal = ({
                     {downloadingPdf ? '⏳ Mengunduh...' : '⬇️ PDF 5 Lembar'}
                   </button>
                 )}
-                {onDownloadRincianPdf && (
+                {canViewFinancials && onDownloadRincianPdf && (
                   <button
                     type="button"
                     disabled={downloadingRincianPdf}

@@ -8,7 +8,6 @@ import { formatSpkStatus } from '../constants/spkStatuses';
 import {
   computeLeadTimeDays,
   exportSpkItemsToCsv,
-  extractSpkBillingTotals,
   formatDateShortId,
   formatLeadTimeLabel
 } from '../utils/tabelPekerjaan';
@@ -56,9 +55,31 @@ const formatTanggalTerbilang = (dateString) => {
   return `hari ${HARI_ID[d.getDay()]} tanggal ${tglTerbilang} bulan ${bln} tahun ${thnTerbilang.trim()}`;
 };
 
+const AUTOMOTIVE_ACRONYMS = new Set([
+  'BYD', 'SUV', 'MPV', 'EV', 'PHEV', 'HEV', 'BEV', 'AT', 'MT', 'A/T', 'M/T', 'CVT', 'DCT',
+  'ABS', 'EBD', 'LED', 'GPS', 'AC', 'USB', 'TDI', 'CRDI', 'DOHC', 'SOHC', 'VVT-I',
+  'VVTI', '4X2', '4X4', '2WD', '4WD', 'AWD', 'FWD', 'RWD', 'MB', 'STNK', 'BPKB', 'BMN', 'UNHAS'
+]);
+
 const capitalizeEachWord = (str) => {
   if (!str) return '';
-  return str.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
+  return String(str)
+    .trim()
+    .replace(/\bMB\.?\s*PENUMPANG\b/gi, 'Mobil Penumpang')
+    .replace(/\bMB\.?\s*BARANG\b/gi, 'Mobil Barang')
+    .split(/(\s+)/)
+    .map((token) => {
+      if (!token || /^\s+$/.test(token)) return token;
+      const bareUpper = token.replace(/^[([{"']+|[)\]}"'.,;:]+$/g, '').toUpperCase();
+      if (AUTOMOTIVE_ACRONYMS.has(bareUpper)) {
+        return token.toUpperCase();
+      }
+      if (/[0-9]/.test(bareUpper) || /^[A-Z]{1,3}[/-][A-Z0-9]{1,4}$/.test(bareUpper)) {
+        return token.toUpperCase();
+      }
+      return token.toLowerCase().replace(/(^|[/(-])([a-z])/g, (_, sep, ch) => `${sep}${ch.toUpperCase()}`);
+    })
+    .join('');
 };
 
 const formatDate = (dateString) => {
@@ -398,7 +419,6 @@ const PrintSPK = ({ onReady }) => {
     res = res.replace(/\{\{tanggal_selesai_terbilang\}\}/g, formatTanggalTerbilang(effectiveSelesai));
     return res;
   };
-  const billingSummary = extractSpkBillingTotals(spk);
   const leadTimeDays = computeLeadTimeDays(spk.tanggalMasukBengkel, spk.tanggalSelesaiBengkel);
   const hasAnyTanggalBeli = spk.tabelPekerjaanType !== 'Manual' && tabelPekerjaan.some((r) => Boolean(r?.tanggalBeli));
 
@@ -415,19 +435,19 @@ const PrintSPK = ({ onReady }) => {
   return (
     <div className={`min-h-screen pb-10 sm:pb-16 print:bg-white print:p-0 print:pb-0 ${(isAutoDownload || isHeadless) ? 'bg-white' : 'bg-gray-200'}`}>
       {!(isAutoDownload || isHeadless) && (
-        <div className="bg-white border-b border-gray-200 px-3 py-3 sm:px-6 sm:py-4 print:hidden sticky top-0 z-20 shadow-sm">
-          <div className="max-w-6xl mx-auto flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-            <div className="flex items-start justify-between gap-2">
+        <div className="bg-white border-b border-gray-200 px-3 py-2.5 sm:px-5 sm:py-3 print:hidden sticky top-0 z-20 shadow-sm mb-4">
+          <div className="max-w-7xl mx-auto flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
+            <div className="flex items-start justify-between gap-2 shrink-0">
               <div className="min-w-0">
-                <h2 className="text-base sm:text-xl font-bold text-gray-800 leading-tight">
-                  Pratinjau Dokumen SPK
-                </h2>
-                <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                  <span className="text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-md font-mono text-xs sm:text-sm font-semibold break-all">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-sm sm:text-base font-bold text-gray-800 leading-tight whitespace-nowrap">
+                    Pratinjau Dokumen SPK
+                  </h2>
+                  <span className="text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-md font-mono text-xs font-semibold whitespace-nowrap">
                     {spk.nomorSPK || 'Menunggu Nomor SPK'}
                   </span>
                   {spk.status && (
-                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-700 border border-gray-200">
+                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-700 border border-gray-200 whitespace-nowrap">
                       {formatSpkStatus(spk.status)}
                     </span>
                   )}
@@ -436,66 +456,68 @@ const PrintSPK = ({ onReady }) => {
               <button
                 type="button"
                 onClick={handleBack}
-                className="lg:hidden bg-gray-100 border border-gray-300 hover:bg-gray-200 active:bg-gray-300 text-gray-700 px-3 py-1.5 rounded-lg font-semibold text-xs shadow-2xs transition-colors flex items-center gap-1 shrink-0"
+                className="lg:hidden cursor-pointer bg-gray-100 border border-gray-300 hover:bg-gray-200 text-gray-700 px-2.5 py-1.5 rounded-lg font-semibold text-xs shadow-2xs transition-colors flex items-center gap-1 shrink-0"
               >
                 <span>⬅️</span>
                 <span>Kembali</span>
               </button>
             </div>
 
-            <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-stretch sm:items-center gap-2 w-full lg:w-auto lg:justify-end">
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap lg:flex-nowrap items-stretch sm:items-center gap-1.5 w-full lg:w-auto lg:justify-end">
+              <button
+                type="button"
+                onClick={handleBack}
+                className="hidden lg:inline-flex cursor-pointer bg-gray-100 border border-gray-300 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded-lg font-semibold shadow-2xs transition-colors items-center justify-center gap-1 text-xs whitespace-nowrap"
+              >
+                <span>⬅️</span>
+                <span>Kembali</span>
+              </button>
               {canEditTabelPekerjaan && (
                 <button
                   type="button"
                   onClick={() => setPekerjaanModalTab('editor')}
-                  className={`${canViewPekerjaanHistory ? '' : 'col-span-2 sm:col-span-1'} bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white px-3 sm:px-4 py-2.5 sm:py-2 rounded-lg font-bold shadow-xs transition-colors flex items-center justify-center gap-1.5 text-xs sm:text-sm`}
+                  className="cursor-pointer bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2 sm:py-1.5 rounded-lg font-semibold shadow-xs transition-colors inline-flex items-center justify-center gap-1 text-xs whitespace-nowrap"
                 >
                   <span>✏️</span>
-                  <span>Sesuaikan Pekerjaan</span>
+                  <span>Sesuaikan</span>
                 </button>
               )}
               {canViewPekerjaanHistory && (
                 <button
                   type="button"
                   onClick={() => setPekerjaanModalTab('history')}
-                  className={`${canEditTabelPekerjaan ? '' : 'col-span-2 sm:col-span-1'} bg-slate-700 hover:bg-slate-800 active:bg-slate-900 text-white px-3 sm:px-4 py-2.5 sm:py-2 rounded-lg font-bold shadow-xs transition-colors flex items-center justify-center gap-1.5 text-xs sm:text-sm`}
+                  className="cursor-pointer bg-slate-700 hover:bg-slate-800 text-white px-3 py-2 sm:py-1.5 rounded-lg font-semibold shadow-xs transition-colors inline-flex items-center justify-center gap-1 text-xs whitespace-nowrap"
                 >
                   <span>📋</span>
-                  <span>Riwayat Pekerjaan</span>
+                  <span>Riwayat</span>
                 </button>
               )}
               <button
                 type="button"
-                onClick={handleBack}
-                className="hidden lg:flex bg-gray-100 border border-gray-300 hover:bg-gray-200 text-gray-700 px-4 py-2 rounded-lg font-bold shadow-2xs transition-colors items-center justify-center gap-1.5 text-sm"
-              >
-                <span>⬅️</span>
-                <span>Kembali</span>
-              </button>
-              <button
-                type="button"
                 onClick={handleDownloadPDF}
                 disabled={downloadingPdf}
-                className="bg-purple-600 hover:bg-purple-700 active:bg-purple-800 text-white px-3 sm:px-5 py-2.5 sm:py-2 rounded-lg font-bold shadow-xs transition-colors flex items-center justify-center gap-1.5 text-xs sm:text-sm disabled:opacity-60"
+                className="cursor-pointer disabled:cursor-not-allowed bg-purple-600 hover:bg-purple-700 text-white px-3 py-2 sm:py-1.5 rounded-lg font-semibold shadow-xs transition-colors inline-flex items-center justify-center gap-1 text-xs whitespace-nowrap disabled:opacity-60"
               >
                 <span>📥</span>
-                <span>{downloadingPdf ? 'Mengunduh...' : 'Download PDF'}</span>
+                <span>{downloadingPdf ? 'Mengunduh...' : 'PDF 5 Lembar'}</span>
               </button>
-              <button
-                type="button"
-                onClick={handleDownloadRincianPDF}
-                disabled={downloadingRincianPdf}
-                className="bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white px-3 sm:px-4 py-2.5 sm:py-2 rounded-lg font-bold shadow-xs transition-colors flex items-center justify-center gap-1.5 text-xs sm:text-sm disabled:opacity-60"
-                title="Unduh Lampiran Rincian Biaya Per Item (Lembar 5B) untuk Bagian Keuangan & SPI"
-              >
-                <span>📑</span>
-                <span>{downloadingRincianPdf ? 'Mengunduh...' : 'Lampiran Biaya 5B'}</span>
-              </button>
-              {tabelPekerjaan.length > 0 && (
+              {(isAdmin || isVendor) && (
+                <button
+                  type="button"
+                  onClick={handleDownloadRincianPDF}
+                  disabled={downloadingRincianPdf}
+                  className="cursor-pointer disabled:cursor-not-allowed bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-2 sm:py-1.5 rounded-lg font-semibold shadow-xs transition-colors inline-flex items-center justify-center gap-1 text-xs whitespace-nowrap disabled:opacity-60"
+                  title="Unduh Lampiran Rincian Biaya Per Item (Lembar 5B) untuk Bagian Keuangan & SPI"
+                >
+                  <span>📑</span>
+                  <span>{downloadingRincianPdf ? 'Mengunduh...' : 'Lampiran 5B'}</span>
+                </button>
+              )}
+              {(isAdmin || isVendor) && tabelPekerjaan.length > 0 && (
                 <button
                   type="button"
                   onClick={handleExportItemsCSV}
-                  className="bg-teal-600 hover:bg-teal-700 text-white px-3 py-2.5 sm:py-2 rounded-lg font-bold shadow-xs transition-colors flex items-center justify-center gap-1.5 text-xs sm:text-sm"
+                  className="cursor-pointer bg-teal-600 hover:bg-teal-700 text-white px-3 py-2 sm:py-1.5 rounded-lg font-semibold shadow-xs transition-colors inline-flex items-center justify-center gap-1 text-xs whitespace-nowrap"
                   title="Unduh Rincian Item Pekerjaan & Biaya dalam format CSV / Excel"
                 >
                   <span>📊</span>
@@ -505,10 +527,10 @@ const PrintSPK = ({ onReady }) => {
               <button
                 type="button"
                 onClick={() => window.print()}
-                className="bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white px-3 sm:px-5 py-2.5 sm:py-2 rounded-lg font-bold shadow-xs transition-colors flex items-center justify-center gap-1.5 text-xs sm:text-sm"
+                className="cursor-pointer bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 sm:py-1.5 rounded-lg font-semibold shadow-xs transition-colors inline-flex items-center justify-center gap-1 text-xs whitespace-nowrap"
               >
                 <span>🖨️</span>
-                <span>Cetak Printer</span>
+                <span>Cetak</span>
               </button>
             </div>
           </div>
@@ -910,38 +932,6 @@ const PrintSPK = ({ onReady }) => {
               ))}
             </tbody>
           </table>
-
-          {(billingSummary.grandTotal > 0 || spk.nomor_nota) && (
-            <div className="mb-3 p-2.5 bg-slate-50 border border-gray-400 text-xs">
-              <div className="flex flex-wrap justify-between items-center gap-2 mb-1">
-                <span className="font-bold">Ringkasan Biaya Perbaikan:</span>
-                {spk.nomor_nota && (
-                  <span>
-                    No. Nota: <strong>{spk.nomor_nota}</strong>
-                    {spk.tanggal_nota ? ` (${formatDate(spk.tanggal_nota)})` : ''}
-                  </span>
-                )}
-              </div>
-              {billingSummary.isStructured ? (
-                <div className="flex flex-wrap justify-between items-center gap-2">
-                  <span>
-                    Sparepart: <strong>Rp {billingSummary.subtotalSparepart.toLocaleString('id-ID')}</strong> • Jasa Service ({billingSummary.tarifJasaPersen}%):{' '}
-                    <strong>Rp {billingSummary.subtotalJasa.toLocaleString('id-ID')}</strong>
-                  </span>
-                  <span className="font-bold text-sm">
-                    Grand Total: Rp {billingSummary.grandTotal.toLocaleString('id-ID')}
-                  </span>
-                </div>
-              ) : (
-                <div className="font-bold">
-                  Total Biaya Perbaikan: Rp {billingSummary.grandTotal.toLocaleString('id-ID')}
-                </div>
-              )}
-              <p className="text-[10px] text-gray-600 italic mt-0.5">
-                Rincian biaya per item tercetak pada Lampiran Rincian Biaya (Lembar 5B).
-              </p>
-            </div>
-          )}
 
           <div className="mt-2 pt-2 border-t border-gray-400 break-inside-avoid">
             <div className="grid grid-cols-2 gap-2 mb-1">

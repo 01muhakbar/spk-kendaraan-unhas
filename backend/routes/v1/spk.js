@@ -599,8 +599,8 @@ router.get('/:id/download-pdf', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), asy
   }
 });
 
-// GET /api/v1/spk/:id/download-rincian-pdf — Unduh Lampiran Rincian Biaya (Lembar 5B) untuk Keuangan & SPI
-router.get('/:id/download-rincian-pdf', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), async (req, res) => {
+// GET /api/v1/spk/:id/download-rincian-pdf — Unduh Lampiran Rincian Biaya (Lembar 5B) eksklusif ADMIN & VENDOR
+router.get('/:id/download-rincian-pdf', authorizeRoles('ADMIN', 'VENDOR'), async (req, res) => {
   try {
     const spk = await SPK.findByPk(req.params.id, { include: SPK_INCLUDES });
     if (!spk) return res.status(404).json({ error: 'SPK tidak ditemukan' });

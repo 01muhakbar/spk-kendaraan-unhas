@@ -219,8 +219,8 @@ export const computeLeadTimeDays = (masukIso, selesaiIso) => {
 
 export const formatLeadTimeLabel = (days) => {
   if (days === null || days === undefined) return '—';
-  if (days === 0) return 'Selesai hari sama (0 hari)';
-  return `${days} hari`;
+  if (days === 0) return 'Selesai hari sama';
+  return `Durasi: ${days} hari`;
 };
 
 export const formatDateShortId = (iso) => {

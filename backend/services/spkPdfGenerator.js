@@ -65,9 +65,32 @@ const formatHariTanggal = (dateString) => {
   return `${HARI_ID[d.getDay()]}, ${d.getDate()} ${BULAN_ID[d.getMonth() + 1]} ${d.getFullYear()}`;
 };
 
+const AUTOMOTIVE_ACRONYMS = new Set([
+  'BYD', 'SUV', 'MPV', 'EV', 'PHEV', 'HEV', 'BEV', 'AT', 'MT', 'A/T', 'M/T', 'CVT', 'DCT',
+  'ABS', 'EBD', 'LED', 'GPS', 'AC', 'USB', 'LED', 'TDI', 'CRDI', 'DOHC', 'SOHC', 'VVT-I',
+  'VVTI', '4X2', '4X4', '2WD', '4WD', 'AWD', 'FWD', 'RWD', 'MB', 'STNK', 'BPKB', 'BMN', 'UNHAS'
+]);
+
 const capitalizeEachWord = (str) => {
   if (!str) return '';
-  return String(str).toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
+  return String(str)
+    .trim()
+    .replace(/\bMB\.?\s*PENUMPANG\b/gi, 'Mobil Penumpang')
+    .replace(/\bMB\.?\s*BARANG\b/gi, 'Mobil Barang')
+    .split(/(\s+)/)
+    .map((token) => {
+      if (!token || /^\s+$/.test(token)) return token;
+      const bareUpper = token.replace(/^[([{"']+|[)\]}"'.,;:]+$/g, '').toUpperCase();
+      if (AUTOMOTIVE_ACRONYMS.has(bareUpper)) {
+        return token.toUpperCase();
+      }
+      // Preserve alphanumeric model codes like ME-60, CR-V, 4X2, 2.0G, L300, A/T
+      if (/[0-9]/.test(bareUpper) || /^[A-Z]{1,3}[/-][A-Z0-9]{1,4}$/.test(bareUpper)) {
+        return token.toUpperCase();
+      }
+      return token.toLowerCase().replace(/(^|[/(-])([a-z])/g, (_, sep, ch) => `${sep}${ch.toUpperCase()}`);
+    })
+    .join('');
 };
 
 const parseJSONArray = (data) => {
@@ -441,7 +464,7 @@ const generateSpkPDF = async ({
       const leadTimeDays = computeLeadTimeDays(spk.tanggalMasukBengkel, spk.tanggalSelesaiBengkel);
       const leadTimeLabel = leadTimeDays === null
         ? ''
-        : (leadTimeDays === 0 ? ' (Selesai di hari yang sama)' : ` (Durasi: ${leadTimeDays} hari)`);
+        : (leadTimeDays === 0 ? ' (Selesai hari sama)' : ` (Durasi: ${leadTimeDays} hari)`);
 
       doc.font('Times-Roman').fontSize(10).text(
         replaceVars(lembarSettings.LEMBAR5_PENGANTAR, spk) || `Pada hari ini, ${formatHariTanggal(effectiveDateL5)} atau ${formatTanggalTerbilang(effectiveDateL5)}, telah diserahterimakan kendaraan dinas sebagai berikut:`,
@@ -513,48 +536,6 @@ const generateSpkPDF = async ({
         }
         y += rowH;
       });
-
-      const billing = extractBillingTotals(spk.rincian_biaya, tabelPekerjaan);
-      if (billing.grandTotal > 0 || spk.nomor_nota) {
-        if (y + 68 > 750) {
-          doc.addPage();
-          y = 44;
-        }
-        y += 8;
-        const boxH = billing.isStructured ? 54 : 36;
-        doc.save();
-        doc.rect(left, y, contentWidth, boxH).fill('#f8fafc').stroke('#94a3b8');
-        doc.restore();
-        doc.font('Times-Bold').fontSize(9).fillColor('#000000')
-          .text('Ringkasan Biaya Perbaikan:', left + 8, y + 6);
-        if (spk.nomor_nota) {
-          doc.font('Times-Roman').fontSize(8.5).text(
-            `No. Nota: ${spk.nomor_nota}${spk.tanggal_nota ? ` (${formatDate(spk.tanggal_nota)})` : ''}`,
-            left + 210, y + 6, { width: contentWidth - 218, align: 'right' }
-          );
-        }
-        if (billing.isStructured) {
-          doc.font('Times-Roman').fontSize(8.5).text(
-            `Subtotal Sparepart: ${formatRupiah(billing.subtotalSparepart)}   |   Jasa Service (${billing.tarifJasaPersen}%): ${formatRupiah(billing.subtotalJasa)}`,
-            left + 8, y + 20, { width: contentWidth - 16 }
-          );
-          doc.font('Times-Bold').fontSize(9.5).text(
-            `Grand Total: ${formatRupiah(billing.grandTotal)}`,
-            left + 8, y + 34, { width: contentWidth - 16 }
-          );
-          doc.font('Times-Italic').fontSize(7.5).fillColor('#475569').text(
-            'Rincian biaya per item tersedia pada Lampiran Rincian Biaya (Lembar 5B).',
-            left + 210, y + 36, { width: contentWidth - 218, align: 'right' }
-          );
-        } else {
-          doc.font('Times-Bold').fontSize(9.5).text(
-            `Total Biaya Perbaikan: ${formatRupiah(billing.grandTotal)}`,
-            left + 8, y + 20, { width: contentWidth - 16 }
-          );
-        }
-        doc.fillColor('#000000');
-        y += boxH;
-      }
 
       if (y + 185 > 800) {
         doc.addPage();
@@ -665,6 +646,9 @@ const generateSpkRincianBiayaPDF = async ({
       y += 8;
       // Columns summing to 495
       const colW = [22, 54, 152, 47, 74, 70, 76];
+      const jasaHeaderLabel = billing.jumlahItemJasaManual > 0
+        ? `Jasa (${tarifPersen}% / Manual)`
+        : `Jasa (${tarifPersen}%)`;
       const drawHeader5B = (startY) => {
         let cx = left;
         const headers = [
@@ -673,7 +657,7 @@ const generateSpkRincianBiayaPDF = async ({
           ['Keterangan / Item Pekerjaan', 'left'],
           ['Qty', 'center'],
           ['Sparepart (Rp)', 'right'],
-          [`Jasa (${tarifPersen}%)`, 'right'],
+          [jasaHeaderLabel, 'right'],
           ['Jumlah (Rp)', 'right']
         ];
         headers.forEach(([label, align], i) => {

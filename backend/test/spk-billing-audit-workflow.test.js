@@ -388,6 +388,10 @@ test('SELESAI enforces chronology, recalculates Sparepart + Jasa 10% server-side
   const pdf5B = await api('/spk/spk-1/download-rincian-pdf', { cookie: vendorCookie });
   assert.equal(pdf5B.status, 200);
   assert.equal(pdf5B.buffer.subarray(0, 5).toString('utf8'), '%PDF-');
+
+  // CLIENT (Pengemudi) is blocked (403) from downloading financial Lampiran 5B PDF
+  const pdf5BClientBlocked = await api('/spk/spk-1/download-rincian-pdf', { cookie: clientCookie });
+  assert.equal(pdf5BClientBlocked.status, 403);
 });
 
 test('Anti double billing blocks duplicate nomor_nota for VENDOR, supports ADMIN confirmation, tracks ARSIP Override Tanpa Nota, and supports up to 100 rows', async () => {
