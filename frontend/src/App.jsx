@@ -118,7 +118,8 @@ const AppShell = () => {
   const isRegisterPage = location.pathname === '/register';
   const isAdminDashboard = location.pathname === '/' && user?.role === 'ADMIN';
   const isAdminCreateSpk = location.pathname === '/create-spk' && user?.role === 'ADMIN';
-  const hideTopNav = isLoginPage || isRegisterPage || isAdminDashboard || isAdminCreateSpk;
+  const isAdminPrintSpk = location.pathname.startsWith('/print/') && user?.role === 'ADMIN';
+  const hideTopNav = isLoginPage || isRegisterPage || isAdminDashboard || isAdminCreateSpk || isAdminPrintSpk;
 
   return (
     <div
@@ -127,7 +128,7 @@ const AppShell = () => {
           ? 'bg-white lg:bg-[#eef2f9]'
           : isRegisterPage
             ? 'bg-[#091c49] lg:bg-[#eef2f9]'
-            : isAdminDashboard || isAdminCreateSpk
+            : isAdminDashboard || isAdminCreateSpk || isAdminPrintSpk
               ? 'bg-[#f1f5fb]'
               : 'bg-gray-100'
       }`}
@@ -249,7 +250,7 @@ const AppShell = () => {
             path="/print/:id"
             element={
               <ProtectedRoute allowedRoles={['ADMIN', 'VENDOR', 'CLIENT']}>
-                <PrintSPK />
+                <PrintSPK appTitle={appTitle} headerLogoUrl={effectiveLogoUrl} />
               </ProtectedRoute>
             }
           />
