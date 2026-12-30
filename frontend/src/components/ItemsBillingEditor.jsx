@@ -90,25 +90,37 @@ const ItemsBillingEditor = ({
     }));
   };
 
+  const makeEmptyRow = () => ({
+    tanggalBeli: tanggalMasukBengkel || '',
+    jenisPekerjaan: '',
+    satuan: '',
+    kuantitas: '',
+    biayaSparepart: '',
+    jasaService: '',
+    jasaManual: false,
+    catatanJasaManual: ''
+  });
+
+  const isRowEmpty = (row) => (
+    !String(row?.jenisPekerjaan || '').trim() &&
+    !String(row?.satuan || '').trim() &&
+    !String(row?.kuantitas || '').trim() &&
+    !String(row?.biayaSparepart || '').trim() &&
+    !String(row?.jasaService || '').trim() &&
+    !String(row?.catatanJasaManual || '').trim()
+  );
+
   const addRow = () => {
     if (rows.length >= maxRows) return;
-    onChangeRows([
-      ...rows,
-      {
-        tanggalBeli: tanggalMasukBengkel || '',
-        jenisPekerjaan: '',
-        satuan: '',
-        kuantitas: '',
-        biayaSparepart: '',
-        jasaService: '',
-        jasaManual: false,
-        catatanJasaManual: ''
-      }
-    ]);
+    onChangeRows([...rows, makeEmptyRow()]);
   };
 
   const removeRow = (idx) => {
-    if (rows.length <= 1) return;
+    if (rows.length <= 1) {
+      // Minimal 1 baris wajib ada: jika tinggal 1 baris, tombol Aksi mengosongkan isi baris tersebut
+      onChangeRows([makeEmptyRow()]);
+      return;
+    }
     onChangeRows(rows.filter((_, i) => i !== idx));
   };
 
@@ -464,16 +476,28 @@ const ItemsBillingEditor = ({
                     {lineTotal > 0 ? `Rp ${lineTotal.toLocaleString('id-ID')}` : '—'}
                   </td>
                   <td className="p-1.5 text-center pt-2">
-                    <button
-                      type="button"
-                      disabled={disabled || rows.length <= 1}
-                      onClick={() => removeRow(idx)}
-                      className="cursor-pointer text-red-500 hover:text-red-700 font-bold disabled:opacity-30 disabled:cursor-not-allowed px-1"
-                      aria-label={`Hapus baris pekerjaan ${idx + 1}`}
-                      title="Hapus baris"
-                    >
-                      ✕
-                    </button>
+                    {(() => {
+                      const isOnlyRow = rows.length <= 1;
+                      const cannotClear = isOnlyRow && isRowEmpty(row);
+                      return (
+                        <button
+                          type="button"
+                          disabled={disabled || cannotClear}
+                          onClick={() => removeRow(idx)}
+                          className="cursor-pointer p-1.5 rounded hover:bg-red-50 text-red-500 hover:text-red-700 font-bold leading-none disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-transparent transition-colors"
+                          aria-label={isOnlyRow ? 'Kosongkan isi baris pekerjaan 1' : `Hapus baris pekerjaan ${idx + 1}`}
+                          title={
+                            cannotClear
+                              ? 'Baris sudah kosong (minimal 1 baris)'
+                              : isOnlyRow
+                              ? 'Kosongkan isi baris ini (minimal 1 baris pekerjaan)'
+                              : 'Hapus baris ini'
+                          }
+                        >
+                          ✕
+                        </button>
+                      );
+                    })()}
                   </td>
                 </tr>
               );
