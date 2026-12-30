@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import axios from 'axios';
-import Select from 'react-select';
+import Select, { components as selectComponents } from 'react-select';
 import { useAuth } from '../context/AuthContext';
 import { formatStatusOperasional } from '../constants/vehicleStandards';
 import { formatDateShortId } from '../utils/tabelPekerjaan';
@@ -12,6 +12,13 @@ const API = import.meta.env.VITE_API_URL || `${API_BASE}/api/v1`;
 const MAX_PHOTO_BYTES = 4 * 1024 * 1024;
 const ALLOWED_PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 
+const FORM_GUIDE_SECTIONS = [
+  { id: 'section-01', num: '01', title: 'Data kendaraan & pelapor', sub: 'Lembar 1 · Auto-Fill' },
+  { id: 'section-02', num: '02', title: 'Dugaan kerusakan & foto awal', sub: 'Lembar 1, 3, 4 & 5' },
+  { id: 'section-03', num: '03', title: 'Pemeriksaan fisik', sub: 'Lembar 3 · Opsional' },
+  { id: 'section-04', num: '04', title: 'Tanda terima pekerjaan', sub: 'Lembar 5 · Opsional' }
+];
+
 const getLocalTodayISO = () => {
   const now = new Date();
   const y = now.getFullYear();
@@ -20,10 +27,25 @@ const getLocalTodayISO = () => {
   return `${y}-${m}-${d}`;
 };
 
+const CrestFallbackIcon = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none" className="w-6 h-6" aria-hidden="true">
+    <path
+      d="M20 4 33 9v10.5c0 8.2-5.4 13.7-13 16.5-7.6-2.8-13-8.3-13-16.5V9L20 4Z"
+      fill="#16357a"
+      fillOpacity="0.1"
+      stroke="#16357a"
+      strokeWidth="2"
+      strokeLinejoin="round"
+    />
+    <path d="M20 10.5v16M13.5 17.5h13" stroke="#c81e1e" strokeWidth="2.2" strokeLinecap="round" />
+    <circle cx="20" cy="17.5" r="3" fill="#eab308" />
+  </svg>
+);
+
 const IconArrowLeft = () => (
-  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4 shrink-0" aria-hidden="true">
-    <line x1="19" y1="12" x2="5" y2="12" />
-    <polyline points="12 19 5 12 12 5" />
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4 shrink-0" aria-hidden="true">
+    <path d="M15.5 10H4.5" />
+    <path d="m9.25 5.25-4.75 4.75 4.75 4.75" />
   </svg>
 );
 
@@ -35,116 +57,204 @@ const IconSend = () => (
 );
 
 const IconUpload = () => (
-  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4 shrink-0" aria-hidden="true">
-    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-    <polyline points="17 8 12 3 7 8" />
-    <line x1="12" y1="3" x2="12" y2="15" />
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4 shrink-0" aria-hidden="true">
+    <path d="M10 13.25V3.75" />
+    <path d="m6.5 7.25 3.5-3.5 3.5 3.5" />
+    <path d="M3.5 13.25v2a1.5 1.5 0 0 0 1.5 1.5h10a1.5 1.5 0 0 0 1.5-1.5v-2" />
   </svg>
 );
 
-// Komponen untuk satu baris tabel pengecekan (Lembar 3)
+const IconSearch = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4 shrink-0" aria-hidden="true">
+    <circle cx="9" cy="9" r="5.75" />
+    <path d="m13.5 13.5 3.5 3.5" />
+  </svg>
+);
+
+const IconPlus = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
+    <path d="M8 3.25v9.5M3.25 8h9.5" />
+  </svg>
+);
+
+const IconImage = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className="w-[18px] h-[18px] shrink-0 text-[#475569]" aria-hidden="true">
+    <rect x="2.75" y="3.75" width="14.5" height="12.5" rx="2.25" />
+    <circle cx="7.25" cy="8" r="1.25" />
+    <path d="m3.5 14 4.25-3.75 3 2.5 2.5-2 3.25 3.25" />
+  </svg>
+);
+
+const IconDocMini = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4 shrink-0 text-[#1f4bb3]" aria-hidden="true">
+    <path d="M4.5 2h4.75L12.5 5.25V13a1.25 1.25 0 0 1-1.25 1.25H4.5A1.25 1.25 0 0 1 3.25 13V3.25A1.25 1.25 0 0 1 4.5 2Z" />
+    <path d="M9 2v3.5h3.5M5.75 8.25h4.5M5.75 10.75h3" />
+  </svg>
+);
+
+const IconInfoCircle = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="w-[18px] h-[18px] shrink-0 text-[#1f4bb3]" aria-hidden="true">
+    <circle cx="10" cy="10" r="7.5" />
+    <path d="M10 9.25v4.25" />
+    <circle cx="10" cy="6.6" r="0.85" fill="currentColor" stroke="none" />
+  </svg>
+);
+
+const IconLogout = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4 shrink-0" aria-hidden="true">
+    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+    <polyline points="16 17 21 12 16 7" />
+    <line x1="21" y1="12" x2="9" y2="12" />
+  </svg>
+);
+
+const SearchVehicleControl = ({ children, ...props }) => (
+  <selectComponents.Control {...props}>
+    <span className="pl-3.5 text-[#7b8ba1] flex items-center pointer-events-none">
+      <IconSearch />
+    </span>
+    {children}
+  </selectComponents.Control>
+);
+
+const SectionCardHeader = ({ num, title, subtitle }) => (
+  <div className="flex items-start gap-3 mb-5">
+    <span
+      className="inline-flex items-center justify-center w-7 h-7 rounded-[9px] bg-[#1f4bb3] text-white text-[12px] font-bold tracking-tight shrink-0 mt-0.5 shadow-[0_3px_10px_-3px_rgba(31,75,179,0.5)]"
+      aria-hidden="true"
+    >
+      {num}
+    </span>
+    <div className="min-w-0">
+      <h2 className="text-[16px] sm:text-[17px] font-bold text-[#0f1d38] leading-snug tracking-[-0.015em]">
+        {title}
+      </h2>
+      {subtitle && (
+        <p className="text-[12px] font-medium text-[#2451b8] mt-0.5">{subtitle}</p>
+      )}
+    </div>
+  </div>
+);
+
+const AlurPenerbitanCard = ({ className = '' }) => (
+  <div className={`rounded-2xl bg-[#eef3fb] border border-[#dce7f8] p-4 sm:p-5 ${className}`}>
+    <div className="flex items-center gap-2">
+      <IconInfoCircle />
+      <h3 className="text-[14px] font-bold text-[#0f1d38]">Alur penerbitan SPK</h3>
+    </div>
+    <span className="inline-block mt-2.5 px-2.5 py-0.5 rounded-md bg-white border border-[#d6e2f5] text-[10px] font-bold uppercase tracking-[0.1em] text-[#1f4bb3]">
+      Lembar 4 · Dashboard
+    </span>
+    <p className="mt-2.5 text-[12.5px] text-[#4b5b73] leading-[1.6]">
+      SPK baru tersimpan dengan status <strong className="text-[#1f4bb3]">PENGAJUAN</strong>. Administrator menunjuk bengkel rekanan dan menerbitkan nomor SPK resmi lewat tindakan{' '}
+      <strong className="text-[#1f4bb3]">Terbitkan SPK</strong> di Dashboard.
+    </p>
+  </div>
+);
+
+// Komponen untuk satu baris tabel pengecekan (Lembar 3 — Desktop)
 const RowPengecekan = ({ row, index, canRemove, onChange, onRemove }) => (
-  <tr className="border-b border-gray-200">
-    <td className="p-2 text-center text-gray-500 w-8">{index + 1}</td>
-    <td className="p-2">
+  <tr className="border-b border-[#edf2f8] last:border-b-0">
+    <td className="py-2.5 px-3 text-center text-xs font-semibold text-[#64748b] w-9">{index + 1}</td>
+    <td className="py-2.5 px-2">
       <input
         type="text"
         aria-label={`Komponen rusak baris ${index + 1}`}
-        className="w-full p-1.5 border border-gray-300 rounded text-sm focus:ring-blue-500 focus:border-blue-500"
+        className="w-full min-h-[38px] px-3 py-1.5 bg-[#f8fafd] focus:bg-white border border-[#d6dfec] rounded-lg text-[13px] text-[#0f1d38] placeholder:text-[#8694ab] focus:outline-none focus:border-[#2451b8] focus:ring-2 focus:ring-[#2451b8]/15"
         placeholder="Nama komponen yang rusak..."
         value={row.komponenRusak}
         onChange={e => onChange(index, 'komponenRusak', e.target.value)}
       />
     </td>
-    <td className="p-2 w-44">
+    <td className="py-2.5 px-2 w-44">
       <select
         aria-label={`Rekomendasi baris ${index + 1}`}
-        className="w-full p-1.5 border border-gray-300 rounded text-sm bg-white"
+        className="w-full min-h-[38px] px-2.5 py-1.5 bg-white border border-[#d6dfec] rounded-lg text-[13px] text-[#182640] focus:outline-none focus:border-[#2451b8] focus:ring-2 focus:ring-[#2451b8]/15"
         value={row.rekomendasi}
         onChange={e => onChange(index, 'rekomendasi', e.target.value)}
       >
-        <option value="">-- Pilih --</option>
+        <option value="">Pilih rekomendasi</option>
         <option value="Perbaikan">Perbaikan</option>
         <option value="Penggantian">Penggantian</option>
         <option value="Perbaikan & Penggantian">Perbaikan &amp; Penggantian</option>
       </select>
     </td>
-    <td className="p-2">
+    <td className="py-2.5 px-2">
       <input
         type="text"
         aria-label={`Keterangan baris ${index + 1}`}
-        className="w-full p-1.5 border border-gray-300 rounded text-sm focus:ring-blue-500 focus:border-blue-500"
+        className="w-full min-h-[38px] px-3 py-1.5 bg-[#f8fafd] focus:bg-white border border-[#d6dfec] rounded-lg text-[13px] text-[#0f1d38] placeholder:text-[#8694ab] focus:outline-none focus:border-[#2451b8] focus:ring-2 focus:ring-[#2451b8]/15"
         placeholder="Keterangan tambahan..."
         value={row.keterangan}
         onChange={e => onChange(index, 'keterangan', e.target.value)}
       />
     </td>
-    <td className="p-2 text-center w-10">
+    <td className="py-2.5 px-2 text-center w-11">
       <button
         type="button"
         disabled={!canRemove}
         onClick={() => onRemove(index)}
-        className="cursor-pointer disabled:opacity-25 disabled:cursor-not-allowed text-red-500 hover:text-red-700 font-bold text-lg leading-none px-1"
+        className="cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed w-7 h-7 inline-flex items-center justify-center rounded-lg bg-[#fef2f2] hover:bg-[#fee2e2] text-[#dc2626] font-bold text-sm transition-colors"
         aria-label={`Hapus baris pengecekan ${index + 1}`}
       >
-        ×
+        ✕
       </button>
     </td>
   </tr>
 );
 
-// Komponen untuk satu baris tabel pekerjaan (Lembar 5)
+// Komponen untuk satu baris tabel pekerjaan (Lembar 5 — Desktop)
 const RowPekerjaan = ({ row, index, canRemove, onChange, onRemove }) => (
-  <tr className="border-b border-gray-200">
-    <td className="p-2 text-center text-gray-500 w-8">{index + 1}</td>
-    <td className="p-2">
+  <tr className="border-b border-[#edf2f8] last:border-b-0">
+    <td className="py-2.5 px-3 text-center text-xs font-semibold text-[#64748b] w-9">{index + 1}</td>
+    <td className="py-2.5 px-2">
       <input
         type="text"
         aria-label={`Jenis pekerjaan baris ${index + 1}`}
-        className="w-full p-1.5 border border-gray-300 rounded text-sm focus:ring-blue-500 focus:border-blue-500"
+        className="w-full min-h-[38px] px-3 py-1.5 bg-[#f8fafd] focus:bg-white border border-[#d6dfec] rounded-lg text-[13px] text-[#0f1d38] placeholder:text-[#8694ab] focus:outline-none focus:border-[#2451b8] focus:ring-2 focus:ring-[#2451b8]/15"
         placeholder="Jenis pekerjaan dan spesifikasi..."
         value={row.jenisPekerjaan}
         onChange={e => onChange(index, 'jenisPekerjaan', e.target.value)}
       />
     </td>
-    <td className="p-2 w-28">
+    <td className="py-2.5 px-2 w-28">
       <input
         type="text"
         aria-label={`Satuan baris ${index + 1}`}
-        className="w-full p-1.5 border border-gray-300 rounded text-sm focus:ring-blue-500 focus:border-blue-500"
+        className="w-full min-h-[38px] px-2.5 py-1.5 bg-[#f8fafd] focus:bg-white border border-[#d6dfec] rounded-lg text-[13px] text-[#0f1d38] placeholder:text-[#8694ab] focus:outline-none focus:border-[#2451b8] focus:ring-2 focus:ring-[#2451b8]/15"
         placeholder="Unit, Ls..."
         value={row.satuan}
         onChange={e => onChange(index, 'satuan', e.target.value)}
       />
     </td>
-    <td className="p-2 w-24">
+    <td className="py-2.5 px-2 w-24">
       <input
         type="number"
         min="0"
         step="any"
         aria-label={`Kuantitas baris ${index + 1}`}
-        className="w-full p-1.5 border border-gray-300 rounded text-sm focus:ring-blue-500 focus:border-blue-500"
+        className="w-full min-h-[38px] px-2.5 py-1.5 bg-[#f8fafd] focus:bg-white border border-[#d6dfec] rounded-lg text-[13px] text-[#0f1d38] placeholder:text-[#8694ab] focus:outline-none focus:border-[#2451b8] focus:ring-2 focus:ring-[#2451b8]/15"
         placeholder="1"
         value={row.kuantitas}
         onChange={e => onChange(index, 'kuantitas', e.target.value)}
       />
     </td>
-    <td className="p-2 text-center w-10">
+    <td className="py-2.5 px-2 text-center w-11">
       <button
         type="button"
         disabled={!canRemove}
         onClick={() => onRemove(index)}
-        className="cursor-pointer disabled:opacity-25 disabled:cursor-not-allowed text-red-500 hover:text-red-700 font-bold text-lg leading-none px-1"
+        className="cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed w-7 h-7 inline-flex items-center justify-center rounded-lg bg-[#fef2f2] hover:bg-[#fee2e2] text-[#dc2626] font-bold text-sm transition-colors"
         aria-label={`Hapus baris pekerjaan ${index + 1}`}
       >
-        ×
+        ✕
       </button>
     </td>
   </tr>
 );
 
-const CreateSPK = () => {
-  const { user } = useAuth();
+const CreateSPK = ({ appTitle = 'SPK Kendaraan UNHAS', logoUrl = null }) => {
+  const { user, logout } = useAuth();
   const isAdmin = user?.role === 'ADMIN';
   const isClient = user?.role === 'CLIENT';
   const isLockedClientVehicle = isClient && Boolean(user?.kendaraan_id);
@@ -158,6 +268,7 @@ const CreateSPK = () => {
   const [submitting, setSubmitting] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [photoUploadedNotice, setPhotoUploadedNotice] = useState(false);
+  const [failedLogoUrl, setFailedLogoUrl] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
 
   const submitLockRef = useRef(false);
@@ -275,6 +386,18 @@ const CreateSPK = () => {
     value: String(k.id),
     label: `${(k.nomor_polisi || '').toUpperCase()} — ${k.merek_type || '-'}${k.unit_kerja ? ` [${k.unit_kerja}]` : ''}${k.nama_sopir ? ` (${k.nama_sopir})` : ''}`
   }));
+
+  const handleLogout = async () => {
+    await logout();
+    navigate('/login', { replace: true });
+  };
+
+  const scrollToSection = (sectionId) => {
+    const el = document.getElementById(sectionId);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
 
   // Handlers: Daftar Kerusakan
   const handleKerusakanChange = (i, val) => {
@@ -498,543 +621,974 @@ const CreateSPK = () => {
     }
   };
 
-  const inputClass = 'w-full p-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors bg-white';
-  const readonlyClass = 'w-full p-2.5 bg-blue-50/70 border border-blue-200 rounded-lg text-sm text-blue-900 font-medium';
-  const sectionClass = 'bg-white p-5 sm:p-6 rounded-xl border border-gray-200 shadow-sm';
-  const labelClass = 'block text-sm font-semibold text-gray-700 mb-1.5';
+  const showLogo = Boolean(logoUrl) && failedLogoUrl !== logoUrl;
+  const resolvedAlt = `Logo ${(appTitle || '').trim() || 'Universitas Hasanuddin'}`;
+
+  const fieldInputClass =
+    'w-full min-h-[46px] px-3.5 py-2.5 bg-[#f8fafd] hover:bg-[#f3f7fc] focus:bg-white border border-[#d6dfec] rounded-xl text-[16px] sm:text-[14px] text-[#0f1d38] placeholder:text-[#8694ab] transition-colors focus:outline-none focus:border-[#2451b8] focus:ring-[3px] focus:ring-[#2451b8]/12 disabled:bg-[#f1f5f9] disabled:text-[#64748b]';
+  const selectInputClass =
+    'w-full min-h-[46px] px-3.5 py-2.5 bg-[#f8fafd] hover:bg-[#f3f7fc] focus:bg-white border border-[#d6dfec] rounded-xl text-[16px] sm:text-[14px] text-[#0f1d38] transition-colors focus:outline-none focus:border-[#2451b8] focus:ring-[3px] focus:ring-[#2451b8]/12 cursor-pointer';
+  const readonlyFieldClass =
+    'w-full min-h-[42px] px-3.5 py-2 bg-[#edf2fa] border border-[#dce4f2] rounded-xl text-[13.5px] text-[#182640] font-medium';
+  const cardClass =
+    'bg-white p-5 sm:p-6 rounded-2xl border border-[#e3eaf5] shadow-[0_2px_10px_-4px_rgba(15,29,56,0.06)] scroll-mt-24';
+  const labelClass = 'block text-[13px] font-semibold text-[#182640] mb-1.5';
+
+  const reactSelectStyles = {
+    control: (base, state) => ({
+      ...base,
+      minHeight: '46px',
+      borderRadius: '0.75rem',
+      backgroundColor: state.isFocused ? '#ffffff' : '#f8fafd',
+      borderColor: state.isFocused ? '#2451b8' : '#d6dfec',
+      boxShadow: state.isFocused ? '0 0 0 3px rgba(36, 81, 184, 0.12)' : 'none',
+      '&:hover': {
+        borderColor: state.isFocused ? '#2451b8' : '#b8c7dc'
+      }
+    }),
+    placeholder: (base) => ({
+      ...base,
+      color: '#8694ab',
+      fontSize: '0.875rem'
+    }),
+    singleValue: (base) => ({
+      ...base,
+      color: '#0f1d38',
+      fontSize: '0.875rem',
+      fontWeight: 500
+    }),
+    input: (base) => ({
+      ...base,
+      color: '#0f1d38',
+      fontSize: '0.875rem'
+    }),
+    menu: (base) => ({
+      ...base,
+      borderRadius: '0.75rem',
+      overflow: 'hidden',
+      border: '1px solid #d6dfec',
+      boxShadow: '0 14px 32px -12px rgba(11, 29, 74, 0.2)',
+      zIndex: 30
+    }),
+    option: (base, state) => ({
+      ...base,
+      fontSize: '0.84rem',
+      backgroundColor: state.isSelected
+        ? '#1f4bb3'
+        : state.isFocused
+          ? '#eff4fc'
+          : '#ffffff',
+      color: state.isSelected ? '#ffffff' : '#0f1d38',
+      cursor: 'pointer'
+    })
+  };
 
   return (
-    <div className="max-w-5xl mx-auto py-4 sm:py-8 px-3 sm:px-4">
-      {/* Top Bar Back Button + Header */}
-      <div className="mb-4 flex items-center justify-between gap-2 flex-wrap">
-        <button
-          type="button"
-          onClick={() => navigate('/')}
-          className="cursor-pointer inline-flex items-center gap-1.5 text-sm font-semibold text-gray-600 hover:text-blue-700 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 rounded"
+    <div className="min-h-dvh w-full bg-[#f1f5fb]">
+      {/* Header Navy Terpadu (Khusus Admin) */}
+      {isAdmin && (
+        <header
+          className="sticky top-0 z-40 text-white border-b border-white/10 shadow-sm print:hidden"
+          style={{
+            background: 'linear-gradient(135deg, #07163b 0%, #102a63 60%, #183a87 100%)'
+          }}
         >
-          <IconArrowLeft />
-          <span>Kembali ke Dashboard</span>
-        </button>
-        {isAdmin && (
-          <span
-            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
-              vehicleLiveConnected
-                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                : 'bg-gray-100 text-gray-500 border-gray-200'
-            }`}
-            title={vehicleLiveConnected ? 'Daftar kendaraan tersinkronisasi realtime' : 'Menghubungkan sinkronisasi kendaraan...'}
-          >
-            <span className={`w-2 h-2 rounded-full ${vehicleLiveConnected ? 'bg-emerald-500 animate-pulse' : 'bg-gray-400'}`}></span>
-            {vehicleLiveConnected ? 'Master Kendaraan Live' : 'Offline'}
-          </span>
-        )}
-      </div>
-
-      {/* Header */}
-      <div className="bg-gradient-to-r from-blue-700 to-blue-500 text-white p-5 sm:p-6 rounded-xl mb-6 shadow-lg">
-        <h1 className="text-xl sm:text-2xl font-bold">
-          {isClient ? 'Ajukan Perbaikan Kendaraan Dinas' : 'Buat SPK Perbaikan Kendaraan'}
-        </h1>
-        <p className="text-blue-100 text-xs sm:text-sm mt-1">
-          {isAdmin
-            ? 'Isi satu formulir pengajuan — data akan otomatis terisi ke lembar dokumen SPK (Lembar 1–5).'
-            : 'Ajukan permohonan perbaikan kendaraan dinas Anda — data kerusakan akan otomatis disinkronkan ke dokumen SPK setelah diverifikasi Administrator.'}
-        </p>
-      </div>
-
-      {isClientUnlinked && (
-        <div role="alert" className="bg-amber-50 border-l-4 border-amber-500 p-4 mb-6 text-sm text-amber-900 rounded-r shadow-sm">
-          <p className="font-bold">Kendaraan Dinas Belum Terhubung ke Akun Anda</p>
-          <p className="mt-0.5">
-            Akun pengemudi Anda belum ditautkan ke kendaraan dinas mana pun di Master Kendaraan. Silakan hubungi Admin Rektorat agar kendaraan dinas Anda ditautkan terlebih dahulu sebelum mengajukan SPK.
-          </p>
-        </div>
-      )}
-
-      {errorMsg && (
-        <div
-          ref={errorAlertRef}
-          tabIndex={-1}
-          role="alert"
-          className="bg-red-50 border-l-4 border-red-500 p-4 mb-6 text-sm text-red-700 rounded-r shadow-sm flex justify-between items-start gap-2 focus:outline-none focus:ring-2 focus:ring-red-400"
-        >
-          <div>
-            <p className="font-bold">Perhatian</p>
-            <p>{errorMsg}</p>
-          </div>
-          <button type="button" onClick={() => setErrorMsg('')} className="cursor-pointer font-bold text-lg leading-none" aria-label="Tutup pesan error">&times;</button>
-        </div>
-      )}
-
-      {selectedKendaraan?.status_legalitas === 'EXPIRED' && (
-        <div role="status" className="bg-amber-50 border-l-4 border-amber-500 p-4 mb-6 text-sm text-amber-800 rounded-r shadow-sm">
-          <p className="font-bold">Informasi Legalitas Kendaraan</p>
-          <p>
-            Status pajak/legalitas kendaraan ini tercatat <strong>EXPIRED</strong>. Pembuatan SPK perbaikan tetap diizinkan —{' '}
-            {isAdmin
-              ? 'silakan lanjutkan pengajuan SPK dan selesaikan administrasi pajak pada Menu Legalitas bila diperlukan.'
-              : 'silakan lanjutkan pengajuan SPK dan informasikan ke Admin Rektorat terkait perpanjangan pajak/STNK kendaraan.'}
-          </p>
-        </div>
-      )}
-
-      {isSelectedVehicleNonOperational && (
-        <div role="alert" className="bg-red-50 border-l-4 border-red-500 p-4 mb-6 text-sm text-red-800 rounded-r shadow-sm">
-          <p className="font-bold">Kendaraan Berstatus Non-Operasional ({formatStatusOperasional(selectedKendaraan.status_operasional)})</p>
-          <p className="mt-0.5">
-            Kendaraan dinas ini sedang berstatus <strong>{formatStatusOperasional(selectedKendaraan.status_operasional)}</strong> di Master Kendaraan, sehingga tidak dapat diajukan SPK perbaikan baru. Hubungi Admin Rektorat apabila status operasional perlu diperbarui.
-          </p>
-        </div>
-      )}
-
-      {activeWarranties.length > 0 && (
-        <div role="status" className="bg-emerald-50 border-l-4 border-emerald-600 p-4 mb-6 text-xs sm:text-sm text-emerald-950 rounded-r shadow-sm space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="font-bold text-emerald-900">
-              🛡️ Pengingat Garansi Masih Aktif ({activeWarranties.length} Riwayat SPK)
-            </p>
-            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
-              Cek sebelum terbitkan biaya baru
-            </span>
-          </div>
-          <p className="text-xs text-emerald-800">
-            Kendaraan ini masih berada dalam masa garansi perbaikan sebelumnya. Pastikan kerusakan yang dilaporkan bukan komponen yang sama agar dapat diklaim garansi ke bengkel rekanan:
-          </p>
-          <div className="space-y-2">
-            {activeWarranties.slice(0, 3).map((w) => (
-              <div key={w.id} className="bg-white/90 border border-emerald-200 rounded-lg p-2.5 text-xs space-y-1">
-                <div className="flex flex-wrap items-center justify-between gap-1.5">
-                  <span className="font-bold text-gray-900">
-                    {w.nomorSPK} • {w.vendorName}
-                  </span>
-                  <span className="font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
-                    Berlaku s.d. {formatDateShortId(w.tanggalBerakhirGaransi)}
-                  </span>
-                </div>
-                {Array.isArray(w.items) && w.items.length > 0 && (
-                  <p className="text-gray-700">
-                    <span className="font-semibold">Item dikerjakan sebelumnya:</span>{' '}
-                    {w.items.slice(0, 6).join(', ')}{w.items.length > 6 ? ` (+${w.items.length - 6} item lainnya)` : ''}
-                  </p>
+          <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 py-3 flex items-center justify-between gap-3">
+            <Link
+              to="/"
+              className="flex items-center gap-2.5 sm:gap-3 min-w-0 hover:opacity-95 transition-opacity rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+            >
+              <div className="w-9 h-9 rounded-[10px] bg-white shadow-sm flex items-center justify-center p-1 shrink-0">
+                {showLogo ? (
+                  <img
+                    src={logoUrl}
+                    alt={resolvedAlt}
+                    className="w-full h-full object-contain"
+                    onError={() => setFailedLogoUrl(logoUrl)}
+                  />
+                ) : (
+                  <CrestFallbackIcon />
                 )}
               </div>
-            ))}
+              <div className="min-w-0">
+                <p className="text-[14.5px] sm:text-[15px] font-bold text-white leading-tight tracking-[-0.01em] truncate">
+                  Kendaraan Dinas
+                </p>
+                <p className="text-[11px] sm:text-[11.5px] text-[#a7bce6] leading-tight mt-0.5 truncate">
+                  Universitas Hasanuddin
+                </p>
+              </div>
+            </Link>
+
+            <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+              <span
+                className="hidden sm:inline-block text-[13px] font-medium text-[#d8e4fb] truncate max-w-[230px]"
+                title={`${user?.nama_lengkap || 'Administrator Rektorat UNHAS'} (${user?.email || ''})`}
+              >
+                {user?.nama_lengkap || 'Administrator Rektorat UNHAS'}
+              </span>
+              <span className="px-2 py-0.5 rounded-md bg-white/12 border border-white/18 text-[10.5px] font-bold uppercase tracking-[0.08em] text-[#dce8ff]">
+                {user?.role || 'ADMIN'}
+              </span>
+              <button
+                type="button"
+                onClick={handleLogout}
+                aria-label="Keluar dari akun"
+                title="Keluar"
+                className="cursor-pointer inline-flex items-center justify-center gap-1.5 h-9 px-2.5 sm:px-3.5 rounded-xl bg-white/10 hover:bg-white/20 active:bg-white/25 border border-white/20 text-white text-[12.5px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              >
+                <IconLogout />
+                <span className="hidden sm:inline">Keluar</span>
+              </button>
+            </div>
           </div>
-        </div>
+        </header>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-6">
-        {/* SECTION 1: Data Kendaraan */}
-        <div className={sectionClass}>
-          <div className="flex items-center gap-2 mb-5 flex-wrap">
-            <span className="bg-blue-600 text-white text-xs font-bold rounded-full w-6 h-6 flex items-center justify-center shrink-0">1</span>
-            <h2 className="text-base sm:text-lg font-bold text-gray-800">Data Kendaraan &amp; Pelapor</h2>
-            <span className="ml-auto text-xs text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-0.5 rounded-full font-semibold">Lembar 1 • Auto-Fill</span>
+      {/* Konten Utama */}
+      <div className={`mx-auto px-3.5 sm:px-6 lg:px-8 py-4 sm:py-6 pb-10 ${isAdmin ? 'max-w-[1200px]' : 'max-w-5xl'}`}>
+        {/* Sub-bar Kembali & Live Badge */}
+        <div className="mb-3.5 sm:mb-4 flex items-center justify-between gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => navigate('/')}
+            className="cursor-pointer inline-flex items-center gap-1.5 text-[13.5px] font-semibold text-[#1f4bb3] hover:text-[#153580] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2451b8] rounded-md py-1"
+          >
+            <IconArrowLeft />
+            <span className="sm:hidden">Dashboard</span>
+            <span className="hidden sm:inline">Kembali ke Dashboard</span>
+          </button>
+
+          {isAdmin && (
+            <span
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11.5px] font-semibold border whitespace-nowrap ${
+                vehicleLiveConnected
+                  ? 'bg-[#ecfdf5] text-[#047857] border-[#bbf7d0]'
+                  : 'bg-[#f1f5f9] text-[#64748b] border-[#e2e8f0]'
+              }`}
+              title={vehicleLiveConnected ? 'Daftar kendaraan tersinkronisasi realtime' : 'Menghubungkan sinkronisasi kendaraan...'}
+            >
+              <span className={`w-2 h-2 rounded-full ${vehicleLiveConnected ? 'bg-[#10b981] animate-pulse' : 'bg-[#94a3b8]'}`}></span>
+              {vehicleLiveConnected ? 'Master Kendaraan Live' : 'Offline'}
+            </span>
+          )}
+        </div>
+
+        {/* Hero Banner Navy */}
+        <section
+          aria-labelledby="create-spk-heading"
+          className="relative overflow-hidden rounded-[20px] px-5 py-5 sm:px-7 sm:py-6 text-white shadow-[0_14px_34px_-16px_rgba(11,29,74,0.42)] mb-5 sm:mb-6"
+          style={{
+            background: 'linear-gradient(120deg, #07163b 0%, #102a63 58%, #193e8f 100%)'
+          }}
+        >
+          <svg
+            viewBox="0 0 260 150"
+            fill="none"
+            aria-hidden="true"
+            className="pointer-events-none absolute right-0 top-0 h-full w-56 sm:w-72 opacity-90"
+          >
+            <circle cx="205" cy="75" r="88" stroke="#9cc2ff" strokeOpacity="0.12" strokeWidth="1" />
+            <circle
+              cx="205"
+              cy="75"
+              r="62"
+              stroke="#9cc2ff"
+              strokeOpacity="0.16"
+              strokeWidth="1"
+              strokeDasharray="3 4"
+            />
+            <circle cx="205" cy="75" r="36" stroke="#9cc2ff" strokeOpacity="0.12" strokeWidth="1" />
+            <circle cx="152" cy="86" r="3" fill="#86efac" fillOpacity="0.75" />
+          </svg>
+
+          <div className="relative z-10">
+            <p className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-[#8db2f7]">
+              {isAdmin ? 'Formulir Pengajuan · Lembar 1–5' : 'Formulir Pengajuan Perbaikan'}
+            </p>
+            <h1
+              id="create-spk-heading"
+              className="mt-1.5 text-[24px] sm:text-[28px] lg:text-[30px] font-bold text-white tracking-[-0.025em] leading-tight"
+            >
+              {isClient ? 'Ajukan Perbaikan Kendaraan Dinas' : 'Buat SPK Perbaikan Kendaraan'}
+            </h1>
+            <p className="mt-1.5 text-[13px] sm:text-[14px] text-[#b4c8ec] leading-relaxed">
+              {isAdmin
+                ? 'Isi satu formulir untuk melengkapi data yang akan dicetak pada dokumen SPK (Lembar 1–5).'
+                : 'Ajukan permohonan perbaikan kendaraan dinas Anda — data kerusakan akan otomatis disinkronkan ke dokumen SPK setelah diverifikasi Administrator.'}
+            </p>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+        </section>
+
+        {/* Peringatan & Status */}
+        {isClientUnlinked && (
+          <div role="alert" className="bg-amber-50 border border-amber-200 p-4 mb-5 text-sm text-amber-900 rounded-2xl shadow-2xs">
+            <p className="font-bold">Kendaraan Dinas Belum Terhubung ke Akun Anda</p>
+            <p className="mt-0.5 leading-relaxed">
+              Akun pengemudi Anda belum ditautkan ke kendaraan dinas mana pun di Master Kendaraan. Silakan hubungi Admin Rektorat agar kendaraan dinas Anda ditautkan terlebih dahulu sebelum mengajukan SPK.
+            </p>
+          </div>
+        )}
+
+        {errorMsg && (
+          <div
+            ref={errorAlertRef}
+            tabIndex={-1}
+            role="alert"
+            className="bg-red-50 border border-red-200 p-4 mb-5 text-sm text-red-800 rounded-2xl shadow-2xs flex justify-between items-start gap-2 focus:outline-none focus:ring-2 focus:ring-red-400"
+          >
             <div>
-              <label htmlFor="create-spk-vehicle" className={labelClass}>
-                Nomor Polisi <span className="text-red-500">*</span>
-              </label>
-              {isLockedClientVehicle ? (
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-2 w-full p-2.5 bg-blue-50/70 border border-blue-200 rounded-lg text-sm">
-                    <span id="create-spk-vehicle" className="font-bold text-blue-950 uppercase tracking-wide">
-                      {loadingVehicles
-                        ? 'Memuat data kendaraan...'
-                        : (selectedKendaraan?.nomor_polisi || user?.kendaraan?.nomor_polisi || '—')}
+              <p className="font-bold">Perhatian</p>
+              <p className="mt-0.5">{errorMsg}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setErrorMsg('')}
+              className="cursor-pointer font-bold text-lg leading-none px-1"
+              aria-label="Tutup pesan error"
+            >
+              &times;
+            </button>
+          </div>
+        )}
+
+        {selectedKendaraan?.status_legalitas === 'EXPIRED' && (
+          <div role="status" className="bg-amber-50 border border-amber-200 p-4 mb-5 text-sm text-amber-900 rounded-2xl shadow-2xs">
+            <p className="font-bold">Informasi Legalitas Kendaraan</p>
+            <p className="mt-0.5 leading-relaxed">
+              Status pajak/legalitas kendaraan ini tercatat <strong>EXPIRED</strong>. Pembuatan SPK perbaikan tetap diizinkan —{' '}
+              {isAdmin
+                ? 'silakan lanjutkan pengajuan SPK dan selesaikan administrasi pajak pada Menu Legalitas bila diperlukan.'
+                : 'silakan lanjutkan pengajuan SPK dan informasikan ke Admin Rektorat terkait perpanjangan pajak/STNK kendaraan.'}
+            </p>
+          </div>
+        )}
+
+        {isSelectedVehicleNonOperational && (
+          <div role="alert" className="bg-red-50 border border-red-200 p-4 mb-5 text-sm text-red-800 rounded-2xl shadow-2xs">
+            <p className="font-bold">Kendaraan Berstatus Non-Operasional ({formatStatusOperasional(selectedKendaraan.status_operasional)})</p>
+            <p className="mt-0.5 leading-relaxed">
+              Kendaraan dinas ini sedang berstatus <strong>{formatStatusOperasional(selectedKendaraan.status_operasional)}</strong> di Master Kendaraan, sehingga tidak dapat diajukan SPK perbaikan baru. Hubungi Admin Rektorat apabila status operasional perlu diperbarui.
+            </p>
+          </div>
+        )}
+
+        {activeWarranties.length > 0 && (
+          <div role="status" className="bg-emerald-50 border border-emerald-200 p-4 mb-5 text-xs sm:text-sm text-emerald-950 rounded-2xl shadow-2xs space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-bold text-emerald-900">
+                Pengingat Garansi Masih Aktif ({activeWarranties.length} Riwayat SPK)
+              </p>
+              <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
+                Cek sebelum terbitkan biaya baru
+              </span>
+            </div>
+            <p className="text-xs text-emerald-800 leading-relaxed">
+              Kendaraan ini masih berada dalam masa garansi perbaikan sebelumnya. Pastikan kerusakan yang dilaporkan bukan komponen yang sama agar dapat diklaim garansi ke bengkel rekanan:
+            </p>
+            <div className="space-y-2">
+              {activeWarranties.slice(0, 3).map((w) => (
+                <div key={w.id} className="bg-white/90 border border-emerald-200 rounded-xl p-3 text-xs space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span className="font-bold text-[#0f1d38]">
+                      {w.nomorSPK} • {w.vendorName}
                     </span>
-                    <span className="text-[11px] font-semibold bg-white text-blue-700 border border-blue-200 px-2 py-0.5 rounded-full shrink-0">
-                      Terikat Akun
+                    <span className="font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
+                      Berlaku s.d. {formatDateShortId(w.tanggalBerakhirGaransi)}
                     </span>
                   </div>
-                  <p id="create-spk-vehicle-hint" className="text-xs text-blue-700">
-                    Kendaraan dinas terikat otomatis pada akun Anda dan tidak dapat diganti.
-                  </p>
-                </div>
-              ) : (
-                <Select
-                  inputId="create-spk-vehicle"
-                  name="vehicleId"
-                  options={vehicleOptions}
-                  value={vehicleOptions.find(opt => opt.value === String(formData.kendaraanId)) || null}
-                  onChange={selected => setFormData(prev => ({ ...prev, kendaraanId: selected ? selected.value : '' }))}
-                  placeholder={
-                    loadingVehicles
-                      ? 'Memuat daftar kendaraan...'
-                      : isClientUnlinked
-                      ? 'Belum ada kendaraan terikat pada akun Anda'
-                      : '-- Cari No. Polisi, Merek, atau Sopir --'
-                  }
-                  isClearable={!isLockedClientVehicle}
-                  isDisabled={isClientUnlinked || loadingVehicles}
-                  isLoading={loadingVehicles}
-                  styles={{
-                    control: (base) => ({ ...base, minHeight: '42px', borderRadius: '0.5rem', borderColor: '#d1d5db' })
-                  }}
-                />
-              )}
-            </div>
-            <div>
-              <label htmlFor="create-spk-tanggal" className={labelClass}>
-                Tanggal Laporan <span className="text-red-500">*</span>
-              </label>
-              <input
-                id="create-spk-tanggal"
-                name="tanggalLaporan"
-                type="date"
-                className={inputClass}
-                value={formData.tanggalLaporan}
-                onChange={handleTanggalLaporanChange}
-                required
-              />
-            </div>
-            <div>
-              <label htmlFor="create-spk-merek" className={labelClass}>
-                Merek / Type <span className="text-xs font-normal text-blue-500">(Otomatis dari Master)</span>
-              </label>
-              <input id="create-spk-merek" type="text" readOnly className={readonlyClass} value={selectedKendaraan?.merek_type || user?.kendaraan?.merek_type || '—'} />
-            </div>
-            <div>
-              <label htmlFor="create-spk-jenis" className={labelClass}>
-                Jenis Kendaraan <span className="text-xs font-normal text-blue-500">(Otomatis dari Master)</span>
-              </label>
-              <input id="create-spk-jenis" type="text" readOnly className={readonlyClass} value={selectedKendaraan?.jenis_kendaraan || '—'} />
-            </div>
-            <div className="md:col-span-2">
-              <label htmlFor="create-spk-sopir" className={labelClass}>
-                Pengguna / Nama Sopir <span className="text-xs font-normal text-blue-500">(Otomatis dari Master)</span>
-              </label>
-              <input id="create-spk-sopir" type="text" readOnly className={readonlyClass} value={selectedKendaraan?.nama_sopir || '—'} />
-            </div>
-
-            <div className="md:col-span-2">
-              <label htmlFor="create-spk-pelapor-type" className={labelClass}>
-                Pengisian Nama &quot;Yang Melaporkan / Sopir&quot; (Lembar 1)
-              </label>
-              <select
-                id="create-spk-pelapor-type"
-                name="pelaporType"
-                className={inputClass}
-                value={formData.pelaporType}
-                onChange={e => setFormData(prev => ({ ...prev, pelaporType: e.target.value }))}
-              >
-                <option value="Otomatis">
-                  {selectedKendaraan?.nama_sopir
-                    ? `Otomatis (Tercetak: ${selectedKendaraan.nama_sopir})`
-                    : 'Otomatis (Tercetak Nama Sopir dari Master)'}
-                </option>
-                <option value="Manual">Manual (Dikosongkan untuk tulis tangan)</option>
-              </select>
-            </div>
-          </div>
-        </div>
-
-        {/* SECTION 2: Daftar Kerusakan (Lembar 1 & 4) */}
-        <div className={sectionClass}>
-          <div className="flex items-center gap-2 mb-5 flex-wrap">
-            <span className="bg-blue-600 text-white text-xs font-bold rounded-full w-6 h-6 flex items-center justify-center shrink-0">2</span>
-            <h2 className="text-base sm:text-lg font-bold text-gray-800">Daftar Dugaan Kerusakan &amp; Foto Awal</h2>
-            <span className="ml-auto text-xs text-gray-500 font-medium">
-              {formData.daftarKerusakan.length} / 17 item • Lembar 1, 3, 4 &amp; 5
-            </span>
-          </div>
-          <div className="space-y-2">
-            {formData.daftarKerusakan.map((kerusakan, i) => (
-              <div key={i} className="flex gap-2 items-center">
-                <span className="text-sm font-bold text-gray-500 w-6 text-right shrink-0">{i + 1}.</span>
-                <input
-                  type="text"
-                  name={`daftarKerusakan_${i + 1}`}
-                  maxLength={250}
-                  aria-label={`Deskripsi kerusakan ke-${i + 1}`}
-                  className="flex-1 p-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                  placeholder="Contoh: Kanvas rem depan berbunyi saat direm..."
-                  value={kerusakan}
-                  onChange={e => handleKerusakanChange(i, e.target.value)}
-                  required
-                />
-                {formData.daftarKerusakan.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => removeKerusakan(i)}
-                    className="cursor-pointer text-red-500 hover:text-red-700 font-bold text-xl w-7 h-7 flex items-center justify-center rounded hover:bg-red-50"
-                    aria-label={`Hapus kerusakan ke-${i + 1}`}
-                  >
-                    ×
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-          <div className="mt-3 flex items-center justify-between gap-2 flex-wrap">
-            {formData.daftarKerusakan.length < 17 ? (
-              <button
-                type="button"
-                onClick={addKerusakan}
-                className="cursor-pointer text-sm text-blue-600 hover:text-blue-800 font-semibold hover:underline"
-              >
-                + Tambah Kerusakan
-              </button>
-            ) : (
-              <span className="text-xs text-amber-700 font-medium">
-                Batas maksimal 17 item kerusakan per pengajuan telah tercapai.
-              </span>
-            )}
-          </div>
-
-          <div className="mt-6 pt-5 border-t border-gray-200">
-            <label htmlFor="create-spk-photo" className={labelClass}>
-              Foto Kondisi Awal Kendaraan <span className="text-xs font-normal text-gray-500">(Opsional)</span>
-            </label>
-            <p id="create-spk-photo-hint" className="text-xs text-gray-500 mb-2">
-              Format yang didukung: <strong>JPG, PNG, atau WEBP</strong> • Ukuran maksimal <strong>4 MB</strong>. Disimpan otomatis ke cloud &amp; database SPK.
-            </p>
-            <div className="flex flex-wrap items-center gap-3">
-              <input
-                ref={photoInputRef}
-                id="create-spk-photo"
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                disabled={uploadingPhoto || submitting}
-                aria-describedby="create-spk-photo-hint"
-                onChange={handlePhotoUpload}
-                className="hidden"
-              />
-              <button
-                type="button"
-                disabled={uploadingPhoto || submitting}
-                onClick={() => photoInputRef.current?.click()}
-                className="cursor-pointer disabled:opacity-50 inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-sm font-semibold transition-colors"
-              >
-                <IconUpload />
-                <span>{uploadingPhoto ? 'Mengunggah Foto...' : (formData.foto_kondisi_awal ? 'Ganti Foto' : 'Pilih Foto Kondisi Awal')}</span>
-              </button>
-              {formData.foto_kondisi_awal && (
-                <button
-                  type="button"
-                  disabled={uploadingPhoto || submitting}
-                  onClick={() => {
-                    setFormData(prev => ({ ...prev, foto_kondisi_awal: '' }));
-                    setPhotoUploadedNotice(false);
-                  }}
-                  className="cursor-pointer px-3 py-2 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-semibold"
-                >
-                  Hapus Foto
-                </button>
-              )}
-            </div>
-            {formData.foto_kondisi_awal && (
-              <div className="mt-3 flex flex-col sm:flex-row sm:items-start gap-3">
-                <img src={formData.foto_kondisi_awal} alt="Pratinjau foto kondisi awal kendaraan" className="h-32 w-auto rounded-lg border border-gray-300 object-cover shadow-2xs self-start" />
-                <div className="space-y-1.5">
-                  {photoUploadedNotice && (
-                    <p role="status" className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full">
-                      <span>✓</span> Foto tersimpan di cloud — siap dilampirkan ke SPK
+                  {Array.isArray(w.items) && w.items.length > 0 && (
+                    <p className="text-[#475569]">
+                      <span className="font-semibold text-[#182640]">Item dikerjakan sebelumnya:</span>{' '}
+                      {w.items.slice(0, 6).join(', ')}{w.items.length > 6 ? ` (+${w.items.length - 6} item lainnya)` : ''}
                     </p>
                   )}
-                  <div>
-                    <a
-                      href={formData.foto_kondisi_awal}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-xs font-semibold text-blue-600 hover:text-blue-800 underline"
-                    >
-                      Buka gambar ukuran penuh &rarr;
-                    </a>
-                  </div>
                 </div>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Info Alur untuk Pengemudi (CLIENT) */}
-        {isClient && (
-          <div className="bg-blue-50 border border-blue-200 rounded-xl p-5 text-sm text-blue-900">
-            <p className="font-bold mb-1">Alur Setelah Pengajuan Dikirim</p>
-            <p className="text-blue-800 leading-relaxed text-xs sm:text-sm">
-              Pengajuan Anda akan masuk ke daftar Riwayat SPK dengan status <strong>Pengajuan</strong> (masih dapat diedit atau dibatalkan sebelum disetujui). Selanjutnya Administrator Rektorat akan memverifikasi keluhan, menunjuk bengkel rekanan, dan menerbitkan Nomor SPK resmi secara real-time.
-            </p>
+              ))}
+            </div>
           </div>
         )}
 
-        {/* SECTION 3 & 4 khusus ADMIN (opsional saat pengajuan awal) */}
-        {isAdmin && (
-          <>
-            {/* SECTION 3: Pengecekan Fisik (Lembar 3) */}
-            <div className={sectionClass}>
-              <div className="flex items-center gap-2 mb-5 flex-wrap">
-                <span className="bg-blue-600 text-white text-xs font-bold rounded-full w-6 h-6 flex items-center justify-center shrink-0">3</span>
-                <h2 className="text-base sm:text-lg font-bold text-gray-800">Hasil Pengecekan / Pemeriksaan Fisik</h2>
-                <span className="ml-auto text-xs text-gray-500 font-medium">Lembar 3 • Opsional</span>
-              </div>
-              <div className="mb-4">
-                <label htmlFor="create-spk-tgl-cek" className={labelClass}>Hari / Tanggal Pemeriksaan</label>
-                <input
-                  id="create-spk-tgl-cek"
-                  type="date"
-                  className={`${inputClass} max-w-xs`}
-                  value={formData.tanggalPengecekan}
-                  onChange={e => setFormData(prev => ({ ...prev, tanggalPengecekan: e.target.value }))}
-                />
-              </div>
-              <div>
-                <label className={labelClass}>Tabel Pengecekan Komponen</label>
-                <div className="overflow-x-auto rounded-lg border border-gray-200">
-                  <table className="w-full text-sm">
-                    <thead className="bg-gray-50">
-                      <tr className="border-b border-gray-200">
-                        <th scope="col" className="p-2 text-center w-8">#</th>
-                        <th scope="col" className="p-2 text-left">Komponen Yang Rusak</th>
-                        <th scope="col" className="p-2 text-left w-44">Rekomendasi</th>
-                        <th scope="col" className="p-2 text-left">Keterangan</th>
-                        <th scope="col" className="p-2 w-10"></th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {formData.tabelPengecekan.map((row, i) => (
-                        <RowPengecekan
-                          key={i}
-                          row={row}
-                          index={i}
-                          canRemove={formData.tabelPengecekan.length > 1}
-                          onChange={handlePengecekanChange}
-                          onRemove={removePengecekan}
-                        />
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-                <button
-                  type="button"
-                  onClick={addPengecekan}
-                  className="cursor-pointer mt-2 text-sm text-blue-600 hover:text-blue-800 font-semibold hover:underline"
-                >
-                  + Tambah Baris
-                </button>
-              </div>
-            </div>
+        {/* Grid 2 Kolom Desktop (Form Kiri + Panduan Sticky Kanan) */}
+        <div className={isAdmin ? 'grid grid-cols-1 lg:grid-cols-[1fr_292px] xl:grid-cols-[1fr_308px] gap-5 sm:gap-6 items-start' : ''}>
+          <form onSubmit={handleSubmit} className="space-y-5 min-w-0">
+            {/* SECTION 01: Data Kendaraan & Pelapor */}
+            <section id="section-01" className={cardClass}>
+              <SectionCardHeader
+                num="01"
+                title="Data Kendaraan & Pelapor"
+                subtitle="Lembar 1 · Auto-Fill"
+              />
 
-            {/* Info Alur Penerbitan SPK (Lembar 4) */}
-            <div className="bg-blue-50 border border-blue-200 rounded-xl p-5 text-sm text-blue-900">
-              <div className="flex items-center justify-between gap-2 mb-1 flex-wrap">
-                <p className="font-bold">Alur Penerbitan Nomor SPK &amp; Penunjukan Bengkel</p>
-                <span className="text-[11px] font-semibold bg-white text-blue-700 border border-blue-200 px-2 py-0.5 rounded-full">Lembar 4 — Diisi di Dashboard</span>
-              </div>
-              <p className="text-blue-800 leading-relaxed">
-                Pengajuan baru akan tersimpan dengan status <strong>PENGAJUAN</strong>. Penunjukan bengkel rekanan dan penerbitan Nomor SPK resmi dilakukan oleh Administrator melalui tombol <em>Terbitkan SPK</em> di Dashboard.
-              </p>
-            </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="create-spk-vehicle" className={labelClass}>
+                    Nomor Polisi <span className="text-[#dc2626]" aria-hidden="true">*</span>
+                  </label>
+                  {isLockedClientVehicle ? (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 w-full min-h-[46px] px-3.5 py-2 bg-[#eef3fb] border border-[#cfe0fa] rounded-xl text-sm">
+                        <span id="create-spk-vehicle" className="font-bold text-[#0f1d38] uppercase tracking-wide">
+                          {loadingVehicles
+                            ? 'Memuat data kendaraan...'
+                            : (selectedKendaraan?.nomor_polisi || user?.kendaraan?.nomor_polisi || '—')}
+                        </span>
+                        <span className="text-[11px] font-semibold bg-white text-[#1f4bb3] border border-[#cfe0fa] px-2.5 py-0.5 rounded-full shrink-0">
+                          Terikat Akun
+                        </span>
+                      </div>
+                      <p id="create-spk-vehicle-hint" className="text-xs text-[#2451b8]">
+                        Kendaraan dinas terikat otomatis pada akun Anda dan tidak dapat diganti.
+                      </p>
+                    </div>
+                  ) : (
+                    <Select
+                      inputId="create-spk-vehicle"
+                      name="vehicleId"
+                      components={{ Control: SearchVehicleControl }}
+                      options={vehicleOptions}
+                      value={vehicleOptions.find(opt => opt.value === String(formData.kendaraanId)) || null}
+                      onChange={selected => setFormData(prev => ({ ...prev, kendaraanId: selected ? selected.value : '' }))}
+                      placeholder={
+                        loadingVehicles
+                          ? 'Memuat daftar kendaraan...'
+                          : isClientUnlinked
+                            ? 'Belum ada kendaraan terikat pada akun Anda'
+                            : 'Cari nomor polisi, merek, atau sopir'
+                      }
+                      isClearable={!isLockedClientVehicle}
+                      isDisabled={isClientUnlinked || loadingVehicles}
+                      isLoading={loadingVehicles}
+                      styles={reactSelectStyles}
+                    />
+                  )}
+                </div>
 
-            {/* SECTION 4: Tanda Terima Pekerjaan (Lembar 5) */}
-            <div className={sectionClass}>
-              <div className="flex items-center gap-2 mb-5 flex-wrap">
-                <span className="bg-blue-600 text-white text-xs font-bold rounded-full w-6 h-6 flex items-center justify-center shrink-0">4</span>
-                <h2 className="text-base sm:text-lg font-bold text-gray-800">Tanda Terima Pekerjaan Perbaikan</h2>
-                <span className="ml-auto text-xs text-gray-500 font-medium">Lembar 5 • Opsional</span>
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mb-5">
                 <div>
-                  <label htmlFor="create-spk-penerima-type" className={labelClass}>
-                    Pengisian Nama &quot;Yang Menerima&quot; (Sopir/Pengguna)
+                  <label htmlFor="create-spk-tanggal" className={labelClass}>
+                    Tanggal Laporan <span className="text-[#dc2626]" aria-hidden="true">*</span>
                   </label>
-                  <select
-                    id="create-spk-penerima-type"
-                    className={inputClass}
-                    value={formData.penerimaType}
-                    onChange={e => setFormData(prev => ({ ...prev, penerimaType: e.target.value }))}
-                  >
-                    <option value="Otomatis">Otomatis (Tercetak Nama Sopir)</option>
-                    <option value="Manual">Manual (.........................................)</option>
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="create-spk-pekerjaan-type" className={labelClass}>
-                    Pengisian Tabel Pekerjaan
-                  </label>
-                  <select
-                    id="create-spk-pekerjaan-type"
-                    className={inputClass}
-                    value={formData.tabelPekerjaanType}
-                    onChange={e => setFormData(prev => ({ ...prev, tabelPekerjaanType: e.target.value }))}
-                  >
-                    <option value="Otomatis">Otomatis (Tercetak dari Tabel Pekerjaan di Bawah)</option>
-                    <option value="Manual">Manual (Dikosongkan untuk tulis tangan)</option>
-                  </select>
+                  <input
+                    id="create-spk-tanggal"
+                    name="tanggalLaporan"
+                    type="date"
+                    className={fieldInputClass}
+                    value={formData.tanggalLaporan}
+                    onChange={handleTanggalLaporanChange}
+                    required
+                  />
                 </div>
               </div>
-              <div>
-                <label className={labelClass}>Tabel Pekerjaan</label>
-                {formData.tabelPekerjaanType === 'Manual' ? (
-                  <div className="p-5 bg-gray-50 border border-gray-200 rounded-lg text-sm text-gray-500 text-center italic">
-                    Tabel pekerjaan akan dicetak kosong dengan baris tambahan agar dapat diisi secara manual menggunakan tulisan tangan.
+
+              {/* Kotak Auto-Fill dari Master Kendaraan */}
+              <div className="mt-4 rounded-2xl bg-[#f4f7fd] border border-[#dfe8f7] p-4">
+                <div className="flex items-start gap-2">
+                  <div className="mt-0.5">
+                    <IconDocMini />
                   </div>
-                ) : (
-                  <>
-                    <p className="text-xs text-gray-500 mb-2">
-                      Baris pekerjaan otomatis mengikuti Daftar Dugaan Kerusakan dan dapat disesuaikan spesifikasi, satuan, serta kuantitasnya.
+                  <div>
+                    <p className="text-[12.5px] font-bold text-[#1f4bb3] leading-snug">
+                      Data dari Master Kendaraan
                     </p>
-                    <div className="overflow-x-auto rounded-lg border border-gray-200">
-                      <table className="w-full text-sm">
-                        <thead className="bg-gray-50">
-                          <tr className="border-b border-gray-200">
-                            <th scope="col" className="p-2 text-center w-8">#</th>
-                            <th scope="col" className="p-2 text-left">Jenis Pekerjaan &amp; Spesifikasi</th>
-                            <th scope="col" className="p-2 text-left w-28">Satuan</th>
-                            <th scope="col" className="p-2 text-left w-24">Kuantitas</th>
-                            <th scope="col" className="p-2 w-10"></th>
+                    <p className="text-[11.5px] text-[#64748b] mt-0.5">
+                      Isi otomatis setelah nomor polisi dipilih.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-3.5 grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div>
+                    <label htmlFor="create-spk-merek" className="block text-[12px] font-semibold text-[#182640] mb-1">
+                      Merek / Type
+                    </label>
+                    <input
+                      id="create-spk-merek"
+                      type="text"
+                      readOnly
+                      className={readonlyFieldClass}
+                      value={selectedKendaraan?.merek_type || user?.kendaraan?.merek_type || '—'}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="create-spk-jenis" className="block text-[12px] font-semibold text-[#182640] mb-1">
+                      Jenis Kendaraan
+                    </label>
+                    <input
+                      id="create-spk-jenis"
+                      type="text"
+                      readOnly
+                      className={readonlyFieldClass}
+                      value={selectedKendaraan?.jenis_kendaraan || '—'}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="create-spk-sopir" className="block text-[12px] font-semibold text-[#182640] mb-1">
+                      Pengguna / Nama Sopir
+                    </label>
+                    <input
+                      id="create-spk-sopir"
+                      type="text"
+                      readOnly
+                      className={readonlyFieldClass}
+                      value={selectedKendaraan?.nama_sopir || '—'}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-4">
+                <label htmlFor="create-spk-pelapor-type" className={labelClass}>
+                  Nama yang melaporkan / sopir
+                </label>
+                <select
+                  id="create-spk-pelapor-type"
+                  name="pelaporType"
+                  className={selectInputClass}
+                  value={formData.pelaporType}
+                  onChange={e => setFormData(prev => ({ ...prev, pelaporType: e.target.value }))}
+                >
+                  <option value="Otomatis">
+                    {selectedKendaraan?.nama_sopir
+                      ? `Otomatis (tercetak: ${selectedKendaraan.nama_sopir})`
+                      : 'Otomatis (tercetak nama sopir dari Master)'}
+                  </option>
+                  <option value="Manual">Manual (dikosongkan untuk tulis tangan)</option>
+                </select>
+              </div>
+            </section>
+
+            {/* SECTION 02: Daftar Dugaan Kerusakan & Foto Awal */}
+            <section id="section-02" className={cardClass}>
+              <SectionCardHeader
+                num="02"
+                title="Daftar Dugaan Kerusakan & Foto Awal"
+                subtitle={`${formData.daftarKerusakan.length} / 17 item · Lembar 1, 3, 4 & 5`}
+              />
+
+              <div className="space-y-2.5">
+                {formData.daftarKerusakan.map((kerusakan, i) => (
+                  <div key={i} className="flex items-start gap-2.5">
+                    <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-[#edf3ff] text-[#1f4bb3] text-[12px] font-bold shrink-0 mt-1">
+                      {i + 1}
+                    </span>
+                    <textarea
+                      rows={2}
+                      name={`daftarKerusakan_${i + 1}`}
+                      maxLength={250}
+                      aria-label={`Deskripsi kerusakan ke-${i + 1}`}
+                      className="flex-1 min-w-0 px-3.5 py-2.5 bg-[#f8fafd] hover:bg-[#f3f7fc] focus:bg-white border border-[#d6dfec] rounded-xl text-[16px] sm:text-[14px] text-[#0f1d38] placeholder:text-[#8694ab] leading-relaxed resize-y transition-colors focus:outline-none focus:border-[#2451b8] focus:ring-[3px] focus:ring-[#2451b8]/12"
+                      placeholder="Contoh: Kanvas rem depan berbunyi saat direm..."
+                      value={kerusakan}
+                      onChange={e => handleKerusakanChange(i, e.target.value)}
+                      required
+                    />
+                    {formData.daftarKerusakan.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => removeKerusakan(i)}
+                        className="cursor-pointer w-8 h-8 mt-1 inline-flex items-center justify-center rounded-lg bg-[#fef2f2] hover:bg-[#fee2e2] text-[#dc2626] font-bold text-sm shrink-0 transition-colors"
+                        aria-label={`Hapus kerusakan ke-${i + 1}`}
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <div className="mt-3">
+                {formData.daftarKerusakan.length < 17 ? (
+                  <button
+                    type="button"
+                    onClick={addKerusakan}
+                    className="cursor-pointer inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#1f4bb3] hover:text-[#153580] py-1 rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2451b8]"
+                  >
+                    <IconPlus />
+                    <span>Tambah Kerusakan</span>
+                  </button>
+                ) : (
+                  <span className="text-xs text-amber-700 font-medium">
+                    Batas maksimal 17 item kerusakan per pengajuan telah tercapai.
+                  </span>
+                )}
+              </div>
+
+              {/* Area Upload Foto Kondisi Awal */}
+              <div className="mt-5 rounded-2xl border border-dashed border-[#cbd6e8] bg-[#f8fafd] p-4 sm:p-5">
+                <div className="flex items-start gap-2.5">
+                  <div className="mt-0.5">
+                    <IconImage />
+                  </div>
+                  <div className="min-w-0">
+                    <label htmlFor="create-spk-photo" className="block text-[13.5px] font-bold text-[#0f1d38] leading-snug">
+                      Foto Kondisi Awal Kendaraan <span className="font-semibold text-[#55657d]">(opsional)</span>
+                    </label>
+                    <p id="create-spk-photo-hint" className="text-[12px] text-[#64748b] mt-1 leading-relaxed">
+                      JPG, PNG, atau WEBP · Maksimal 4 MB. Foto disimpan otomatis ke cloud dan basis data SPK.
+                    </p>
+                  </div>
+                </div>
+
+                <input
+                  ref={photoInputRef}
+                  id="create-spk-photo"
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  disabled={uploadingPhoto || submitting}
+                  aria-describedby="create-spk-photo-hint"
+                  onChange={handlePhotoUpload}
+                  className="hidden"
+                />
+
+                <div className="mt-3.5 flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    disabled={uploadingPhoto || submitting}
+                    onClick={() => photoInputRef.current?.click()}
+                    className="cursor-pointer disabled:opacity-50 w-full sm:w-auto inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2 rounded-xl bg-[#edf3ff] hover:bg-[#dce8ff] text-[#1f4bb3] border border-[#d2e2fc] text-[13px] font-semibold transition-colors"
+                  >
+                    <IconUpload />
+                    <span>
+                      {uploadingPhoto
+                        ? 'Mengunggah Foto...'
+                        : formData.foto_kondisi_awal
+                          ? 'Ganti Foto Kondisi Awal'
+                          : 'Pilih Foto Kondisi Awal'}
+                    </span>
+                  </button>
+
+                  {formData.foto_kondisi_awal && (
+                    <button
+                      type="button"
+                      disabled={uploadingPhoto || submitting}
+                      onClick={() => {
+                        setFormData(prev => ({ ...prev, foto_kondisi_awal: '' }));
+                        setPhotoUploadedNotice(false);
+                      }}
+                      className="cursor-pointer w-full sm:w-auto min-h-[42px] px-4 py-2 rounded-xl bg-[#fef2f2] hover:bg-[#fee2e2] text-[#dc2626] border border-[#fecaca] text-[12.5px] font-semibold transition-colors"
+                    >
+                      Hapus Foto
+                    </button>
+                  )}
+                </div>
+
+                {formData.foto_kondisi_awal && (
+                  <div className="mt-4 pt-3.5 border-t border-[#e3eaf5] flex flex-col sm:flex-row sm:items-start gap-3">
+                    <img
+                      src={formData.foto_kondisi_awal}
+                      alt="Pratinjau foto kondisi awal kendaraan"
+                      className="h-32 w-auto rounded-xl border border-[#d6dfec] object-cover shadow-2xs self-start"
+                    />
+                    <div className="space-y-1.5">
+                      {photoUploadedNotice && (
+                        <p
+                          role="status"
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full"
+                        >
+                          <span>✓</span> Foto tersimpan di cloud — siap dilampirkan ke SPK
+                        </p>
+                      )}
+                      <div>
+                        <a
+                          href={formData.foto_kondisi_awal}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-xs font-semibold text-[#1f4bb3] hover:text-[#153580] underline"
+                        >
+                          Buka gambar ukuran penuh &rarr;
+                        </a>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* Info Alur untuk Pengemudi (CLIENT) */}
+            {isClient && (
+              <div className="rounded-2xl bg-[#eef3fb] border border-[#dce7f8] p-5 text-sm text-[#182640]">
+                <p className="font-bold text-[#0f1d38] mb-1">Alur Setelah Pengajuan Dikirim</p>
+                <p className="text-[#4b5b73] leading-relaxed text-xs sm:text-sm">
+                  Pengajuan Anda akan masuk ke daftar Riwayat SPK dengan status <strong className="text-[#1f4bb3]">Pengajuan</strong> (masih dapat diedit atau dibatalkan sebelum disetujui). Selanjutnya Administrator Rektorat akan memverifikasi keluhan, menunjuk bengkel rekanan, dan menerbitkan Nomor SPK resmi secara real-time.
+                </p>
+              </div>
+            )}
+
+            {/* SECTION 03 & 04 khusus ADMIN */}
+            {isAdmin && (
+              <>
+                {/* SECTION 03: Hasil Pengecekan / Pemeriksaan Fisik */}
+                <section id="section-03" className={cardClass}>
+                  <SectionCardHeader
+                    num="03"
+                    title="Hasil Pengecekan / Pemeriksaan Fisik"
+                    subtitle="Lembar 3 · Opsional"
+                  />
+
+                  <div className="mb-5">
+                    <label htmlFor="create-spk-tgl-cek" className={labelClass}>
+                      Hari / Tanggal Pemeriksaan
+                    </label>
+                    <input
+                      id="create-spk-tgl-cek"
+                      type="date"
+                      className={`${fieldInputClass} md:max-w-[260px]`}
+                      value={formData.tanggalPengecekan}
+                      onChange={e => setFormData(prev => ({ ...prev, tanggalPengecekan: e.target.value }))}
+                    />
+                  </div>
+
+                  <div>
+                    <p className={labelClass}>Tabel Pengecekan Komponen</p>
+
+                    {/* Mobile Cards (< md) */}
+                    <div className="md:hidden space-y-3">
+                      {formData.tabelPengecekan.map((row, i) => (
+                        <div key={i} className="rounded-2xl border border-[#e3eaf5] bg-[#fafcff] p-3.5 space-y-3">
+                          <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#edf2f8]">
+                            <span className="text-[12.5px] font-bold text-[#1f4bb3]">
+                              Komponen {i + 1}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={formData.tabelPengecekan.length <= 1}
+                              onClick={() => removePengecekan(i)}
+                              className="cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed w-7 h-7 inline-flex items-center justify-center rounded-lg bg-[#fef2f2] hover:bg-[#fee2e2] text-[#dc2626] font-bold text-xs"
+                              aria-label={`Hapus komponen ${i + 1}`}
+                            >
+                              ✕
+                            </button>
+                          </div>
+
+                          <div>
+                            <label htmlFor={`cek-komponen-m-${i}`} className="block text-[12px] font-semibold text-[#182640] mb-1">
+                              Komponen yang Rusak
+                            </label>
+                            <input
+                              id={`cek-komponen-m-${i}`}
+                              type="text"
+                              className={fieldInputClass}
+                              placeholder="Nama komponen yang rusak..."
+                              value={row.komponenRusak}
+                              onChange={e => handlePengecekanChange(i, 'komponenRusak', e.target.value)}
+                            />
+                          </div>
+
+                          <div>
+                            <label htmlFor={`cek-rek-m-${i}`} className="block text-[12px] font-semibold text-[#182640] mb-1">
+                              Rekomendasi
+                            </label>
+                            <select
+                              id={`cek-rek-m-${i}`}
+                              className={selectInputClass}
+                              value={row.rekomendasi}
+                              onChange={e => handlePengecekanChange(i, 'rekomendasi', e.target.value)}
+                            >
+                              <option value="">Pilih rekomendasi</option>
+                              <option value="Perbaikan">Perbaikan</option>
+                              <option value="Penggantian">Penggantian</option>
+                              <option value="Perbaikan & Penggantian">Perbaikan &amp; Penggantian</option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label htmlFor={`cek-ket-m-${i}`} className="block text-[12px] font-semibold text-[#182640] mb-1">
+                              Keterangan
+                            </label>
+                            <input
+                              id={`cek-ket-m-${i}`}
+                              type="text"
+                              className={fieldInputClass}
+                              placeholder="Keterangan tambahan..."
+                              value={row.keterangan}
+                              onChange={e => handlePengecekanChange(i, 'keterangan', e.target.value)}
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Desktop Table (>= md) */}
+                    <div
+                      role="region"
+                      aria-label="Tabel Pengecekan Komponen"
+                      tabIndex={0}
+                      className="hidden md:block overflow-x-auto rounded-xl border border-[#e3eaf5] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2451b8]"
+                    >
+                      <table className="w-full text-sm border-collapse">
+                        <thead className="bg-[#f4f7fd] text-[#55657d] text-[12px] font-semibold border-b border-[#e3eaf5]">
+                          <tr>
+                            <th scope="col" className="py-2.5 px-3 text-center w-9">#</th>
+                            <th scope="col" className="py-2.5 px-2 text-left">Komponen yang Rusak</th>
+                            <th scope="col" className="py-2.5 px-2 text-left w-44">Rekomendasi</th>
+                            <th scope="col" className="py-2.5 px-2 text-left">Keterangan</th>
+                            <th scope="col" className="py-2.5 px-2 w-11"><span className="sr-only">Hapus</span></th>
                           </tr>
                         </thead>
-                        <tbody>
-                          {formData.tabelPekerjaan.map((row, i) => (
-                            <RowPekerjaan
+                        <tbody className="bg-white">
+                          {formData.tabelPengecekan.map((row, i) => (
+                            <RowPengecekan
                               key={i}
                               row={row}
                               index={i}
-                              canRemove={formData.tabelPekerjaan.length > 1}
-                              onChange={handlePekerjaanChange}
-                              onRemove={removePekerjaan}
+                              canRemove={formData.tabelPengecekan.length > 1}
+                              onChange={handlePengecekanChange}
+                              onRemove={removePengecekan}
                             />
                           ))}
                         </tbody>
                       </table>
                     </div>
+
                     <button
                       type="button"
-                      onClick={addPekerjaan}
-                      className="cursor-pointer mt-2 text-sm text-blue-600 hover:text-blue-800 font-semibold hover:underline"
+                      onClick={addPengecekan}
+                      className="cursor-pointer mt-3 inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#1f4bb3] hover:text-[#153580] py-1 rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2451b8]"
                     >
-                      + Tambah Baris
+                      <IconPlus />
+                      <span>Tambah Baris</span>
                     </button>
-                  </>
-                )}
+                  </div>
+                </section>
+
+                {/* Kartu Alur Penerbitan SPK (Mobile Only — di antara 03 dan 04) */}
+                <AlurPenerbitanCard className="lg:hidden" />
+
+                {/* SECTION 04: Tanda Terima Pekerjaan Perbaikan */}
+                <section id="section-04" className={cardClass}>
+                  <SectionCardHeader
+                    num="04"
+                    title="Tanda Terima Pekerjaan Perbaikan"
+                    subtitle="Lembar 5 · Opsional"
+                  />
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-5">
+                    <div>
+                      <label htmlFor="create-spk-penerima-type" className={labelClass}>
+                        Nama yang menerima (sopir/pengguna)
+                      </label>
+                      <select
+                        id="create-spk-penerima-type"
+                        className={selectInputClass}
+                        value={formData.penerimaType}
+                        onChange={e => setFormData(prev => ({ ...prev, penerimaType: e.target.value }))}
+                      >
+                        <option value="Otomatis">Otomatis (tercetak nama sopir)</option>
+                        <option value="Manual">Manual (.........................................)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="create-spk-pekerjaan-type" className={labelClass}>
+                        Pengisian Tabel Pekerjaan
+                      </label>
+                      <select
+                        id="create-spk-pekerjaan-type"
+                        className={selectInputClass}
+                        value={formData.tabelPekerjaanType}
+                        onChange={e => setFormData(prev => ({ ...prev, tabelPekerjaanType: e.target.value }))}
+                      >
+                        <option value="Otomatis">Otomatis (tercetak dari tabel pekerjaan di bawah)</option>
+                        <option value="Manual">Manual (dikosongkan untuk tulis tangan)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <p className={labelClass}>Tabel Pekerjaan</p>
+                    {formData.tabelPekerjaanType === 'Manual' ? (
+                      <div className="p-5 bg-[#f8fafd] border border-dashed border-[#cbd6e8] rounded-2xl text-[13px] text-[#64748b] text-center italic">
+                        Tabel pekerjaan akan dicetak kosong dengan baris tambahan agar dapat diisi secara manual menggunakan tulisan tangan.
+                      </div>
+                    ) : (
+                      <>
+                        <p className="text-[12px] text-[#64748b] mb-3 leading-relaxed">
+                          Baris pekerjaan mengikuti Daftar Dugaan Kerusakan. Spesifikasi, satuan, dan kuantitas dapat disesuaikan.
+                        </p>
+
+                        {/* Mobile Cards (< md) */}
+                        <div className="md:hidden space-y-3">
+                          {formData.tabelPekerjaan.map((row, i) => (
+                            <div key={i} className="rounded-2xl border border-[#e3eaf5] bg-[#fafcff] p-3.5 space-y-3">
+                              <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#edf2f8]">
+                                <span className="text-[12.5px] font-bold text-[#1f4bb3]">
+                                  Pekerjaan {i + 1}
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={formData.tabelPekerjaan.length <= 1}
+                                  onClick={() => removePekerjaan(i)}
+                                  className="cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed w-7 h-7 inline-flex items-center justify-center rounded-lg bg-[#fef2f2] hover:bg-[#fee2e2] text-[#dc2626] font-bold text-xs"
+                                  aria-label={`Hapus pekerjaan ${i + 1}`}
+                                >
+                                  ✕
+                                </button>
+                              </div>
+
+                              <div>
+                                <label htmlFor={`pek-jenis-m-${i}`} className="block text-[12px] font-semibold text-[#182640] mb-1">
+                                  Jenis Pekerjaan &amp; Spesifikasi
+                                </label>
+                                <input
+                                  id={`pek-jenis-m-${i}`}
+                                  type="text"
+                                  className={fieldInputClass}
+                                  placeholder="Jenis pekerjaan dan spesifikasi..."
+                                  value={row.jenisPekerjaan}
+                                  onChange={e => handlePekerjaanChange(i, 'jenisPekerjaan', e.target.value)}
+                                />
+                              </div>
+
+                              <div className="grid grid-cols-2 gap-2.5">
+                                <div>
+                                  <label htmlFor={`pek-satuan-m-${i}`} className="block text-[12px] font-semibold text-[#182640] mb-1">
+                                    Satuan
+                                  </label>
+                                  <input
+                                    id={`pek-satuan-m-${i}`}
+                                    type="text"
+                                    className={fieldInputClass}
+                                    placeholder="Unit, Ls..."
+                                    value={row.satuan}
+                                    onChange={e => handlePekerjaanChange(i, 'satuan', e.target.value)}
+                                  />
+                                </div>
+                                <div>
+                                  <label htmlFor={`pek-qty-m-${i}`} className="block text-[12px] font-semibold text-[#182640] mb-1">
+                                    Kuantitas
+                                  </label>
+                                  <input
+                                    id={`pek-qty-m-${i}`}
+                                    type="number"
+                                    min="0"
+                                    step="any"
+                                    className={fieldInputClass}
+                                    placeholder="1"
+                                    value={row.kuantitas}
+                                    onChange={e => handlePekerjaanChange(i, 'kuantitas', e.target.value)}
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+
+                        {/* Desktop Table (>= md) */}
+                        <div
+                          role="region"
+                          aria-label="Tabel Pekerjaan"
+                          tabIndex={0}
+                          className="hidden md:block overflow-x-auto rounded-xl border border-[#e3eaf5] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2451b8]"
+                        >
+                          <table className="w-full text-sm border-collapse">
+                            <thead className="bg-[#f4f7fd] text-[#55657d] text-[12px] font-semibold border-b border-[#e3eaf5]">
+                              <tr>
+                                <th scope="col" className="py-2.5 px-3 text-center w-9">#</th>
+                                <th scope="col" className="py-2.5 px-2 text-left">Jenis Pekerjaan &amp; Spesifikasi</th>
+                                <th scope="col" className="py-2.5 px-2 text-left w-28">Satuan</th>
+                                <th scope="col" className="py-2.5 px-2 text-left w-24">Kuantitas</th>
+                                <th scope="col" className="py-2.5 px-2 w-11"><span className="sr-only">Hapus</span></th>
+                              </tr>
+                            </thead>
+                            <tbody className="bg-white">
+                              {formData.tabelPekerjaan.map((row, i) => (
+                                <RowPekerjaan
+                                  key={i}
+                                  row={row}
+                                  index={i}
+                                  canRemove={formData.tabelPekerjaan.length > 1}
+                                  onChange={handlePekerjaanChange}
+                                  onRemove={removePekerjaan}
+                                />
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={addPekerjaan}
+                          className="cursor-pointer mt-3 inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#1f4bb3] hover:text-[#153580] py-1 rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2451b8]"
+                        >
+                          <IconPlus />
+                          <span>Tambah Baris</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </section>
+              </>
+            )}
+
+            {/* Footer Aksi Form */}
+            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 pt-1">
+              <p className="hidden md:block text-[12px] text-[#64748b]">
+                <span className="text-[#dc2626] font-bold" aria-hidden="true">*</span> Wajib diisi
+              </p>
+              <div className="flex flex-col md:flex-row-reverse md:items-center gap-2.5 w-full md:w-auto">
+                <button
+                  type="submit"
+                  disabled={submitting || uploadingPhoto || isClientUnlinked || isSelectedVehicleNonOperational}
+                  className="cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed w-full md:w-auto min-h-[48px] px-6 py-3 rounded-xl font-semibold text-[14.5px] text-white bg-gradient-to-b from-[#2856c7] to-[#214bb2] hover:from-[#224cb5] hover:to-[#1a3e99] active:from-[#1b409c] active:to-[#153482] shadow-[0_6px_16px_-4px_rgba(33,75,178,0.45)] transition-all inline-flex items-center justify-center gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2451b8]"
+                >
+                  <IconSend />
+                  <span>{submitting ? 'Mengirim Pengajuan...' : 'Kirim Pengajuan SPK'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => navigate('/')}
+                  className="cursor-pointer w-full md:w-auto min-h-[48px] px-5 py-3 rounded-xl bg-white hover:bg-[#f6f9fe] active:bg-[#edf3fc] border border-[#d6dfec] text-[#1f4bb3] font-semibold text-[14px] transition-colors inline-flex items-center justify-center gap-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2451b8]"
+                >
+                  <IconArrowLeft />
+                  <span>Kembali ke Dashboard</span>
+                </button>
               </div>
             </div>
-          </>
-        )}
+          </form>
 
-        {/* Submit */}
-        <div className="flex flex-col-reverse sm:flex-row justify-end gap-3 pb-8">
-          <button
-            type="button"
-            disabled={submitting}
-            onClick={() => navigate('/')}
-            className="cursor-pointer inline-flex items-center justify-center gap-2 bg-gray-100 border border-gray-300 text-gray-700 px-7 py-3 rounded-xl font-bold text-sm sm:text-base hover:bg-gray-200 transition-all shadow-xs"
-          >
-            <IconArrowLeft />
-            <span>Kembali ke Dashboard</span>
-          </button>
-          <button
-            type="submit"
-            disabled={submitting || uploadingPhoto || isClientUnlinked || isSelectedVehicleNonOperational}
-            className="cursor-pointer inline-flex items-center justify-center gap-2 bg-blue-600 text-white px-8 py-3 rounded-xl font-bold text-sm sm:text-base hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed transition-all shadow-lg hover:shadow-xl"
-          >
-            <IconSend />
-            <span>{submitting ? 'Mengirim Pengajuan...' : 'Kirim Pengajuan SPK'}</span>
-          </button>
+          {/* Sidebar Panduan Kanan (Desktop Only — Sticky) */}
+          {isAdmin && (
+            <aside aria-label="Panduan pengajuan SPK" className="hidden lg:block lg:sticky lg:top-20 space-y-4">
+              <div className="bg-white rounded-2xl border border-[#e3eaf5] shadow-[0_2px_10px_-4px_rgba(15,29,56,0.06)] p-5">
+                <p className="text-[10.5px] font-bold uppercase tracking-[0.12em] text-[#2451b8]">
+                  Panduan Pengajuan
+                </p>
+                <h2 className="mt-1 text-[16px] font-bold text-[#0f1d38] tracking-[-0.015em]">
+                  Bagian formulir
+                </h2>
+
+                <nav aria-label="Daftar bagian formulir" className="mt-4">
+                  <ol className="space-y-2.5">
+                    {FORM_GUIDE_SECTIONS.map((sec) => (
+                      <li key={sec.id}>
+                        <button
+                          type="button"
+                          onClick={() => scrollToSection(sec.id)}
+                          className="cursor-pointer w-full text-left flex items-start gap-2.5 p-2 -mx-2 rounded-xl hover:bg-[#f4f7fd] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2451b8]"
+                        >
+                          <span className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-[#edf3ff] text-[#1f4bb3] text-[11px] font-bold shrink-0 mt-0.5">
+                            {sec.num}
+                          </span>
+                          <span className="min-w-0">
+                            <span className="block text-[13px] font-semibold text-[#182640] leading-snug">
+                              {sec.title}
+                            </span>
+                            <span className="block text-[11.5px] text-[#64748b] mt-0.5">
+                              {sec.sub}
+                            </span>
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ol>
+                </nav>
+              </div>
+
+              <AlurPenerbitanCard />
+            </aside>
+          )}
         </div>
-      </form>
+      </div>
     </div>
   );
 };

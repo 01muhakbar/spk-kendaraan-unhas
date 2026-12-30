@@ -117,7 +117,8 @@ const AppShell = () => {
   const isLoginPage = location.pathname === '/login';
   const isRegisterPage = location.pathname === '/register';
   const isAdminDashboard = location.pathname === '/' && user?.role === 'ADMIN';
-  const hideTopNav = isLoginPage || isRegisterPage || isAdminDashboard;
+  const isAdminCreateSpk = location.pathname === '/create-spk' && user?.role === 'ADMIN';
+  const hideTopNav = isLoginPage || isRegisterPage || isAdminDashboard || isAdminCreateSpk;
 
   return (
     <div
@@ -126,7 +127,7 @@ const AppShell = () => {
           ? 'bg-white lg:bg-[#eef2f9]'
           : isRegisterPage
             ? 'bg-[#091c49] lg:bg-[#eef2f9]'
-            : isAdminDashboard
+            : isAdminDashboard || isAdminCreateSpk
               ? 'bg-[#f1f5fb]'
               : 'bg-gray-100'
       }`}
@@ -232,7 +233,7 @@ const AppShell = () => {
             path="/create-spk"
             element={
               <ProtectedRoute allowedRoles={['ADMIN', 'CLIENT']}>
-                <CreateSPK />
+                <CreateSPK appTitle={appTitle} logoUrl={effectiveLogoUrl} />
               </ProtectedRoute>
             }
           />
