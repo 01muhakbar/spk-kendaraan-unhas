@@ -10,6 +10,11 @@ const SPK = require('../../models/SPK');
 const sequelize = require('../../config/database');
 const { authenticate, authorizeRoles } = require('../../middleware/auth');
 const { getClientIp, logAudit } = require('../../services/auditLogger');
+const {
+  addUserEventsClient,
+  removeUserEventsClient,
+  broadcastUserEvent
+} = require('../../services/userEventsHub');
 
 const BCRYPT_ROUNDS = 10;
 
@@ -108,6 +113,24 @@ async function syncVehicleDriverIfRequested({ syncDriver, role, vehicle, driverN
 // Semua endpoint di bawah ini eksklusif untuk ADMIN
 router.use(authenticate, authorizeRoles('ADMIN'));
 
+// GET /api/v1/admin/users/events — SSE realtime untuk daftar akun & pendaftar sopir baru (khusus ADMIN)
+router.get('/events', (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  if (typeof res.flushHeaders === 'function') {
+    res.flushHeaders();
+  }
+
+  const clientId = addUserEventsClient(res, req.user);
+  res.write(`event: connected\ndata: ${JSON.stringify({ clientId, timestamp: new Date().toISOString() })}\n\n`);
+
+  req.on('close', () => {
+    removeUserEventsClient(clientId);
+  });
+});
+
 // GET /api/v1/admin/users
 router.get('/', async (req, res) => {
   try {
@@ -199,9 +222,12 @@ router.post('/', async (req, res) => {
       return user;
     });
 
+    const sanitized = sanitizeUser(createdUser);
+    broadcastUserEvent({ type: 'USER_CREATED', user: sanitized });
+
     return res.status(201).json({
       message: `Akun ${role} berhasil dibuat dan langsung aktif.`,
-      user: sanitizeUser(createdUser)
+      user: sanitized
     });
   } catch (error) {
     if (error.name === 'SequelizeUniqueConstraintError') {
@@ -290,9 +316,12 @@ router.put('/:id', async (req, res) => {
       });
     });
 
+    const sanitized = sanitizeUser(targetUser);
+    broadcastUserEvent({ type: 'USER_UPDATED', user: sanitized });
+
     return res.json({
       message: 'Data akun pengguna berhasil diperbarui.',
-      user: sanitizeUser(targetUser)
+      user: sanitized
     });
   } catch (error) {
     if (error.name === 'SequelizeUniqueConstraintError') {
@@ -372,9 +401,12 @@ router.patch('/:id/status', async (req, res) => {
       });
     });
 
+    const sanitized = sanitizeUser(targetUser);
+    broadcastUserEvent({ type: 'USER_STATUS_UPDATED', user: sanitized });
+
     return res.json({
       message: `Status akun berhasil diubah menjadi ${parsed.data.status_akun}.`,
-      user: sanitizeUser(targetUser)
+      user: sanitized
     });
   } catch (error) {
     return res.status(500).json({ message: 'Gagal memperbarui status akun.', error: error.message });
@@ -454,6 +486,8 @@ router.delete('/:id', async (req, res) => {
         transaction
       });
     });
+
+    broadcastUserEvent({ type: 'USER_DELETED', userId: targetUser.id });
 
     return res.json({ message: 'Akun pengguna berhasil dihapus.' });
   } catch (error) {

@@ -14,6 +14,7 @@ process.env.JWT_SECRET = 'test-rbac-jwt-secret-key-2026';
 
 const models = require('../models');
 const { resetAllRateLimiters } = require('../services/rateLimiter');
+const { closeAllUserEventsClients } = require('../services/userEventsHub');
 const app = require('../index');
 
 let server;
@@ -44,12 +45,14 @@ before(async () => {
 });
 
 after(async () => {
+  closeAllUserEventsClients();
   mock.restoreAll();
   await new Promise((resolve) => server.close(resolve));
   await sequelize.close();
 });
 
 beforeEach(async () => {
+  closeAllUserEventsClients();
   mock.restoreAll();
   resetAllRateLimiters();
   usersStore = new Map();
@@ -94,8 +97,17 @@ beforeEach(async () => {
   mock.method(sequelize, 'transaction', async (callback) => callback({ id: 'tx-1' }));
 
   mock.method(models.Vehicle, 'findOne', async ({ where }) => {
-    for (const v of vehiclesStore.values()) {
-      if (v.nomor_polisi === where?.nomor_polisi) return v;
+    if (where?.nomor_polisi) {
+      for (const v of vehiclesStore.values()) {
+        if (v.nomor_polisi === where.nomor_polisi) return v;
+      }
+      return null;
+    }
+    if (where?.logic && typeof where.logic === 'string') {
+      const targetCompact = where.logic.replace(/\s+/g, '').toUpperCase();
+      for (const v of vehiclesStore.values()) {
+        if (String(v.nomor_polisi || '').replace(/\s+/g, '').toUpperCase() === targetCompact) return v;
+      }
     }
     return null;
   });
@@ -515,4 +527,105 @@ test('POST /auth/login and POST /auth/register enforce rate limits and CORS bloc
   });
   assert.equal(sameOriginRes.headers.get('access-control-allow-origin'), sameOrigin);
   assert.equal(sameOriginRes.headers.get('access-control-allow-credentials'), 'true');
+});
+
+test('POST /auth/register validates phone, matches plates ignoring whitespace, preserves quota on 400, and streams realtime to ADMIN SSE', async () => {
+  // Invalid non-numeric phone rejected with 400 and does not consume success registration quota
+  for (let i = 0; i < 3; i++) {
+    const badPhoneRes = await requestJson('/auth/register', {
+      method: 'POST',
+      body: {
+        nama_lengkap: 'Sopir Salah HP',
+        email: `badhp${i}@unhas.ac.id`,
+        no_hp: 'abcdefghij',
+        nomor_polisi: 'DD 1234 AH',
+        password: 'Password123!'
+      }
+    });
+    assert.equal(badPhoneRes.status, 400);
+    assert.match(badPhoneRes.body.message, /nomor WhatsApp\/HP tidak valid/i);
+  }
+
+  // Unauthenticated access to admin user events SSE rejected with 401
+  const unauthSse = await fetch(`${base}/admin/users/events`);
+  assert.equal(unauthSse.status, 401);
+
+  // Admin opens SSE stream
+  const adminLogin = await requestJson('/auth/login', {
+    method: 'POST',
+    body: { email: 'admin@unhas.ac.id', password: 'AdminPass123!' }
+  });
+  assert.equal(adminLogin.status, 200);
+  const adminCookie = extractAccessCookie(adminLogin.setCookie);
+
+  const controller = new AbortController();
+  const sseRes = await fetch(`${base}/admin/users/events`, {
+    headers: { Cookie: adminCookie },
+    signal: controller.signal
+  });
+  assert.equal(sseRes.status, 200);
+  assert.match(sseRes.headers.get('content-type'), /text\/event-stream/);
+
+  const reader = sseRes.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  const events = [];
+
+  const pump = (async () => {
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const chunks = buffer.split('\n\n');
+        buffer = chunks.pop() || '';
+        for (const chunk of chunks) {
+          if (!chunk.trim() || chunk.startsWith(':')) continue;
+          const eventMatch = chunk.match(/^event:\s*(.+)$/m);
+          const dataMatch = chunk.match(/^data:\s*(.+)$/m);
+          if (eventMatch && dataMatch) {
+            events.push({ event: eventMatch[1].trim(), data: JSON.parse(dataMatch[1]) });
+          }
+        }
+      }
+    } catch {
+      // stream closed
+    }
+  })();
+
+  try {
+    for (let i = 0; i < 40; i++) {
+      if (events.some((e) => e.event === 'connected')) break;
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    assert.ok(events.some((e) => e.event === 'connected'));
+
+    // Register using compact plate without spaces ("dd1234ah") -> matches "DD 1234 AH"
+    const regRes = await requestJson('/auth/register', {
+      method: 'POST',
+      body: {
+        nama_lengkap: 'Sopir Pelat Rapat',
+        email: 'pelat.rapat@unhas.ac.id',
+        no_hp: '+62 812-3456-7890',
+        nomor_polisi: 'dd1234ah',
+        password: 'Password123!'
+      }
+    });
+    assert.equal(regRes.status, 201);
+    assert.equal(regRes.body.vehicle_matched, true);
+    assert.ok(regRes.body.user.kendaraan_id);
+    assert.equal(regRes.body.user.nomor_polisi_daftar, 'DD 1234 AH');
+
+    for (let i = 0; i < 40; i++) {
+      if (events.some((e) => e.event === 'user_update')) break;
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    const regEvt = events.find((e) => e.event === 'user_update');
+    assert.ok(regEvt);
+    assert.equal(regEvt.data.type, 'USER_REGISTERED');
+    assert.equal(regEvt.data.user.email, 'pelat.rapat@unhas.ac.id');
+  } finally {
+    controller.abort();
+    await pump;
+  }
 });

@@ -5,7 +5,8 @@ const createRateLimiter = ({
   max = 10,
   keyGenerator,
   message = 'Terlalu banyak permintaan. Silakan coba lagi nanti.',
-  skipSuccessfulRequests = false
+  skipSuccessfulRequests = false,
+  shouldCount = null
 } = {}) => {
   const hits = new Map();
   activeStores.add(hits);
@@ -48,7 +49,14 @@ const createRateLimiter = ({
       });
     }
 
-    if (skipSuccessfulRequests) {
+    if (typeof shouldCount === 'function') {
+      res.on('finish', () => {
+        if (res.statusCode !== 429 && shouldCount(req, res)) {
+          const current = getEntry(key);
+          current.count += 1;
+        }
+      });
+    } else if (skipSuccessfulRequests) {
       res.on('finish', () => {
         if (res.statusCode >= 400 && res.statusCode !== 429) {
           const current = getEntry(key);

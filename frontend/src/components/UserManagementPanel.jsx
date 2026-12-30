@@ -129,9 +129,11 @@ const UserManagementPanel = () => {
   const [resetTarget, setResetTarget] = useState(null);
   const [newPassword, setNewPassword] = useState('');
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    setError('');
+  const loadData = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) {
+      setLoading(true);
+      setError('');
+    }
     try {
       const [uRes, vRes, kRes] = await Promise.all([
         axios.get(`${API}/admin/users`),
@@ -142,21 +144,52 @@ const UserManagementPanel = () => {
       setVendors(vRes.data || []);
       setVehicles(kRes.data || []);
     } catch (err) {
-      setError(err?.response?.data?.message || err?.response?.data?.error || 'Gagal memuat manajemen pengguna.');
+      if (!silent) {
+        setError(err?.response?.data?.message || err?.response?.data?.error || 'Gagal memuat manajemen pengguna.');
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    loadData();
+    const initialLoad = async () => {
+      await loadData();
+    };
+    initialLoad();
+  }, [loadData]);
+
+  // Sinkronisasi realtime saat sopir baru mendaftar di /register atau ada perubahan akun oleh Admin lain
+  useEffect(() => {
+    if (typeof EventSource === 'undefined') return undefined;
+    let es = null;
+    try {
+      es = new EventSource(`${API}/admin/users/events`, { withCredentials: true });
+      es.addEventListener('user_update', (event) => {
+        try {
+          const payload = JSON.parse(event.data);
+          if (payload?.type === 'USER_REGISTERED' && payload?.user?.nama_lengkap) {
+            setSuccess(`Pendaftar sopir baru masuk: ${payload.user.nama_lengkap} (${payload.user.nomor_polisi_daftar || '-'}) — menunggu verifikasi.`);
+          }
+        } catch {
+          // abaikan payload non-JSON
+        }
+        loadData({ silent: true });
+      });
+    } catch {
+      // fallback: manual refresh / tab switch
+    }
+
+    return () => {
+      if (es) es.close();
+    };
   }, [loadData]);
 
   const openVerifyModal = (u) => {
     let matchedId = u.kendaraan_id ? String(u.kendaraan_id) : '';
     if (!matchedId && u.nomor_polisi_daftar) {
-      const normalized = u.nomor_polisi_daftar.trim().toUpperCase();
-      const found = vehicles.find((v) => (v.nomor_polisi || '').trim().toUpperCase() === normalized);
+      const compactTarget = u.nomor_polisi_daftar.replace(/\s+/g, '').toUpperCase();
+      const found = vehicles.find((v) => (v.nomor_polisi || '').replace(/\s+/g, '').toUpperCase() === compactTarget);
       if (found) matchedId = String(found.id);
     }
     setVerifyTarget(u);

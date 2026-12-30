@@ -17,8 +17,43 @@ const {
 } = require('../../middleware/auth');
 const { getClientIp, parseDeviceInfo, logAudit, logAuditSafe } = require('../../services/auditLogger');
 const { createRateLimiter } = require('../../services/rateLimiter');
+const { broadcastUserEvent } = require('../../services/userEventsHub');
 
 const BCRYPT_ROUNDS = 10;
+
+const normalizePlateDisplay = (value) => String(value || '').trim().replace(/\s+/g, ' ').toUpperCase();
+const normalizePlateCompact = (value) => String(value || '').replace(/\s+/g, '').toUpperCase();
+const normalizePhone = (value) => String(value || '').trim().replace(/\s+/g, ' ');
+
+const isValidPhoneNumber = (value) => {
+  const cleaned = normalizePhone(value);
+  if (!/^[+]?[0-9\s\-()]+$/.test(cleaned)) return false;
+  const digits = cleaned.replace(/\D/g, '');
+  return digits.length >= 8 && digits.length <= 15;
+};
+
+const findVehicleByPlate = async (rawPlate) => {
+  const displayPlate = normalizePlateDisplay(rawPlate);
+  const compactPlate = normalizePlateCompact(rawPlate);
+  if (!compactPlate) return null;
+
+  const exactMatch = await Vehicle.findOne({ where: { nomor_polisi: displayPlate } });
+  if (exactMatch) return exactMatch;
+
+  // Fallback toleran spasi (misal "DD1234AH" cocok dengan "DD 1234 AH" di master_vehicles)
+  try {
+    const compactWhere = sequelize.where(
+      sequelize.fn('REPLACE', sequelize.fn('UPPER', sequelize.col('nomor_polisi')), ' ', ''),
+      compactPlate
+    );
+    const fuzzyMatch = await Vehicle.findOne({ where: compactWhere });
+    if (fuzzyMatch) return fuzzyMatch;
+  } catch {
+    // Abaikan jika dialect/mock tidak mendukung fungsi SQL REPLACE
+  }
+
+  return null;
+};
 
 const loginAccountRateLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
@@ -40,11 +75,19 @@ const loginIpRateLimiter = createRateLimiter({
   message: 'Terlalu banyak percobaan login gagal dari perangkat ini. Silakan coba lagi dalam 15 menit.'
 });
 
-const registerRateLimiter = createRateLimiter({
+const registerBurstRateLimiter = createRateLimiter({
+  windowMs: 60 * 60 * 1000,
+  max: 20,
+  keyGenerator: (req) => `register:burst:${getClientIp(req) || 'unknown'}`,
+  message: 'Terlalu banyak percobaan pendaftaran dari perangkat ini. Silakan coba lagi dalam 1 jam.'
+});
+
+const registerSuccessRateLimiter = createRateLimiter({
   windowMs: 60 * 60 * 1000,
   max: 5,
-  keyGenerator: (req) => `register:ip:${getClientIp(req) || 'unknown'}`,
-  message: 'Terlalu banyak permintaan pendaftaran dari perangkat ini. Silakan coba lagi dalam 1 jam.'
+  shouldCount: (_req, res) => res.statusCode === 201,
+  keyGenerator: (req) => `register:success:${getClientIp(req) || 'unknown'}`,
+  message: 'Batas pendaftaran akun baru dari perangkat ini telah tercapai. Silakan coba lagi dalam 1 jam.'
 });
 
 const sanitizeUser = (user) => ({
@@ -68,12 +111,14 @@ const optionalNipNikSchema = z.preprocess(
 );
 
 const registerSchema = z.object({
-  nama_lengkap: z.string().trim().min(2, 'Nama lengkap minimal 2 karakter').max(100),
-  email: z.string().trim().email('Format email tidak valid').max(100),
-  no_hp: z.string().trim().min(8, 'Nomor WhatsApp/HP minimal 8 digit').max(20),
+  nama_lengkap: z.string().trim().min(2, 'Nama lengkap minimal 2 karakter').max(100, 'Nama lengkap maksimal 100 karakter'),
+  email: z.string().trim().email('Format email tidak valid').max(100, 'Email maksimal 100 karakter'),
+  no_hp: z.string().trim().min(8, 'Nomor WhatsApp/HP minimal 8 digit').max(20, 'Nomor WhatsApp/HP maksimal 20 karakter')
+    .refine(isValidPhoneNumber, 'Format nomor WhatsApp/HP tidak valid. Gunakan angka 8–15 digit (contoh: 0812xxxxxxxx).'),
   nip_nik: optionalNipNikSchema,
-  nomor_polisi: z.string().trim().min(3, 'Nomor Polisi kendaraan wajib diisi').max(30),
-  password: z.string().min(8, 'Password minimal 8 karakter').max(100)
+  nomor_polisi: z.string().trim().min(3, 'Nomor Polisi kendaraan minimal 3 karakter').max(30, 'Nomor Polisi maksimal 30 karakter')
+    .refine((val) => normalizePlateCompact(val).length >= 3, 'Nomor Polisi kendaraan tidak valid'),
+  password: z.string().min(8, 'Password minimal 8 karakter').max(100, 'Password maksimal 100 karakter')
 });
 
 const loginSchema = z.object({
@@ -82,7 +127,7 @@ const loginSchema = z.object({
 });
 
 // POST /api/v1/auth/register — Khusus Sopir (CLIENT), status PENDING
-router.post('/register', registerRateLimiter, async (req, res) => {
+router.post('/register', registerBurstRateLimiter, registerSuccessRateLimiter, async (req, res) => {
   try {
     const parsed = registerSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -91,14 +136,18 @@ router.post('/register', registerRateLimiter, async (req, res) => {
     }
 
     const emailNormalized = parsed.data.email.toLowerCase();
-    const nomorPolisiNormalized = parsed.data.nomor_polisi.toUpperCase();
+    const phoneNormalized = normalizePhone(parsed.data.no_hp);
+    const nomorPolisiInput = normalizePlateDisplay(parsed.data.nomor_polisi);
 
     const existing = await User.findOne({ where: { email: emailNormalized } });
     if (existing) {
       return res.status(409).json({ message: 'Email sudah terdaftar.', error: 'Email sudah terdaftar.' });
     }
 
-    const matchedVehicle = await Vehicle.findOne({ where: { nomor_polisi: nomorPolisiNormalized } });
+    const matchedVehicle = await findVehicleByPlate(nomorPolisiInput);
+    const nomorPolisiStored = matchedVehicle?.nomor_polisi
+      ? normalizePlateDisplay(matchedVehicle.nomor_polisi)
+      : nomorPolisiInput;
     const passwordHash = await bcrypt.hash(parsed.data.password, BCRYPT_ROUNDS);
 
     const createdUser = await sequelize.transaction(async (transaction) => {
@@ -106,9 +155,9 @@ router.post('/register', registerRateLimiter, async (req, res) => {
       const user = await User.create({
         nama_lengkap: parsed.data.nama_lengkap,
         email: emailNormalized,
-        no_hp: parsed.data.no_hp,
+        no_hp: phoneNormalized,
         nip_nik: parsed.data.nip_nik || null,
-        nomor_polisi_daftar: nomorPolisiNormalized,
+        nomor_polisi_daftar: nomorPolisiStored,
         password_hash: passwordHash,
         role: 'CLIENT',
         status_akun: 'PENDING',
@@ -124,7 +173,8 @@ router.post('/register', registerRateLimiter, async (req, res) => {
         detailPerubahan: {
           role: 'CLIENT',
           status_akun: 'PENDING',
-          nomor_polisi_daftar: nomorPolisiNormalized
+          nomor_polisi_daftar: nomorPolisiStored,
+          vehicle_matched: Boolean(matchedVehicle)
         },
         ipAddress: getClientIp(req),
         deviceInfo: parseDeviceInfo(req.headers['user-agent']),
@@ -134,9 +184,21 @@ router.post('/register', registerRateLimiter, async (req, res) => {
       return user;
     });
 
+    const sanitized = sanitizeUser(createdUser);
+    broadcastUserEvent({
+      type: 'USER_REGISTERED',
+      user: {
+        ...sanitized,
+        kendaraan: matchedVehicle
+          ? { id: matchedVehicle.id, nomor_polisi: matchedVehicle.nomor_polisi, merek_type: matchedVehicle.merek_type || null }
+          : undefined
+      }
+    });
+
     return res.status(201).json({
       message: 'Pendaftaran berhasil. Akun Anda sedang menunggu verifikasi Admin.',
-      user: sanitizeUser(createdUser)
+      vehicle_matched: Boolean(matchedVehicle),
+      user: sanitized
     });
   } catch (error) {
     if (error.name === 'SequelizeUniqueConstraintError') {
