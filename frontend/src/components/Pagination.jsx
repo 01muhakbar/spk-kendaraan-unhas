@@ -31,51 +31,79 @@ const Pagination = ({
   const pages = buildPageNumbers(safePage, totalPages);
 
   return (
-    <div className="flex flex-col sm:flex-row justify-between items-center gap-3 px-3 py-3 border-t bg-white sm:px-6 mt-3">
-      <div className="text-xs sm:text-sm text-gray-700 text-center sm:text-left">
-        Menampilkan <span className="font-medium">{startItem}</span> hingga{' '}
-        <span className="font-medium">{endItem}</span> dari{' '}
-        <span className="font-medium">{totalItems}</span> hasil
+    <nav
+      aria-label="Navigasi halaman"
+      className="flex flex-col md:flex-row justify-between items-center gap-3 pt-4 mt-4 border-t border-[#e6ecf4] bg-white"
+    >
+      <div className="text-[12.5px] sm:text-[13px] text-[#55657d] text-center md:text-left">
+        Menampilkan <span className="font-semibold text-[#0f1d38]">{startItem}</span> hingga{' '}
+        <span className="font-semibold text-[#0f1d38]">{endItem}</span> dari{' '}
+        <span className="font-semibold text-[#0f1d38]">{totalItems}</span> hasil
         {filterSuffix}
       </div>
-      <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
+
+      {/* Mobile: angka halaman dulu, lalu tombol Sebelumnya / Selanjutnya; Desktop: satu baris rapi */}
+      <div className="flex flex-col sm:flex-row items-center justify-center gap-2">
         <button
           type="button"
           onClick={() => onPageChange(Math.max(1, safePage - 1))}
           disabled={safePage === 1}
-          className="px-2.5 sm:px-3 py-1.5 sm:py-1 border rounded-lg sm:rounded text-xs sm:text-sm font-medium bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
+          className="hidden sm:inline-flex items-center justify-center cursor-pointer h-8 px-3 border border-[#d6dfec] rounded-lg text-[12.5px] font-semibold bg-white text-[#334155] hover:bg-[#f4f7fc] disabled:opacity-45 disabled:cursor-not-allowed transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2451b8]"
         >
           Sebelumnya
         </button>
-        <div className="flex flex-wrap justify-center gap-1">
+
+        <div className="flex flex-wrap items-center justify-center gap-1.5">
           {pages.map((p, idx) => (
             <button
               key={p === '...' ? `ellipsis-${idx}` : `page-${p}`}
               type="button"
+              aria-current={p === safePage ? 'page' : undefined}
               onClick={() => p !== '...' && onPageChange(p)}
               disabled={p === '...'}
-              className={`px-2.5 sm:px-3 py-1.5 sm:py-1 border rounded-lg sm:rounded text-xs sm:text-sm font-medium transition-colors ${
+              className={`min-w-[32px] h-8 px-2 border rounded-lg text-[12.5px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2451b8] ${
                 p === safePage
-                  ? 'bg-blue-600 text-white border-blue-600'
+                  ? 'bg-[#1f4bb3] text-white border-[#1f4bb3] shadow-[0_3px_10px_-3px_rgba(31,75,179,0.5)]'
                   : p === '...'
-                  ? 'bg-transparent border-transparent text-gray-500 cursor-default px-1'
-                  : 'bg-white text-gray-700 hover:bg-gray-50'
+                    ? 'bg-transparent border-transparent text-[#64748b] cursor-default px-1'
+                    : 'cursor-pointer bg-white text-[#334155] border-[#d6dfec] hover:bg-[#f4f7fc]'
               }`}
             >
               {p}
             </button>
           ))}
         </div>
+
         <button
           type="button"
           onClick={() => onPageChange(Math.min(totalPages, safePage + 1))}
           disabled={safePage === totalPages}
-          className="px-2.5 sm:px-3 py-1.5 sm:py-1 border rounded-lg sm:rounded text-xs sm:text-sm font-medium bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
+          className="hidden sm:inline-flex items-center justify-center cursor-pointer h-8 px-3 border border-[#d6dfec] rounded-lg text-[12.5px] font-semibold bg-white text-[#334155] hover:bg-[#f4f7fc] disabled:opacity-45 disabled:cursor-not-allowed transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2451b8]"
         >
           Selanjutnya
         </button>
+
+        {/* Mobile Prev/Next Row */}
+        <div className="flex sm:hidden items-center justify-center gap-2 mt-0.5">
+          <button
+            type="button"
+            onClick={() => onPageChange(Math.max(1, safePage - 1))}
+            disabled={safePage === 1}
+            className="cursor-pointer h-8 px-3.5 border border-[#d6dfec] rounded-lg text-[12.5px] font-semibold bg-white text-[#334155] hover:bg-[#f4f7fc] disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+          >
+            Sebelumnya
+          </button>
+          <button
+            type="button"
+            onClick={() => onPageChange(Math.min(totalPages, safePage + 1))}
+            disabled={safePage === totalPages}
+            className="cursor-pointer h-8 px-3.5 border border-[#d6dfec] rounded-lg text-[12.5px] font-semibold bg-white text-[#334155] hover:bg-[#f4f7fc] disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
+          >
+            Selanjutnya
+          </button>
+        </div>
       </div>
-    </div>
+    </nav>
   );
 };
 

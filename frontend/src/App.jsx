@@ -116,7 +116,8 @@ const AppShell = () => {
   const brandTarget = user ? '/' : '/login';
   const isLoginPage = location.pathname === '/login';
   const isRegisterPage = location.pathname === '/register';
-  const isAuthPage = isLoginPage || isRegisterPage;
+  const isAdminDashboard = location.pathname === '/' && user?.role === 'ADMIN';
+  const hideTopNav = isLoginPage || isRegisterPage || isAdminDashboard;
 
   return (
     <div
@@ -125,10 +126,12 @@ const AppShell = () => {
           ? 'bg-white lg:bg-[#eef2f9]'
           : isRegisterPage
             ? 'bg-[#091c49] lg:bg-[#eef2f9]'
-            : 'bg-gray-100'
+            : isAdminDashboard
+              ? 'bg-[#f1f5fb]'
+              : 'bg-gray-100'
       }`}
     >
-      {!isAuthPage && (
+      {!hideTopNav && (
         <nav aria-label="Navigasi utama" className="bg-blue-800 text-white px-3 py-3 sm:p-4 shadow-md print:hidden">
           <div className="max-w-6xl mx-auto flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-2.5 sm:gap-4">
             <Link
@@ -217,7 +220,11 @@ const AppShell = () => {
             path="/"
             element={
               <ProtectedRoute allowedRoles={['ADMIN', 'VENDOR', 'CLIENT']}>
-                <MasterDashboard onSettingsSaved={handleSettingsSaved} />
+                <MasterDashboard
+                  onSettingsSaved={handleSettingsSaved}
+                  appTitle={appTitle}
+                  logoUrl={effectiveLogoUrl}
+                />
               </ProtectedRoute>
             }
           />
