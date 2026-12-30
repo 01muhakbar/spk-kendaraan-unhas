@@ -19,6 +19,7 @@ const { sanitizeCsvCell } = require('../../utils/csvSafe');
 const { generateSpkPDF } = require('../../services/spkPdfGenerator');
 const { addClient, removeClient, broadcastSpkEvent, broadcastBulkSpkTransitions } = require('../../services/spkEventsHub');
 const { parseNomorSpkParts, sortSpkRecords } = require('../../utils/spkOrder');
+const { allocateSPKNumber, getWitaYear } = require('../../services/spkNumbering');
 
 const toPlainSpk = (record) => (record && typeof record.toJSON === 'function' ? record.toJSON() : record);
 
@@ -152,40 +153,7 @@ const EDITABLE_FIELDS = [
   'rincian_biaya'
 ];
 
-const todayISO = () => new Date().toISOString().slice(0, 10);
-
-/**
- * Hitung nomor urut SPK berikutnya untuk tahun berjalan.
- * Menggunakan paranoid: false agar nomor SPK yang pernah di-soft-delete tidak bentrok.
- */
-const allocateSPKNumber = async (transaction = null, { isManualEdit = false, nomorUrutInput = null } = {}) => {
-  const tahun = new Date().getFullYear();
-  let finalNomorUrut;
-
-  if (isManualEdit && nomorUrutInput) {
-    finalNomorUrut = parseInt(nomorUrutInput, 10);
-    if (!Number.isInteger(finalNomorUrut) || finalNomorUrut < 1) {
-      throw new Error('Nomor urut SPK manual tidak valid.');
-    }
-  } else {
-    const queryOptions = {
-      attributes: [[sequelize.fn('MAX', sequelize.col('nomorUrut')), 'max_nomor']],
-      where: { tahun },
-      paranoid: false
-    };
-    if (transaction) {
-      queryOptions.transaction = transaction;
-      queryOptions.lock = transaction.LOCK.UPDATE;
-    }
-    const maxSpk = await SPK.findOne(queryOptions);
-    const maxNumber = maxSpk?.getDataValue?.('max_nomor') || maxSpk?.max_nomor || 0;
-    finalNomorUrut = Number(maxNumber) + 1;
-  }
-
-  const paddedUrut = finalNomorUrut.toString().padStart(3, '0');
-  const nomorSPK = `${paddedUrut}/RT/P-Kend/${tahun}`;
-  return { nomorSPK, nomorUrut: finalNomorUrut, tahun };
-};
+const todayISO = () => new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
 const hasNonEmptyDamageList = (daftarKerusakan) => {
   if (!Array.isArray(daftarKerusakan)) return false;
@@ -401,13 +369,22 @@ router.get('/events', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), (req, res) =>
   });
 });
 
-// GET next SPK number (khusus ADMIN)
+// GET next SPK number berbasis Tanggal Laporan & konfigurasi penomoran (khusus ADMIN)
 router.get('/next-number', authorizeRoles('ADMIN'), async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   try {
-    const { nomorUrut } = await allocateSPKNumber();
-    res.json({ nextUrut: nomorUrut.toString().padStart(3, '0') });
+    const tanggalLaporan = typeof req.query.tanggalLaporan === 'string' ? req.query.tanggalLaporan.trim() : null;
+    const tahun = req.query.tahun !== undefined ? Number(req.query.tahun) : null;
+    const allocation = await allocateSPKNumber(null, { tanggalLaporan, tahun });
+    return res.json({
+      nextUrut: allocation.paddedUrut,
+      nomorUrut: allocation.nomorUrut,
+      nomorSPK: allocation.nomorSPK,
+      tahun: allocation.tahun,
+      config: allocation.config
+    });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    return res.status(500).json({ error: error.message });
   }
 });
 
@@ -1560,7 +1537,12 @@ const applySpkTransition = async ({
       updates.vendorId = chosenVendorId;
     }
     if (!spk.nomorSPK) {
-      const numberInfo = await allocateSPKNumber(transaction, { isManualEdit, nomorUrutInput });
+      const numberInfo = await allocateSPKNumber(transaction, {
+        tanggalLaporan: spk.tanggalLaporan,
+        tahun: spk.tahun,
+        isManualEdit,
+        nomorUrutInput
+      });
       updates.nomorSPK = numberInfo.nomorSPK;
       updates.nomorUrut = numberInfo.nomorUrut;
       updates.tahun = numberInfo.tahun;
@@ -1714,54 +1696,60 @@ const applySpkTransition = async ({
   return { status: 200, body: reloaded, oldStatus, oldVendorId };
 };
 
-// PATCH /api/v1/spk/:id/transition — State Machine Alur Status SPK (+ Admin Full Status Override)
+// PATCH /api/v1/spk/:id/transition — State Machine Alur Status SPK (+ Admin Full Status Override & Concurrency Retry)
 router.patch('/:id/transition', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), async (req, res) => {
-  try {
-    const { targetStatus } = req.body || {};
+  const maxAttempts = req.body?.isManualEdit ? 1 : 3;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const { targetStatus } = req.body || {};
 
-    if (!targetStatus || !VALID_SPK_STATUSES.includes(targetStatus)) {
-      return res.status(400).json({ message: 'targetStatus tidak valid atau wajib diisi.', error: 'targetStatus tidak valid atau wajib diisi.' });
-    }
-
-    const result = await sequelize.transaction(async (transaction) => {
-      const spk = await SPK.findByPk(req.params.id, {
-        include: SPK_INCLUDES,
-        transaction
-      });
-      if (!spk) {
-        return { status: 404, body: { error: 'SPK tidak ditemukan' } };
+      if (!targetStatus || !VALID_SPK_STATUSES.includes(targetStatus)) {
+        return res.status(400).json({ message: 'targetStatus tidak valid atau wajib diisi.', error: 'targetStatus tidak valid atau wajib diisi.' });
       }
 
-      return applySpkTransition({
-        spk,
-        user: req.user,
-        payload: req.body || {},
-        transaction,
-        ipAddress: getClientIp(req)
-      });
-    });
+      const result = await sequelize.transaction(async (transaction) => {
+        const spk = await SPK.findByPk(req.params.id, {
+          include: SPK_INCLUDES,
+          transaction
+        });
+        if (!spk) {
+          return { status: 404, body: { error: 'SPK tidak ditemukan' } };
+        }
 
-    if (result.status === 200) {
-      broadcastSpkEvent({
-        type: 'TRANSITIONED',
-        spk: toPlainSpk(result.body),
-        oldStatus: result.oldStatus,
-        oldVendorId: result.oldVendorId,
-        actorName: req.user.nama_lengkap,
-        actorRole: req.user.role
+        return applySpkTransition({
+          spk,
+          user: req.user,
+          payload: req.body || {},
+          transaction,
+          ipAddress: getClientIp(req)
+        });
       });
+
+      if (result.status === 200) {
+        broadcastSpkEvent({
+          type: 'TRANSITIONED',
+          spk: toPlainSpk(result.body),
+          oldStatus: result.oldStatus,
+          oldVendorId: result.oldVendorId,
+          actorName: req.user.nama_lengkap,
+          actorRole: req.user.role
+        });
+      }
+      return res.status(result.status).json(result.body);
+    } catch (error) {
+      if (error.name === 'SequelizeUniqueConstraintError') {
+        if (attempt < maxAttempts) {
+          continue;
+        }
+        const currentMax = await SPK.max('nomorUrut', { where: { tahun: getWitaYear() }, paranoid: false });
+        const rekomendasi_nomor = (currentMax || 0) + 1;
+        return res.status(409).json({
+          error: 'Nomor SPK sudah digunakan oleh dokumen lain.',
+          rekomendasi_nomor
+        });
+      }
+      return res.status(400).json({ error: error.message });
     }
-    return res.status(result.status).json(result.body);
-  } catch (error) {
-    if (error.name === 'SequelizeUniqueConstraintError') {
-      const currentMax = await SPK.max('nomorUrut', { where: { tahun: new Date().getFullYear() }, paranoid: false });
-      const rekomendasi_nomor = (currentMax || 0) + 1;
-      return res.status(409).json({
-        error: 'Nomor SPK sudah digunakan oleh dokumen lain.',
-        rekomendasi_nomor
-      });
-    }
-    return res.status(400).json({ error: error.message });
   }
 });
 

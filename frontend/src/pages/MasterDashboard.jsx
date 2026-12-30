@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import Papa from 'papaparse';
-import { fetchLogo, fetchKop, resolveLogoUrl, MAX_LOGO_BYTES, LOGO_TYPES, fetchLembar } from '../settings';
+import { fetchLogo, fetchKop, resolveLogoUrl, MAX_LOGO_BYTES, LOGO_TYPES, fetchLembar, fetchSpkNumbering } from '../settings';
 import { useAuth } from '../context/AuthContext';
 import ModulLegalitas from './ModulLegalitas';
 import BudgetWidget from './BudgetWidget';
@@ -229,6 +229,19 @@ const MasterDashboard = ({ onSettingsSaved }) => {
   const [savingLembar, setSavingLembar] = useState(false);
   const [lembarError, setLembarError] = useState('');
   const lembarSaveLock = useRef(false);
+
+  const [spkNumbering, setSpkNumbering] = useState({
+    autoResetTahunan: true,
+    paddingDigits: 3,
+    startingNumber: 1,
+    kodeFormat: 'RT/P-Kend'
+  });
+  const [spkNumberingPreviews, setSpkNumberingPreviews] = useState(null);
+  const [spkNumberingLoaded, setSpkNumberingLoaded] = useState(false);
+  const [savingSpkNumbering, setSavingSpkNumbering] = useState(false);
+  const [spkNumberingError, setSpkNumberingError] = useState('');
+  const [spkNumberingSuccess, setSpkNumberingSuccess] = useState('');
+  const spkNumberingSaveLock = useRef(false);
   
   // Loading state
   const [loading, setLoading] = useState(false);
@@ -430,6 +443,15 @@ const MasterDashboard = ({ onSettingsSaved }) => {
           if (payload?.scope === 'LEMBAR') {
             const latestLembar = await fetchLembar();
             setLembarSettings(latestLembar);
+          }
+          if (payload?.scope === 'SPK_NUMBERING') {
+            if (payload.spkNumbering) {
+              setSpkNumbering(payload.spkNumbering);
+              setSpkNumberingLoaded(true);
+            }
+            if (payload.previews) {
+              setSpkNumberingPreviews(payload.previews);
+            }
           }
         } catch {
           // ignore malformed payload
@@ -657,7 +679,12 @@ const MasterDashboard = ({ onSettingsSaved }) => {
         if (request !== loadRequest.current) return;
         setVendors(res.data);
       } else if (tab === 'settings') {
-        const [logo, kop, lembar] = await Promise.allSettled([fetchLogo(), fetchKop(), fetchLembar()]);
+        const [logo, kop, lembar, numbering] = await Promise.allSettled([
+          fetchLogo(),
+          fetchKop(),
+          fetchLembar(),
+          fetchSpkNumbering()
+        ]);
         if (request !== loadRequest.current) return;
         
         if (logo.status === 'fulfilled') {
@@ -681,6 +708,15 @@ const MasterDashboard = ({ onSettingsSaved }) => {
           setLembarError('');
         } else {
           setLembarError('Gagal memuat pengaturan teks lembar cetak.');
+        }
+
+        if (numbering.status === 'fulfilled') {
+          setSpkNumbering(numbering.value.config);
+          setSpkNumberingPreviews(numbering.value.previews || null);
+          setSpkNumberingLoaded(true);
+          setSpkNumberingError('');
+        } else {
+          setSpkNumberingError('Gagal memuat pengaturan penomoran SPK.');
         }
       }
     } catch (err) {
@@ -1450,6 +1486,33 @@ const MasterDashboard = ({ onSettingsSaved }) => {
     } finally {
       lembarSaveLock.current = false;
       setSavingLembar(false);
+    }
+  };
+
+  const handleSaveSpkNumbering = async (e) => {
+    e.preventDefault();
+    if (!spkNumberingLoaded || spkNumberingSaveLock.current) return;
+    spkNumberingSaveLock.current = true;
+    setSavingSpkNumbering(true);
+    setSpkNumberingError('');
+    setSpkNumberingSuccess('');
+    try {
+      const payload = {
+        autoResetTahunan: Boolean(spkNumbering.autoResetTahunan),
+        paddingDigits: Number(spkNumbering.paddingDigits) === 4 ? 4 : 3,
+        startingNumber: Number(spkNumbering.startingNumber),
+        kodeFormat: String(spkNumbering.kodeFormat || '').trim()
+      };
+      const { data } = await axios.post(`${API}/settings/spk-numbering`, payload);
+      if (data?.config) setSpkNumbering(data.config);
+      if (data?.previews) setSpkNumberingPreviews(data.previews);
+      setSpkNumberingSuccess(data?.message || 'Pengaturan penomoran SPK berhasil disimpan!');
+      setTimeout(() => setSpkNumberingSuccess(''), 6000);
+    } catch (err) {
+      setSpkNumberingError(`Gagal menyimpan pengaturan penomoran SPK: ${getErrorMessage(err)}`);
+    } finally {
+      spkNumberingSaveLock.current = false;
+      setSavingSpkNumbering(false);
     }
   };
 
@@ -2260,7 +2323,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                                 }}
                               />
                             </td>
-                            <td className="p-3 font-semibold text-gray-900">
+                            <td className="p-3 font-semibold text-gray-900 whitespace-nowrap">
                               <button
                                 type="button"
                                 onClick={() => setDetailSpkId(spk.id)}
@@ -3305,7 +3368,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                       </span>
                     </div>
                     <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
-                      Kelola akun pengguna, identitas &amp; kop surat institusi, serta teks standar lembar cetak SPK.
+                      Kelola akun pengguna, identitas &amp; kop surat institusi, penomoran SPK tahunan, serta teks standar lembar cetak SPK.
                     </p>
                   </div>
                 </div>
@@ -3355,6 +3418,19 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                     }`}
                   >
                     Teks Lembar Cetak (1–5)
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={settingsSubTab === 'numbering'}
+                    onClick={() => setSettingsSubTab('numbering')}
+                    className={`cursor-pointer px-4 py-2.5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-colors ${
+                      settingsSubTab === 'numbering'
+                        ? 'border-blue-600 text-blue-700 bg-blue-50/70'
+                        : 'border-transparent text-gray-600 hover:text-gray-900 hover:bg-gray-50'
+                    }`}
+                  >
+                    Penomoran SPK
                   </button>
                 </div>
 
@@ -3700,6 +3776,187 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                     </form>
                   </div>
                 )}
+
+                {/* SUB-TAB 4: KONFIGURASI PENOMORAN SPK TAHUNAN */}
+                {settingsSubTab === 'numbering' && (() => {
+                  const padLen = Number(spkNumbering.paddingDigits) === 4 ? 4 : 3;
+                  const startNum = Math.max(1, parseInt(spkNumbering.startingNumber, 10) || 1);
+                  const cleanKode = String(spkNumbering.kodeFormat || 'RT/P-Kend').trim().replace(/^\/+|\/+$/g, '') || 'RT/P-Kend';
+                  const curYear = spkNumberingPreviews?.currentYear?.tahun || new Date().getFullYear();
+                  const nextYear = spkNumberingPreviews?.nextYear?.tahun || (curYear + 1);
+                  const baseCurrentUrut = spkNumberingPreviews?.currentYear?.nomorUrut || startNum;
+                  const liveCurUrut = Math.max(baseCurrentUrut, startNum);
+                  const liveNextUrut = spkNumbering.autoResetTahunan
+                    ? Math.max(spkNumberingPreviews?.nextYear?.nomorUrut || 1, startNum)
+                    : liveCurUrut;
+                  const liveCurPreview = `${String(liveCurUrut).padStart(padLen, '0')}/${cleanKode}/${curYear}`;
+                  const liveNextPreview = `${String(liveNextUrut).padStart(padLen, '0')}/${cleanKode}/${nextYear}`;
+
+                  return (
+                    <div className="bg-gray-50 p-4 sm:p-6 rounded-xl border border-gray-200 max-w-4xl mb-8 space-y-5">
+                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                        <div>
+                          <h3 className="font-semibold text-base sm:text-lg text-gray-800 mb-1">
+                            Pengaturan Penomoran SPK Otomatis &amp; Reset Tahunan (RKAT)
+                          </h3>
+                          <p className="text-xs sm:text-sm text-gray-500 leading-relaxed">
+                            Penomoran SPK dibaca otomatis dari <strong>Tahun pada Tanggal Laporan</strong> (bukan jam server), sehingga input susulan (<em>backdate</em>) di awal Januari tetap menyambung ke tahun anggaran sebelumnya.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!spkNumberingLoaded || savingSpkNumbering}
+                          onClick={() => setSpkNumbering({
+                            autoResetTahunan: true,
+                            paddingDigits: 3,
+                            startingNumber: 1,
+                            kodeFormat: 'RT/P-Kend'
+                          })}
+                          className="cursor-pointer px-3 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-xs font-semibold text-gray-700 shrink-0 self-start"
+                          title="Mengisi ulang form ke standar UNHAS (belum tersimpan sebelum klik Simpan)"
+                        >
+                          Muat Default
+                        </button>
+                      </div>
+
+                      {/* Live Preview Nomor Berikutnya */}
+                      <div className="bg-white border border-blue-200 rounded-xl p-4 shadow-2xs">
+                        <span className="block text-[11px] font-bold uppercase tracking-wider text-blue-700 mb-2.5">
+                          Pratinjau Nomor SPK Berikutnya (Live)
+                        </span>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div className="bg-blue-50/70 border border-blue-200 rounded-lg p-3">
+                            <span className="text-[11px] text-gray-600 block">Jika Tanggal Laporan Tahun {curYear}</span>
+                            <p className="font-mono font-bold text-base text-blue-900 mt-0.5">{liveCurPreview}</p>
+                          </div>
+                          <div className="bg-emerald-50/70 border border-emerald-200 rounded-lg p-3">
+                            <span className="text-[11px] text-gray-600 block">
+                              Jika Tanggal Laporan Tahun {nextYear} ({spkNumbering.autoResetTahunan ? 'Reset Tahunan Aktif' : 'Lanjut Berkesinambungan'})
+                            </span>
+                            <p className="font-mono font-bold text-base text-emerald-900 mt-0.5">{liveNextPreview}</p>
+                          </div>
+                        </div>
+                      </div>
+
+                      {spkNumberingError && (
+                        <div role="alert" className="bg-red-50 border-l-4 border-red-500 p-3 text-sm text-red-700 rounded shadow-sm">
+                          <p>{spkNumberingError}</p>
+                        </div>
+                      )}
+                      <SuccessAlert message={spkNumberingSuccess} onClose={() => setSpkNumberingSuccess('')} />
+
+                      <form onSubmit={handleSaveSpkNumbering} className="space-y-4">
+                        <fieldset disabled={!spkNumberingLoaded || savingSpkNumbering} className="min-w-0 space-y-4 disabled:opacity-60">
+                          {/* Sakelar Auto-Reset Tahunan */}
+                          <label
+                            htmlFor="spk-auto-reset-toggle"
+                            className="flex items-start justify-between gap-4 p-4 bg-white border border-gray-300 rounded-xl cursor-pointer hover:border-blue-400 transition-colors"
+                          >
+                            <div className="space-y-1">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-semibold text-sm text-gray-900">Auto-Reset Nomor Urut Setiap Awal Tahun Anggaran</span>
+                                <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${spkNumbering.autoResetTahunan ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-gray-100 text-gray-600 border-gray-300'}`}>
+                                  {spkNumbering.autoResetTahunan ? 'AKTIF' : 'NONAKTIF'}
+                                </span>
+                              </div>
+                              <p className="text-xs text-gray-500 leading-relaxed">
+                                {spkNumbering.autoResetTahunan
+                                  ? 'Aktif: Setiap tahun anggaran baru (1 Jan – 31 Des berdasarkan Tanggal Laporan), nomor urut otomatis dimulai ulang dari Nomor Awal (mis. 001/RT/P-Kend/2027), sementara SPK backdate 2026 tetap melanjutkan nomor 2026.'
+                                  : 'Nonaktif: Nomor urut berjalan terus menerus lintas tahun (tidak di-reset di awal tahun).'}
+                              </p>
+                            </div>
+                            <input
+                              id="spk-auto-reset-toggle"
+                              type="checkbox"
+                              checked={Boolean(spkNumbering.autoResetTahunan)}
+                              onChange={(e) => setSpkNumbering((prev) => ({ ...prev, autoResetTahunan: e.target.checked }))}
+                              className="mt-1 w-5 h-5 accent-blue-600 cursor-pointer shrink-0"
+                            />
+                          </label>
+
+                          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                            <div className="bg-white p-4 border border-gray-300 rounded-xl">
+                              <label htmlFor="spk-padding-digits" className="block text-xs font-semibold text-gray-700 mb-1.5">
+                                Digit Zero-Padding <span className="text-red-500">*</span>
+                              </label>
+                              <select
+                                id="spk-padding-digits"
+                                value={spkNumbering.paddingDigits}
+                                onChange={(e) => setSpkNumbering((prev) => ({ ...prev, paddingDigits: Number(e.target.value) }))}
+                                className="w-full p-2.5 border border-gray-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-blue-500"
+                              >
+                                <option value={3}>3 Digit (001, 002, ..., 418)</option>
+                                <option value={4}>4 Digit (0001, 0002, ..., 0418)</option>
+                              </select>
+                              <p className="text-[11px] text-gray-500 mt-1.5">
+                                Menjaga pengurutan rapi secara alfabetis &amp; numerik di Excel/CSV.
+                              </p>
+                            </div>
+
+                            <div className="bg-white p-4 border border-gray-300 rounded-xl">
+                              <label htmlFor="spk-starting-number" className="block text-xs font-semibold text-gray-700 mb-1.5">
+                                Nomor Awal (Starting Number) <span className="text-red-500">*</span>
+                              </label>
+                              <input
+                                id="spk-starting-number"
+                                type="number"
+                                min={1}
+                                max={999999}
+                                required
+                                value={spkNumbering.startingNumber}
+                                onChange={(e) => setSpkNumbering((prev) => ({ ...prev, startingNumber: e.target.value }))}
+                                className="w-full p-2.5 border border-gray-300 rounded-lg text-sm font-mono focus:ring-2 focus:ring-blue-500"
+                              />
+                              <p className="text-[11px] text-gray-500 mt-1.5">
+                                Berlaku sebagai batas bawah — tidak pernah menimpa nomor lama yang lebih tinggi.
+                              </p>
+                            </div>
+
+                            <div className="bg-white p-4 border border-gray-300 rounded-xl">
+                              <label htmlFor="spk-kode-format" className="block text-xs font-semibold text-gray-700 mb-1.5">
+                                Kode Format Tengah <span className="text-red-500">*</span>
+                              </label>
+                              <input
+                                id="spk-kode-format"
+                                type="text"
+                                required
+                                minLength={2}
+                                maxLength={40}
+                                value={spkNumbering.kodeFormat}
+                                onChange={(e) => setSpkNumbering((prev) => ({ ...prev, kodeFormat: e.target.value }))}
+                                placeholder="RT/P-Kend"
+                                className="w-full p-2.5 border border-gray-300 rounded-lg text-sm font-mono focus:ring-2 focus:ring-blue-500"
+                              />
+                              <p className="text-[11px] text-gray-500 mt-1.5">
+                                Format utuh: <code>{'{NOMOR}'}/{cleanKode}/{'{TAHUN}'}</code>
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="bg-blue-50 border-l-4 border-blue-600 p-3.5 rounded-r text-xs text-blue-900 leading-relaxed space-y-1">
+                            <p className="font-bold">Jaminan Integritas Audit &amp; Keamanan Data</p>
+                            <ul className="list-disc pl-4 space-y-0.5 text-blue-800">
+                              <li>Nomor dari <strong>SPK Terhapus (Soft Delete)</strong> tetap dicatat sebagai nomor batal (<em>void</em>) dan tidak pernah digunakan ulang.</li>
+                              <li>Pengubahan konfigurasi hanya berlaku untuk SPK baru yang diterbitkan setelah ini — seluruh nomor SPK historis tetap utuh.</li>
+                              <li>Setiap penerbitan SPK dikunci dengan transaksi database, <em>unique constraint</em>, dan <em>auto-retry</em> agar tidak pernah terjadi nomor ganda.</li>
+                            </ul>
+                          </div>
+
+                          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-2 border-t border-gray-200">
+                            <span className="text-xs text-gray-500">Perubahan dicatat permanen ke Log Aktivitas (Audit Trail).</span>
+                            <button
+                              type="submit"
+                              disabled={!spkNumberingLoaded || savingSpkNumbering}
+                              className={`${btnClass} w-full sm:w-auto py-2.5 sm:py-2 px-5 disabled:opacity-50`}
+                            >
+                              {savingSpkNumbering ? 'Menyimpan...' : 'Simpan Pengaturan Penomoran'}
+                            </button>
+                          </div>
+                        </fieldset>
+                      </form>
+                    </div>
+                  );
+                })()}
               </div>
             )}
 

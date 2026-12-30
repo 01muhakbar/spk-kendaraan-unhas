@@ -10,6 +10,11 @@ const {
   removeSettingsClient,
   broadcastSettingsUpdate
 } = require('../../services/settingsEventsHub');
+const {
+  spkNumberingConfigSchema,
+  getSpkNumberingConfig,
+  buildSpkNumberingPreviews
+} = require('../../services/spkNumbering');
 
 if (!SystemSetting) {
   console.error('CRITICAL: SystemSetting model is undefined upon import in settings.js');
@@ -349,6 +354,74 @@ router.post('/lembar', authenticate, authorizeRoles('ADMIN'), async (req, res) =
     res.json({ message: 'Pengaturan teks lembar cetak berhasil disimpan.' });
   } catch (error) {
     settingsError(res, error, 'Gagal menyimpan pengaturan teks lembar. Silakan coba lagi.');
+  }
+});
+
+// GET /api/v1/settings/spk-numbering — Konfigurasi penomoran SPK tahunan + live preview
+router.get('/spk-numbering', authenticate, authorizeRoles('ADMIN'), async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    if (!SystemSetting) throw new Error('SystemSetting model is not loaded');
+    const config = await getSpkNumberingConfig();
+    const previews = await buildSpkNumberingPreviews(config);
+    return res.json({ config, previews });
+  } catch (error) {
+    return settingsError(res, error, 'Gagal memuat pengaturan penomoran SPK. Silakan coba lagi.');
+  }
+});
+
+// POST /api/v1/settings/spk-numbering — Simpan konfigurasi penomoran SPK tahunan (ADMIN + Audit Trail + SSE)
+router.post('/spk-numbering', authenticate, authorizeRoles('ADMIN'), async (req, res) => {
+  try {
+    if (!SystemSetting) throw new Error('SystemSetting model is not loaded');
+    const parsed = spkNumberingConfigSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      const firstErr = parsed.error.issues[0]?.message || 'Konfigurasi penomoran SPK tidak valid.';
+      return res.status(400).json({ error: firstErr });
+    }
+
+    const previousConfig = await getSpkNumberingConfig();
+    const nextConfig = parsed.data;
+
+    await sequelize.transaction(async (transaction) => {
+      const pairs = [
+        ['SPK_AUTO_RESET_TAHUNAN', String(nextConfig.autoResetTahunan)],
+        ['SPK_PADDING_DIGITS', String(nextConfig.paddingDigits)],
+        ['SPK_STARTING_NUMBER', String(nextConfig.startingNumber)],
+        ['SPK_KODE_FORMAT', nextConfig.kodeFormat]
+      ];
+      for (const [setting_key, setting_value] of pairs) {
+        await SystemSetting.upsert({ setting_key, setting_value }, { transaction });
+      }
+    });
+
+    await logAuditSafe({
+      userId: req.user?.id,
+      aksi: 'UPDATE_SPK_NUMBERING_SETTINGS',
+      entitas: 'SETTINGS',
+      entitasId: 'SPK_NUMBERING',
+      detailPerubahan: {
+        sebelum: previousConfig,
+        sesudah: nextConfig
+      },
+      ipAddress: getClientIp(req)
+    });
+
+    const previews = await buildSpkNumberingPreviews(nextConfig);
+
+    broadcastSettingsUpdate({
+      scope: 'SPK_NUMBERING',
+      spkNumbering: nextConfig,
+      previews
+    });
+
+    return res.json({
+      message: 'Pengaturan penomoran SPK berhasil disimpan. Berlaku untuk SPK baru yang diterbitkan setelah ini.',
+      config: nextConfig,
+      previews
+    });
+  } catch (error) {
+    return settingsError(res, error, 'Gagal menyimpan pengaturan penomoran SPK. Silakan coba lagi.');
   }
 });
 

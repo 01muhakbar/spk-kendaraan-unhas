@@ -51,6 +51,7 @@ const ACTION_LABELS = {
   UPDATE_LOGO_SETTINGS: 'Ubah Logo Sistem',
   UPDATE_KOP_SETTINGS: 'Ubah Judul/Kop Surat',
   UPDATE_LEMBAR_SETTINGS: 'Ubah Teks Lembar SPK',
+  UPDATE_SPK_NUMBERING_SETTINGS: 'Ubah Penomoran SPK',
   EXPORT_AUDIT_CSV: 'Ekspor Log Aktivitas (CSV)',
   EXPORT_AUDIT_JSON: 'Ekspor Log Aktivitas (JSON)'
 };

@@ -62,6 +62,8 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
   const [uploadingField, setUploadingField] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [nextNumberPreview, setNextNumberPreview] = useState(null);
+  const [loadingNextNumber, setLoadingNextNumber] = useState(false);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -74,16 +76,43 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
     };
   }, [spk, targetStatus]);
 
-  if (!spk || !targetStatus) return null;
-
   const effectiveTarget = isFullControl ? selectedStatus : targetStatus;
-  const isNonLinear = isFullControl && (
+  const isNonLinear = Boolean(spk) && isFullControl && (
     spk.status === 'ARSIP' ||
     !SEQUENTIAL_NEXT.has(`${spk.status}->${effectiveTarget}`)
   );
   const needsVendorSelection =
     effectiveTarget === 'SPK_TERBIT' ||
     (isFullControl && STATUS_REQUIRES_VENDOR.has(effectiveTarget));
+
+  useEffect(() => {
+    if (!isAdmin || !spk || spk.nomorSPK || !needsVendorSelection) {
+      return undefined;
+    }
+    let active = true;
+    const loadNextNumber = async () => {
+      setLoadingNextNumber(true);
+      try {
+        const params = spk.tanggalLaporan
+          ? `?tanggalLaporan=${encodeURIComponent(spk.tanggalLaporan)}`
+          : '';
+        const { data } = await axios.get(`${API}/spk/next-number${params}`);
+        if (active && data?.nomorSPK) {
+          setNextNumberPreview(data);
+        }
+      } catch {
+        if (active) setNextNumberPreview(null);
+      } finally {
+        if (active) setLoadingNextNumber(false);
+      }
+    };
+    loadNextNumber();
+    return () => {
+      active = false;
+    };
+  }, [isAdmin, spk, needsVendorSelection]);
+
+  if (!spk || !targetStatus) return null;
 
   const uploadEvidence = async (event, type, setter) => {
     const file = event.target.files?.[0];
@@ -291,9 +320,27 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
                 </div>
               )}
               {!spk.nomorSPK && (
-                <p className="text-xs text-blue-700 bg-blue-50 p-2.5 rounded">
-                  Nomor SPK resmi akan digenerate otomatis oleh server saat status diaktifkan.
-                </p>
+                <div className="text-xs text-blue-900 bg-blue-50 border border-blue-200 p-3 rounded-lg space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold">Estimasi Nomor SPK Resmi:</span>
+                    {loadingNextNumber ? (
+                      <span className="text-blue-600 animate-pulse">Menghitung...</span>
+                    ) : nextNumberPreview?.nomorSPK ? (
+                      <span className="font-mono font-bold text-sm text-blue-800 bg-white border border-blue-200 px-2 py-0.5 rounded">
+                        {nextNumberPreview.nomorSPK}
+                      </span>
+                    ) : (
+                      <span className="text-blue-700 italic">Otomatis dari server</span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-blue-700 leading-relaxed">
+                    Dihitung otomatis berdasarkan <strong>Tanggal Laporan ({spk.tanggalLaporan || '-'})</strong>
+                    {nextNumberPreview?.tahun ? ` → Tahun Anggaran ${nextNumberPreview.tahun}` : ''}
+                    {nextNumberPreview?.config
+                      ? ` • Auto-Reset Tahunan: ${nextNumberPreview.config.autoResetTahunan ? 'Aktif' : 'Nonaktif'}`
+                      : ''}.
+                  </p>
+                </div>
               )}
             </>
           )}

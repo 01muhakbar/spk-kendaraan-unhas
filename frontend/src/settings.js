@@ -30,3 +30,11 @@ export async function fetchLembar(options) {
   }
   return data;
 }
+
+export async function fetchSpkNumbering(options) {
+  const { data } = await axios.get(`${API}/settings/spk-numbering`, options);
+  if (!data || !data.config || typeof data.config.autoResetTahunan !== 'boolean') {
+    throw new Error('Respons pengaturan penomoran SPK tidak valid. Silakan muat ulang.');
+  }
+  return data;
+}
