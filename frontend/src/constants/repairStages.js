@@ -148,3 +148,44 @@ export const computeFrontendSlaMetrics = (spk, todayIso = getLocalTodayISO()) =>
     activeRepairDays: Math.max(0, totalDowntimeDays - cappedParts)
   };
 };
+
+export const CHANGE_ORDER_PEJABAT_THRESHOLD = 2000000;
+
+export const parseChangeOrders = (spk) => (
+  parseSpkJsonArray(spk?.change_orders).filter((c) => c && typeof c === 'object')
+);
+
+export const getPendingChangeOrders = (spk) => (
+  parseChangeOrders(spk).filter((c) => c.status === 'PENDING')
+);
+
+export const hasPendingChangeOrder = (spk) => (
+  getPendingChangeOrders(spk).length > 0 ||
+  (spk?.status === 'DALAM_PERBAIKAN' && spk?.tahap_perbaikan === 'MENUNGGU_PERSETUJUAN')
+);
+
+export const hasPendingHighValueChangeOrder = (spk) => (
+  getPendingChangeOrders(spk).some(
+    (c) => Boolean(c.butuhVerifikasiPejabat) || Number(c.totalEstimasi || 0) > CHANGE_ORDER_PEJABAT_THRESHOLD
+  )
+);
+
+export const getApprovedChangeOrderTotal = (spk) => (
+  parseChangeOrders(spk)
+    .filter((c) => c.status === 'APPROVED')
+    .reduce((sum, c) => sum + (Number(c.totalEstimasi) || 0), 0)
+);
+
+export const parseChatMeta = (spk) => {
+  const parsed = parseSpkJsonSafe(spk?.chat_meta);
+  return parsed && !Array.isArray(parsed) ? parsed : null;
+};
+
+export const getUnreadChatCount = (spk, role) => {
+  const meta = parseChatMeta(spk);
+  if (!meta) return 0;
+  if (role === 'ADMIN') return Math.max(0, Number(meta.unread_admin) || 0);
+  if (role === 'VENDOR') return Math.max(0, Number(meta.unread_vendor) || 0);
+  if (role === 'CLIENT') return Math.max(0, Number(meta.unread_client) || 0);
+  return 0;
+};

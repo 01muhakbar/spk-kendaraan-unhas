@@ -102,6 +102,14 @@ const SPK = sequelize.define('SPK', {
     type: DataTypes.STRING(250),
     allowNull: true
   },
+  change_orders: {
+    type: DataTypes.JSON,
+    allowNull: true
+  },
+  chat_meta: {
+    type: DataTypes.JSON,
+    allowNull: true
+  },
   status: {
     type: DataTypes.ENUM('PENGAJUAN', 'SPK_TERBIT', 'DALAM_PERBAIKAN', 'SELESAI', 'ARSIP', 'DITOLAK'),
     allowNull: false,

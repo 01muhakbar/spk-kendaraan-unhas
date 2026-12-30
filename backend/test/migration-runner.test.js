@@ -75,7 +75,8 @@ test('runMigrations marks legacy vehicle STNK migration and runs RBAC + workflow
     '20261230100000-add-asset-management-fields-to-vehicles.js',
     '20261230150000-add-billing-warranty-audit-fields.js',
     '20261230163000-add-rekap-historis-to-spk.js',
-    '20261230173000-add-repair-stage-indent-queue-to-spk.js'
+    '20261230173000-add-repair-stage-indent-queue-to-spk.js',
+    '20261230180000-add-change-order-and-chat-meta-to-spk.js'
   ]);
   assert.ok(addedSpkCols.includes('created_by'));
   assert.ok(addedSpkCols.includes('foto_kondisi_awal'));
@@ -86,6 +87,8 @@ test('runMigrations marks legacy vehicle STNK migration and runs RBAC + workflow
   assert.ok(addedSpkCols.includes('is_rekap_historis'));
   assert.ok(addedSpkCols.includes('tahap_perbaikan'));
   assert.ok(addedSpkCols.includes('status_antrean'));
+  assert.ok(addedSpkCols.includes('change_orders'));
+  assert.ok(addedSpkCols.includes('chat_meta'));
   assert.ok(executedQueries.some((q) => q.sql.includes("SET status = 'PENGAJUAN' WHERE status = 'DRAFT'")));
   assert.ok(executedQueries.some((q) => q.sql.includes("SET status = 'SPK_TERBIT' WHERE status IN ('CHECKED', 'APPROVED')")));
   assert.ok(executedQueries.some((q) => q.sql.includes("SET status = 'SELESAI' WHERE status = 'COMPLETED'")));

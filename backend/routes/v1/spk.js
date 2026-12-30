@@ -247,11 +247,18 @@ const closeOpenIndentLogs = (rawLogs, endIso, actorName = null) => {
   return { logs, modified };
 };
 
+const CHANGE_ORDER_PEJABAT_THRESHOLD = 2000000;
+
 const buildExportRows = (list) => list.map((spk) => {
   const billing = extractBillingTotals(spk.rincian_biaya, spk.tabelPekerjaan);
   const isRekapHistoris = Boolean(spk.is_rekap_historis);
   const sla = computeSlaMetrics(spk);
   const indentObj = parseJsonObjectSafe(spk.indent_info);
+  const coList = parseJSONArray(spk.change_orders);
+  const coPendingCount = coList.filter((c) => c && c.status === 'PENDING').length;
+  const coApprovedTotal = coList
+    .filter((c) => c && c.status === 'APPROVED')
+    .reduce((sum, c) => sum + (Number(c.totalEstimasi) || 0), 0);
   const hasNota = Boolean(spk.nota_url && String(spk.nota_url).trim());
   const statusNota = spk.override_tanpa_nota
     ? 'ARSIP — Override Tanpa Nota'
@@ -278,6 +285,8 @@ const buildExportRows = (list) => list.map((spk) => {
     activeRepairHari: isRekapHistoris ? 'Non-SLA' : (sla.activeRepairDays !== null ? sla.activeRepairDays : ''),
     statusFisikKendaraan: indentObj?.status_fisik_kendaraan || '',
     etaPart: indentObj?.eta_part || '',
+    coPendingCount,
+    coApprovedTotal,
     nomorPolisi: spk.vehicle?.nomor_polisi || '-',
     merekType: spk.vehicle?.merek_type || '-',
     namaBengkel: spk.vendor?.nama_bengkel || '-',
@@ -303,12 +312,23 @@ const VENDOR_EXPORT_ALLOWED_STATUSES = new Set([
   'ARSIP',
   'MENUNGGU_NOTA',
   'MENUNGGU_SPAREPART',
+  'MENUNGGU_PERSETUJUAN',
   'SIAP_DIAMBIL'
 ]);
 
 const buildScopedExportWhere = (req) => {
   const where = {};
   const requestedStatus = req.query.status ? String(req.query.status).trim().toUpperCase() : '';
+  const requestedIds = req.query.ids
+    ? String(req.query.ids)
+        .split(',')
+        .map((x) => x.trim())
+        .filter(Boolean)
+        .slice(0, 500)
+    : [];
+  if (requestedIds.length > 0) {
+    where.id = { [Op.in]: requestedIds };
+  }
   if (req.user.role === 'VENDOR') {
     if (!req.user.bengkel_id) {
       const err = new Error('Akun vendor belum terhubung dengan Master Bengkel.');
@@ -319,7 +339,7 @@ const buildScopedExportWhere = (req) => {
     if (requestedStatus === 'MENUNGGU_NOTA') {
       where.status = 'SELESAI';
       where[Op.or] = [{ nota_url: null }, { nota_url: '' }];
-    } else if (requestedStatus === 'MENUNGGU_SPAREPART' || requestedStatus === 'SIAP_DIAMBIL') {
+    } else if (['MENUNGGU_SPAREPART', 'MENUNGGU_PERSETUJUAN', 'SIAP_DIAMBIL'].includes(requestedStatus)) {
       where.status = 'DALAM_PERBAIKAN';
       where.tahap_perbaikan = requestedStatus;
     } else if (requestedStatus) {
@@ -332,7 +352,7 @@ const buildScopedExportWhere = (req) => {
   } else if (requestedStatus === 'MENUNGGU_NOTA') {
     where.status = 'SELESAI';
     where[Op.or] = [{ nota_url: null }, { nota_url: '' }];
-  } else if (requestedStatus === 'MENUNGGU_SPAREPART' || requestedStatus === 'SIAP_DIAMBIL') {
+  } else if (['MENUNGGU_SPAREPART', 'MENUNGGU_PERSETUJUAN', 'SIAP_DIAMBIL'].includes(requestedStatus)) {
     where.status = 'DALAM_PERBAIKAN';
     where.tahap_perbaikan = requestedStatus;
   } else if (requestedStatus === 'OVERRIDE_TANPA_NOTA') {
@@ -422,7 +442,8 @@ router.get('/export/csv', authorizeRoles('ADMIN', 'VENDOR'), async (req, res) =>
       'ID', 'Nomor SPK', 'Status', 'Tahap Perbaikan', 'Status Antrean', 'Status Nota',
       'Tanggal Laporan', 'Tanggal Persetujuan', 'Tanggal Masuk Bengkel', 'Tanggal Selesai Bengkel',
       'Rekap Historis (Non-SLA)', 'Total Downtime (Hari)', 'Durasi Tunggu Part (Hari)', 'Active Repair Time (Hari)',
-      'Status Fisik Kendaraan', 'ETA Part', 'No. Polisi', 'Merek/Type', 'Bengkel', 'Nomor Nota', 'Tanggal Nota',
+      'Status Fisik Kendaraan', 'ETA Part', 'Pengajuan Tambahan Pending', 'Biaya Tambahan Disetujui (Rp)',
+      'No. Polisi', 'Merek/Type', 'Bengkel', 'Nomor Nota', 'Tanggal Nota',
       'Subtotal Sparepart (Rp)', 'Subtotal Jasa Service (Rp)', 'Grand Total (Rp)', 'Item Jasa Manual',
       'Daftar Kerusakan', 'Masa Garansi', 'Berakhir Garansi', 'Alasan Override Tanpa Nota', 'Override Oleh (ID)', 'Override Pada'
     ];
@@ -432,7 +453,8 @@ router.get('/export/csv', authorizeRoles('ADMIN', 'VENDOR'), async (req, res) =>
         r.id, r.nomorSPK, r.status, r.tahapPerbaikan, r.statusAntrean, r.statusNota,
         r.tanggalLaporan, r.tanggalPersetujuan, r.tanggalMasukBengkel, r.tanggalSelesaiBengkel,
         r.rekapHistorisNonSla, r.totalDowntimeHari, r.durasiTungguPartHari, r.activeRepairHari,
-        r.statusFisikKendaraan, r.etaPart, r.nomorPolisi, r.merekType, r.namaBengkel, r.nomorNota, r.tanggalNota,
+        r.statusFisikKendaraan, r.etaPart, r.coPendingCount, r.coApprovedTotal,
+        r.nomorPolisi, r.merekType, r.namaBengkel, r.nomorNota, r.tanggalNota,
         r.subtotalSparepart, r.subtotalJasa, r.grandTotal, r.jumlahItemJasaManual,
         r.daftarKerusakan, r.masaGaransi, r.tanggalBerakhirGaransi, r.overrideReason, r.overrideBy, r.overrideAt
       ].map(sanitizeCsvCell).join(','))
@@ -986,6 +1008,241 @@ router.patch('/:id/queue-status', authorizeRoles('ADMIN', 'VENDOR'), async (req,
   }
 });
 
+// POST /api/v1/spk/:id/change-orders — Ajukan Tambahan Pekerjaan / Biaya (Change Order / Supplement Approval)
+router.post('/:id/change-orders', authorizeRoles('ADMIN', 'VENDOR'), async (req, res) => {
+  try {
+    const { alasan_tambahan, items } = req.body || {};
+    const cleanReason = typeof alasan_tambahan === 'string' ? alasan_tambahan.trim() : '';
+    if (cleanReason.length < 3) {
+      return res.status(400).json({ error: 'Alasan / temuan kerusakan tambahan wajib diisi (minimal 3 karakter).' });
+    }
+    if (cleanReason.length > 1000) {
+      return res.status(400).json({ error: 'Alasan tambahan maksimal 1000 karakter.' });
+    }
+
+    const result = await sequelize.transaction(async (transaction) => {
+      const spk = await SPK.findByPk(req.params.id, { include: SPK_INCLUDES, transaction });
+      if (!spk) return { status: 404, body: { error: 'SPK tidak ditemukan.' } };
+
+      if (req.user.role === 'VENDOR' && spk.vendorId !== req.user.bengkel_id) {
+        return {
+          status: 403,
+          body: { message: 'Akses ditolak: Anda bukan bengkel yang ditugaskan pada SPK ini.', error: 'Akses ditolak: Anda bukan bengkel yang ditugaskan pada SPK ini.' }
+        };
+      }
+      if (spk.status !== 'DALAM_PERBAIKAN') {
+        return {
+          status: 400,
+          body: { error: `Pengajuan tambahan pekerjaan/biaya hanya berlaku saat status DALAM_PERBAIKAN (status saat ini: ${spk.status}).` }
+        };
+      }
+
+      const tarifJasaPersen = resolveVendorTarifJasa(spk.vendor);
+      const { error: normErr, rows: normalizedItems } = normalizeTabelPekerjaan(items, {
+        tarifJasaPersen,
+        maxRows: 30
+      });
+      if (normErr) return { status: 400, body: { error: normErr } };
+      if (normalizedItems.length === 0) {
+        return { status: 400, body: { error: 'Minimal 1 rincian item pekerjaan tambahan wajib diisi.' } };
+      }
+
+      const { summary } = computeBillingSummary(normalizedItems, { tarifJasaPersen });
+      if (!summary || summary.grandTotal <= 0) {
+        return { status: 400, body: { error: 'Total estimasi biaya tambahan harus lebih besar dari Rp 0.' } };
+      }
+
+      const existingOrders = parseJSONArray(spk.change_orders);
+      const previousStage = spk.tahap_perbaikan && spk.tahap_perbaikan !== 'MENUNGGU_PERSETUJUAN'
+        ? spk.tahap_perbaikan
+        : 'DIKERJAKAN';
+      const nowIso = new Date().toISOString();
+      const newOrder = {
+        id: randomUUID(),
+        status: 'PENDING',
+        alasan_tambahan: cleanReason,
+        items: normalizedItems,
+        tarifJasaPersen,
+        subtotalSparepart: summary.subtotalSparepart,
+        subtotalJasa: summary.subtotalJasa,
+        totalEstimasi: summary.grandTotal,
+        butuhVerifikasiPejabat: summary.grandTotal > CHANGE_ORDER_PEJABAT_THRESHOLD,
+        previous_stage: previousStage,
+        requested_by_id: req.user.id,
+        requested_by_name: req.user.nama_lengkap || req.user.email,
+        requested_by_role: req.user.role,
+        requested_at: nowIso,
+        decided_by_id: null,
+        decided_by_name: null,
+        decided_at: null,
+        decision_note: null,
+        pejabat_verified: false,
+        merged_to_tabel: false
+      };
+
+      const updatedOrders = [...existingOrders, newOrder];
+      await spk.update({
+        change_orders: updatedOrders,
+        tahap_perbaikan: 'MENUNGGU_PERSETUJUAN',
+        updated_by: req.user.id
+      }, { transaction });
+
+      await logAudit({
+        userId: req.user.id,
+        aksi: 'CHANGE_ORDER_REQUEST',
+        entitas: 'SPK',
+        entitasId: spk.id,
+        detailPerubahan: {
+          nomorSPK: spk.nomorSPK || null,
+          change_order_id: newOrder.id,
+          total_estimasi: newOrder.totalEstimasi,
+          butuh_verifikasi_pejabat: newOrder.butuhVerifikasiPejabat,
+          item_count: normalizedItems.length,
+          alasan_tambahan: cleanReason
+        },
+        ipAddress: getClientIp(req),
+        transaction
+      });
+
+      const reloaded = await spk.reload({ include: SPK_INCLUDES, transaction });
+      return { status: 201, body: reloaded, changeOrder: newOrder };
+    });
+
+    if (result.status === 201) {
+      broadcastSpkEvent({
+        type: 'UPDATED',
+        spk: toPlainSpk(result.body),
+        actorName: req.user.nama_lengkap,
+        actorRole: req.user.role
+      });
+    }
+    return res.status(result.status).json(result.body);
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
+// PATCH /api/v1/spk/:id/change-orders/:coId — Persetujuan / Penolakan Change Order (Eksklusif ADMIN + verifikasi pejabat > Rp 2 Jt)
+router.patch('/:id/change-orders/:coId', authorizeRoles('ADMIN'), async (req, res) => {
+  try {
+    const { decision, decision_note, pejabat_verified, merge_to_tabel = true } = req.body || {};
+    const normalizedDecision = typeof decision === 'string' ? decision.trim().toUpperCase() : '';
+    if (!['APPROVED', 'REJECTED'].includes(normalizedDecision)) {
+      return res.status(400).json({ error: 'Keputusan tidak valid (gunakan APPROVED atau REJECTED).' });
+    }
+    const cleanNote = typeof decision_note === 'string' ? decision_note.trim().slice(0, 1000) : '';
+    if (normalizedDecision === 'REJECTED' && cleanNote.length < 3) {
+      return res.status(400).json({ error: 'Alasan penolakan tambahan biaya wajib diisi (minimal 3 karakter).' });
+    }
+
+    const result = await sequelize.transaction(async (transaction) => {
+      const spk = await SPK.findByPk(req.params.id, { include: SPK_INCLUDES, transaction });
+      if (!spk) return { status: 404, body: { error: 'SPK tidak ditemukan.' } };
+
+      if (spk.status === 'ARSIP') {
+        return { status: 403, body: { error: 'SPK sudah berstatus ARSIP dan terkunci permanen.' } };
+      }
+
+      const existingOrders = parseJSONArray(spk.change_orders).map((c) => ({ ...c }));
+      const idx = existingOrders.findIndex((c) => c && String(c.id) === String(req.params.coId));
+      if (idx === -1) {
+        return { status: 404, body: { error: 'Pengajuan tambahan biaya tidak ditemukan pada SPK ini.' } };
+      }
+
+      const targetOrder = existingOrders[idx];
+      if (targetOrder.status !== 'PENDING') {
+        return { status: 400, body: { error: `Pengajuan tambahan biaya ini sudah diputuskan sebelumnya (${targetOrder.status}).` } };
+      }
+
+      if (normalizedDecision === 'APPROVED' && targetOrder.butuhVerifikasiPejabat && pejabat_verified !== true) {
+        return {
+          status: 400,
+          body: {
+            error: `Estimasi tambahan Rp ${Number(targetOrder.totalEstimasi).toLocaleString('id-ID')} melebihi batas Rp 2.000.000. Centang konfirmasi verifikasi pejabat berwenang terlebih dahulu.`
+          }
+        };
+      }
+
+      const nowIso = new Date().toISOString();
+      const shouldMerge = normalizedDecision === 'APPROVED' && merge_to_tabel !== false;
+
+      existingOrders[idx] = {
+        ...targetOrder,
+        status: normalizedDecision,
+        decided_by_id: req.user.id,
+        decided_by_name: req.user.nama_lengkap || req.user.email,
+        decided_at: nowIso,
+        decision_note: cleanNote || null,
+        pejabat_verified: Boolean(pejabat_verified),
+        merged_to_tabel: shouldMerge
+      };
+
+      const updates = {
+        change_orders: existingOrders,
+        updated_by: req.user.id
+      };
+
+      if (shouldMerge && Array.isArray(targetOrder.items) && targetOrder.items.length > 0) {
+        const currentTabel = parseJSONArray(spk.tabelPekerjaan);
+        const mergedTabel = [...currentTabel, ...targetOrder.items].slice(0, 100);
+        const tarifJasaPersen = resolveVendorTarifJasa(spk.vendor);
+        const prevBilling = extractBillingTotals(spk.rincian_biaya, currentTabel);
+        const { hasCostData, summary } = computeBillingSummary(mergedTabel, {
+          tarifJasaPersen,
+          ringkasan: prevBilling.ringkasan,
+          existingPajak: prevBilling.pajak
+        });
+        updates.tabelPekerjaan = mergedTabel;
+        updates.tabelPekerjaanType = 'Otomatis';
+        if (hasCostData) {
+          updates.rincian_biaya = summary;
+        }
+      }
+
+      const hasOtherPending = existingOrders.some((c) => c && c.status === 'PENDING');
+      if (!hasOtherPending && spk.tahap_perbaikan === 'MENUNGGU_PERSETUJUAN') {
+        updates.tahap_perbaikan = targetOrder.previous_stage || 'DIKERJAKAN';
+      }
+
+      await spk.update(updates, { transaction });
+
+      await logAudit({
+        userId: req.user.id,
+        aksi: normalizedDecision === 'APPROVED' ? 'CHANGE_ORDER_APPROVE' : 'CHANGE_ORDER_REJECT',
+        entitas: 'SPK',
+        entitasId: spk.id,
+        detailPerubahan: {
+          nomorSPK: spk.nomorSPK || null,
+          change_order_id: targetOrder.id,
+          decision: normalizedDecision,
+          total_estimasi: targetOrder.totalEstimasi,
+          butuh_verifikasi_pejabat: Boolean(targetOrder.butuhVerifikasiPejabat),
+          pejabat_verified: Boolean(pejabat_verified),
+          merged_to_tabel: shouldMerge,
+          decision_note: cleanNote || null
+        },
+        ipAddress: getClientIp(req),
+        transaction
+      });
+
+      const reloaded = await spk.reload({ include: SPK_INCLUDES, transaction });
+      return { status: 200, body: reloaded };
+    });
+
+    if (result.status === 200) {
+      broadcastSpkEvent({
+        type: 'UPDATED',
+        spk: toPlainSpk(result.body),
+        actorName: req.user.nama_lengkap,
+        actorRole: req.user.role
+      });
+    }
+    return res.status(result.status).json(result.body);
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
 // PATCH /api/v1/spk/:id/nota — Unggah Nota Susulan + Anti Double Billing Nomor Nota (VENDOR & ADMIN)
 router.patch('/:id/nota', authorizeRoles('ADMIN', 'VENDOR'), async (req, res) => {
   try {
@@ -1176,7 +1433,25 @@ router.get('/:id', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), async (req, res)
   }
 });
 
-// GET /api/v1/spk/:id/vendor-notes — Riwayat catatan kendala/estimasi tambahan bengkel
+const buildUpdatedChatMeta = (prevMetaRaw, { senderRole, senderName, preview }) => {
+  const prev = parseJsonObjectSafe(prevMetaRaw) || {};
+  const nowIso = new Date().toISOString();
+  return {
+    total_count: (Number(prev.total_count) || 0) + 1,
+    last_message_at: nowIso,
+    last_message_by: senderName || senderRole,
+    last_message_role: senderRole,
+    last_message_preview: String(preview || '').slice(0, 120),
+    unread_admin: senderRole === 'ADMIN' ? 0 : (Number(prev.unread_admin) || 0) + 1,
+    unread_vendor: senderRole === 'VENDOR' ? 0 : (Number(prev.unread_vendor) || 0) + 1,
+    unread_client: senderRole === 'CLIENT' ? 0 : (Number(prev.unread_client) || 0) + 1,
+    read_at_admin: senderRole === 'ADMIN' ? nowIso : (prev.read_at_admin || null),
+    read_at_vendor: senderRole === 'VENDOR' ? nowIso : (prev.read_at_vendor || null),
+    read_at_client: senderRole === 'CLIENT' ? nowIso : (prev.read_at_client || null)
+  };
+};
+
+// GET /api/v1/spk/:id/vendor-notes — Riwayat log komunikasi 2-arah (Bengkel Rekanan ↔ Admin Rektorat)
 router.get('/:id/vendor-notes', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), async (req, res) => {
   try {
     const spk = await SPK.findByPk(req.params.id, { include: SPK_INCLUDES });
@@ -1187,26 +1462,65 @@ router.get('/:id/vendor-notes', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), asy
       return res.status(403).json({ message: accessError, error: accessError });
     }
 
-    const logs = await AuditLog.findAll({
-      where: { entitas: 'SPK', entitas_id: spk.id, aksi: 'VENDOR_NOTE' },
-      order: [['created_at', 'DESC']]
-    });
+    const [vendorLogs, adminLogs] = await Promise.all([
+      AuditLog.findAll({
+        where: { entitas: 'SPK', entitas_id: spk.id, aksi: 'VENDOR_NOTE' },
+        order: [['created_at', 'DESC']]
+      }),
+      AuditLog.findAll({
+        where: { entitas: 'SPK', entitas_id: spk.id, aksi: 'ADMIN_NOTE' },
+        order: [['created_at', 'DESC']]
+      })
+    ]);
 
-    const notes = logs.map((row) => {
-      const plain = toPlainSpk(row);
-      const detail = plain.detail_perubahan || {};
-      return {
-        id: plain.id,
-        status: detail.status || spk.status,
-        catatan_kendala: detail.catatan_kendala || '',
-        estimasi_biaya_tambahan: detail.estimasi_biaya_tambahan ?? null,
-        estimasi_selesai: detail.estimasi_selesai || null,
-        penulis: detail.penulis || 'Bengkel Rekanan',
-        created_at: plain.created_at || plain.createdAt || null
-      };
-    });
+    const combinedLogs = [...(vendorLogs || []), ...(adminLogs || [])];
+    const notes = combinedLogs
+      .map((row) => {
+        const plain = toPlainSpk(row);
+        const detail = plain.detail_perubahan || {};
+        const role = detail.penulis_role || (plain.aksi === 'ADMIN_NOTE' ? 'ADMIN' : 'VENDOR');
+        return {
+          id: plain.id,
+          aksi: plain.aksi,
+          status: detail.status || spk.status,
+          catatan_kendala: detail.catatan_kendala || '',
+          estimasi_biaya_tambahan: detail.estimasi_biaya_tambahan ?? null,
+          estimasi_selesai: detail.estimasi_selesai || null,
+          penulis: detail.penulis || (role === 'ADMIN' ? 'Admin Rektorat' : 'Bengkel Rekanan'),
+          penulis_role: role,
+          created_at: plain.created_at || plain.createdAt || null
+        };
+      })
+      .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
 
     return res.json(notes);
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
+// POST /api/v1/spk/:id/vendor-notes/read — Tandai seluruh pesan catatan pada SPK telah dibaca oleh peran aktif
+router.post('/:id/vendor-notes/read', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), async (req, res) => {
+  try {
+    const spk = await SPK.findByPk(req.params.id, { include: SPK_INCLUDES });
+    if (!spk) return res.status(404).json({ error: 'SPK tidak ditemukan' });
+
+    const accessError = checkSpkReadAccess(spk, req.user);
+    if (accessError) {
+      return res.status(403).json({ message: accessError, error: accessError });
+    }
+
+    const prev = parseJsonObjectSafe(spk.chat_meta) || {};
+    const nowIso = new Date().toISOString();
+    const roleKey = req.user.role === 'ADMIN' ? 'admin' : req.user.role === 'VENDOR' ? 'vendor' : 'client';
+    const nextMeta = {
+      ...prev,
+      [`unread_${roleKey}`]: 0,
+      [`read_at_${roleKey}`]: nowIso
+    };
+
+    await spk.update({ chat_meta: nextMeta });
+    return res.json({ id: spk.id, chat_meta: nextMeta });
   } catch (error) {
     return res.status(500).json({ error: error.message });
   }
@@ -1258,7 +1572,8 @@ router.post('/:id/vendor-note', authorizeRoles('VENDOR'), async (req, res) => {
       catatan_kendala: trimmedNote,
       estimasi_biaya_tambahan: parsedExtraCost,
       estimasi_selesai: trimmedEstDate,
-      penulis: req.user.nama_lengkap || req.user.email
+      penulis: req.user.nama_lengkap || req.user.email,
+      penulis_role: 'VENDOR'
     };
 
     const createdLog = await logAudit({
@@ -1270,9 +1585,84 @@ router.post('/:id/vendor-note', authorizeRoles('VENDOR'), async (req, res) => {
       ipAddress: getClientIp(req)
     });
 
+    const nextChatMeta = buildUpdatedChatMeta(spk.chat_meta, {
+      senderRole: 'VENDOR',
+      senderName: notePayload.penulis,
+      preview: trimmedNote
+    });
+    await spk.update({ chat_meta: nextChatMeta });
+
     const responseNote = {
       id: createdLog?.id || null,
+      aksi: 'VENDOR_NOTE',
       ...notePayload,
+      chat_meta: nextChatMeta,
+      created_at: createdLog?.created_at || new Date().toISOString()
+    };
+
+    broadcastSpkEvent({
+      type: 'VENDOR_NOTE',
+      spk: toPlainSpk(spk),
+      note: responseNote,
+      actorName: req.user.nama_lengkap,
+      actorRole: req.user.role
+    });
+
+    return res.status(201).json(responseNote);
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
+// POST /api/v1/spk/:id/admin-note — Admin Rektorat mengirim balasan/instruksi komunikasi 2-arah ke Bengkel & Sopir
+router.post('/:id/admin-note', authorizeRoles('ADMIN'), async (req, res) => {
+  try {
+    const spk = await SPK.findByPk(req.params.id, { include: SPK_INCLUDES });
+    if (!spk) return res.status(404).json({ error: 'SPK tidak ditemukan' });
+
+    if (spk.status === 'ARSIP') {
+      return res.status(400).json({ error: 'SPK sudah berstatus ARSIP (terkunci). Tidak dapat mengirim catatan baru.' });
+    }
+
+    const { catatan_kendala } = req.body || {};
+    const trimmedNote = typeof catatan_kendala === 'string' ? catatan_kendala.trim() : '';
+    if (!trimmedNote) {
+      return res.status(400).json({ error: 'Isi pesan / balasan Admin wajib diisi.' });
+    }
+    if (trimmedNote.length > 1000) {
+      return res.status(400).json({ error: 'Pesan maksimal 1000 karakter.' });
+    }
+
+    const notePayload = {
+      status: spk.status,
+      catatan_kendala: trimmedNote,
+      estimasi_biaya_tambahan: null,
+      estimasi_selesai: null,
+      penulis: req.user.nama_lengkap || req.user.email,
+      penulis_role: 'ADMIN'
+    };
+
+    const createdLog = await logAudit({
+      userId: req.user.id,
+      aksi: 'ADMIN_NOTE',
+      entitas: 'SPK',
+      entitasId: spk.id,
+      detailPerubahan: notePayload,
+      ipAddress: getClientIp(req)
+    });
+
+    const nextChatMeta = buildUpdatedChatMeta(spk.chat_meta, {
+      senderRole: 'ADMIN',
+      senderName: notePayload.penulis,
+      preview: trimmedNote
+    });
+    await spk.update({ chat_meta: nextChatMeta });
+
+    const responseNote = {
+      id: createdLog?.id || null,
+      aksi: 'ADMIN_NOTE',
+      ...notePayload,
+      chat_meta: nextChatMeta,
       created_at: createdLog?.created_at || new Date().toISOString()
     };
 
@@ -2687,6 +3077,115 @@ router.post('/bulk-transition', authorizeRoles('ADMIN'), async (req, res) => {
     if (error.name === 'SequelizeUniqueConstraintError') {
       return res.status(409).json({ error: 'Konflik nomor urut SPK saat memproses batch. Silakan coba lagi.' });
     }
+    return res.status(error.statusCode || 400).json({ error: error.message });
+  }
+});
+
+// POST /api/v1/spk/bulk-archive — Arsipkan Massal Aman Audit (Eksklusif ADMIN; wajib seluruh SPK SELESAI & memiliki file nota)
+router.post('/bulk-archive', authorizeRoles('ADMIN'), async (req, res) => {
+  try {
+    const { ids, konfirmasi_serah_terima } = req.body || {};
+    if (!Array.isArray(ids) || ids.length === 0) {
+      return res.status(400).json({ error: 'Pilih minimal 1 SPK untuk diarsipkan secara massal.' });
+    }
+    if (konfirmasi_serah_terima !== true) {
+      return res.status(400).json({ error: 'Konfirmasi serah terima wajib dicentang sebelum mengarsipkan massal.' });
+    }
+    const uniqueIds = [...new Set(ids.filter(Boolean).map(String))];
+    if (uniqueIds.length === 0 || uniqueIds.length > 200) {
+      return res.status(400).json({ error: 'Jumlah SPK terpilih harus antara 1 hingga 200 dokumen.' });
+    }
+
+    const batchId = randomUUID();
+    const { transitions, updatedSpks } = await sequelize.transaction(async (transaction) => {
+      const spkRecords = [];
+      const blockedReasons = [];
+
+      for (const spkId of uniqueIds) {
+        const spk = await SPK.findByPk(spkId, { include: SPK_INCLUDES, transaction });
+        if (!spk) {
+          const err = new Error(`SPK dengan ID ${spkId} tidak ditemukan.`);
+          err.statusCode = 404;
+          throw err;
+        }
+        const label = spk.nomorSPK || spk.vehicle?.nomor_polisi || spk.id;
+        if (spk.status !== 'SELESAI') {
+          blockedReasons.push(`${label} (status saat ini: ${spk.status}, wajib SELESAI)`);
+        } else if (!spk.nota_url || !String(spk.nota_url).trim()) {
+          blockedReasons.push(`${label} (belum mengunggah dokumen/foto nota perbaikan)`);
+        } else {
+          spkRecords.push(spk);
+        }
+      }
+
+      if (blockedReasons.length > 0) {
+        const err = new Error(`Arsip massal dibatalkan demi keamanan audit keuangan. Semua SPK terpilih wajib berstatus SELESAI dan sudah memiliki file nota:\n- ${blockedReasons.slice(0, 5).join('\n- ')}${blockedReasons.length > 5 ? `\n(+${blockedReasons.length - 5} lainnya)` : ''}`);
+        err.statusCode = 400;
+        throw err;
+      }
+
+      const batchTransitions = [];
+      const batchUpdated = [];
+      for (const spk of spkRecords) {
+        const resItem = await applySpkTransition({
+          spk,
+          user: req.user,
+          payload: {
+            targetStatus: 'ARSIP',
+            adminOverride: false,
+            konfirmasi_serah_terima: true
+          },
+          transaction,
+          ipAddress: getClientIp(req),
+          extraAuditDetail: {
+            bulk_archive: true,
+            batch_id: batchId
+          }
+        });
+        if (resItem.status !== 200) {
+          const err = new Error(resItem.body?.error || 'Gagal mengarsipkan SPK.');
+          err.statusCode = resItem.status;
+          throw err;
+        }
+        const plainSpk = toPlainSpk(resItem.body);
+        batchTransitions.push({
+          spk: plainSpk,
+          oldStatus: resItem.oldStatus,
+          oldVendorId: resItem.oldVendorId
+        });
+        batchUpdated.push(plainSpk);
+      }
+
+      await logAudit({
+        userId: req.user.id,
+        aksi: 'BULK_ARCHIVE_SPK',
+        entitas: 'SPK',
+        entitasId: 'BULK',
+        detailPerubahan: {
+          batch_id: batchId,
+          archived_count: batchUpdated.length,
+          ids: batchUpdated.map((s) => s.id)
+        },
+        ipAddress: getClientIp(req),
+        transaction
+      });
+
+      return { transitions: batchTransitions, updatedSpks: batchUpdated };
+    });
+
+    broadcastBulkSpkTransitions({
+      transitions,
+      actorName: req.user.nama_lengkap,
+      actorRole: req.user.role
+    });
+
+    return res.status(200).json({
+      message: `${updatedSpks.length} SPK yang sudah bernota lengkap berhasil diarsipkan secara massal.`,
+      batchId,
+      archivedCount: updatedSpks.length,
+      updatedSpks
+    });
+  } catch (error) {
     return res.status(error.statusCode || 400).json({ error: error.message });
   }
 });

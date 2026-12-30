@@ -16,6 +16,7 @@ import TabelPekerjaanModal from '../components/TabelPekerjaanModal';
 import UploadNotaModal from '../components/UploadNotaModal';
 import RepairStageModal from '../components/RepairStageModal';
 import QueueStatusModal from '../components/QueueStatusModal';
+import ChangeOrderModal from '../components/ChangeOrderModal';
 import AuditLogPanel from '../components/AuditLogPanel';
 import Pagination from '../components/Pagination';
 import { ROWS_PER_PAGE, paginateItems } from '../utils/pagination';
@@ -27,7 +28,11 @@ import {
   formatPhysicalStatus,
   getIndentAlertStatus,
   getLocalTodayISO,
-  getQueueStatusMeta
+  getQueueStatusMeta,
+  getPendingChangeOrders,
+  getUnreadChatCount,
+  hasPendingChangeOrder,
+  hasPendingHighValueChangeOrder
 } from '../constants/repairStages';
 import {
   STNK_JENIS_KENDARAAN_OPTIONS,
@@ -161,7 +166,11 @@ const MasterDashboard = ({ onSettingsSaved }) => {
   const [activeTab, setActiveTab] = useState('spk');
   const [transitionState, setTransitionState] = useState({ spk: null, targetStatus: null, adminFullMode: false });
   const [showBulkStatusModal, setShowBulkStatusModal] = useState(false);
+  const [showBulkArchiveModal, setShowBulkArchiveModal] = useState(false);
+  const [bulkArchiveConfirmed, setBulkArchiveConfirmed] = useState(false);
+  const [bulkArchiving, setBulkArchiving] = useState(false);
   const [vendorNoteSpk, setVendorNoteSpk] = useState(null);
+  const [changeOrderSpk, setChangeOrderSpk] = useState(null);
   const [pekerjaanModalState, setPekerjaanModalState] = useState({ spk: null, tab: 'editor' });
   const [liveConnected, setLiveConnected] = useState(false);
   const [liveNotice, setLiveNotice] = useState('');
@@ -638,9 +647,13 @@ const MasterDashboard = ({ onSettingsSaved }) => {
           setSelectedSpkIds((prev) => prev.filter((id) => id !== data.spkId));
           showLiveNotice(`Update real-time: SPK ${data.nomorSPK || ''} dipindahkan ke status ${formatSpkStatus(data.status)} oleh Admin.`);
         } else if (data.type === 'VENDOR_NOTE') {
+          if (data.spk) {
+            setSpks((prev) => prev.map((item) => (item.id === data.spk.id ? data.spk : item)));
+          }
           const label = data.spk?.nomorSPK || data.spk?.vehicle?.nomor_polisi || 'SPK';
           setVendorNoteRefreshKey((prev) => prev + 1);
-          showLiveNotice(`Catatan bengkel baru pada ${label}${data.actorName ? ` (oleh ${data.actorName})` : ''}.`);
+          const rolePrefix = data.actorRole === 'ADMIN' ? 'Balasan Admin baru' : 'Catatan bengkel baru';
+          showLiveNotice(`${rolePrefix} pada ${label}${data.actorName ? ` (oleh ${data.actorName})` : ''}.`);
         } else if (data.type === 'DELETED') {
           setSpks((prev) => prev.filter((item) => item.id !== data.spkId));
           setSelectedSpkIds((prev) => prev.filter((id) => id !== data.spkId));
@@ -985,17 +998,56 @@ const MasterDashboard = ({ onSettingsSaved }) => {
     }
   };
 
-  const handleServerExport = async (format) => {
+  const handleMarkNotesRead = useCallback((spkId, chatMeta) => {
+    setSpks((prev) => prev.map((item) => (item.id === spkId ? { ...item, chat_meta: chatMeta } : item)));
+  }, []);
+
+  const handleBulkArchiveSPK = async () => {
+    if (!bulkArchiveConfirmed || bulkArchiving) return;
+    try {
+      setBulkArchiving(true);
+      setErrorMsg('');
+      const { data } = await axios.post(`${API}/spk/bulk-archive`, {
+        ids: selectedSpkIds,
+        konfirmasi_serah_terima: true
+      });
+      const updatedList = Array.isArray(data?.updatedSpks) ? data.updatedSpks : [];
+      const updatedMap = new Map(updatedList.map((item) => [item.id, item]));
+      setSpks((prev) => prev.map((item) => (updatedMap.has(item.id) ? updatedMap.get(item.id) : item)));
+      setSelectedSpkIds([]);
+      setShowBulkArchiveModal(false);
+      setBulkArchiveConfirmed(false);
+      setSuccessMsg(data?.message || `${updatedList.length} SPK berhasil diarsipkan secara massal.`);
+      setTimeout(() => setSuccessMsg(''), 6000);
+    } catch (err) {
+      setErrorMsg(getErrorMessage(err));
+      setShowBulkArchiveModal(false);
+    } finally {
+      setBulkArchiving(false);
+    }
+  };
+
+  const handleServerExport = async (format, overrideIds = null) => {
     if (exportingFormat) return;
     setExportingFormat(format);
     try {
       setErrorMsg('');
-      const params = filterStatus ? `?status=${encodeURIComponent(filterStatus)}` : '';
+      const queryParts = [];
+      if (Array.isArray(overrideIds) && overrideIds.length > 0) {
+        queryParts.push(`ids=${encodeURIComponent(overrideIds.join(','))}`);
+      } else if (filterStatus && !['UNREAD_CHAT', 'AGING_SPK_TERBIT'].includes(filterStatus)) {
+        queryParts.push(`status=${encodeURIComponent(filterStatus)}`);
+      }
+      const params = queryParts.length > 0 ? `?${queryParts.join('&')}` : '';
       const response = await axios.get(`${API}/spk/export/${format}${params}`, { responseType: 'blob' });
       const blobUrl = window.URL.createObjectURL(new Blob([response.data]));
       const link = document.createElement('a');
       link.href = blobUrl;
-      const suffix = filterStatus ? `-${filterStatus.toLowerCase()}` : '';
+      const suffix = Array.isArray(overrideIds) && overrideIds.length > 0
+        ? `-terpilih-${overrideIds.length}`
+        : filterStatus
+        ? `-${filterStatus.toLowerCase()}`
+        : '';
       const now = new Date();
       const localDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
       link.download = `spk-export${suffix}-${localDate}.${format}`;
@@ -1733,9 +1785,11 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                   const activeRepairCount = spks.filter((s) => s.status === 'DALAM_PERBAIKAN' && (s.tahap_perbaikan || 'DIKERJAKAN') === 'DIKERJAKAN').length;
                   const indentSpks = spks.filter((s) => s.status === 'DALAM_PERBAIKAN' && s.tahap_perbaikan === 'MENUNGGU_SPAREPART');
                   const indentAlertCount = indentSpks.filter((s) => getIndentAlertStatus(s).isAlert).length;
+                  const approvalCount = spks.filter((s) => hasPendingChangeOrder(s)).length;
                   const readyPickupCount = spks.filter((s) => s.status === 'DALAM_PERBAIKAN' && s.tahap_perbaikan === 'SIAP_DIAMBIL').length;
                   const waitNotaCount = spks.filter((s) => isSpkWaitingNota(s)).length;
                   const arsipCount = spks.filter((s) => s.status === 'ARSIP').length;
+                  const unreadVendorCount = spks.filter((s) => getUnreadChatCount(s, 'VENDOR') > 0).length;
 
                   const toggleChip = (key) => {
                     setFilterStatus((prev) => (prev === key ? '' : key));
@@ -1754,6 +1808,11 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                       <button type="button" onClick={() => toggleChip('MENUNGGU_SPAREPART')} className={`cursor-pointer px-2.5 py-1 rounded-full border font-semibold ${indentAlertCount > 0 ? 'bg-red-50 hover:bg-red-100 text-red-800 border-red-300' : 'bg-yellow-50 hover:bg-yellow-100 text-yellow-900 border-yellow-300'}`}>
                         Tunggu Part: {indentSpks.length}{indentAlertCount > 0 ? ` (${indentAlertCount}⚠)` : ''}
                       </button>
+                      {approvalCount > 0 && (
+                        <button type="button" onClick={() => toggleChip('MENUNGGU_PERSETUJUAN')} className="cursor-pointer px-2.5 py-1 rounded-full bg-orange-100 hover:bg-orange-200 text-orange-900 border border-orange-300 font-semibold">
+                          Tunggu Approval: {approvalCount}
+                        </button>
+                      )}
                       <button type="button" onClick={() => toggleChip('SIAP_DIAMBIL')} className="cursor-pointer px-2.5 py-1 rounded-full bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-300 font-semibold">
                         Siap Diambil: {readyPickupCount}
                       </button>
@@ -1763,6 +1822,11 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                       <button type="button" onClick={() => toggleChip('ARSIP')} className="cursor-pointer px-2.5 py-1 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-semibold">
                         Arsip: {arsipCount}
                       </button>
+                      {unreadVendorCount > 0 && (
+                        <button type="button" onClick={() => toggleChip('UNREAD_CHAT')} className="cursor-pointer px-2.5 py-1 rounded-full bg-red-600 hover:bg-red-700 text-white font-bold">
+                          💬 Pesan Baru: {unreadVendorCount}
+                        </button>
+                      )}
                     </>
                   );
                 })()}
@@ -1849,6 +1913,15 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                 if (s.status === 'DALAM_PERBAIKAN' && s.tahap_perbaikan === 'SIAP_DIAMBIL') {
                   acc.SIAP_DIAMBIL = (acc.SIAP_DIAMBIL || 0) + 1;
                 }
+                if (hasPendingChangeOrder(s)) {
+                  acc.MENUNGGU_PERSETUJUAN = (acc.MENUNGGU_PERSETUJUAN || 0) + 1;
+                  if (hasPendingHighValueChangeOrder(s)) {
+                    acc.HIGH_VALUE_CO = (acc.HIGH_VALUE_CO || 0) + 1;
+                  }
+                }
+                if (getUnreadChatCount(s, user?.role) > 0) {
+                  acc.UNREAD_CHAT = (acc.UNREAD_CHAT || 0) + 1;
+                }
                 if (s.status === 'SPK_TERBIT') {
                   const aging = computeSpkQueueAgingDays(s, todayLocalIso);
                   if (aging !== null && aging > 3) {
@@ -1891,8 +1964,12 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                     ? isSpkWaitingNota(spk)
                     : filterStatus === 'MENUNGGU_SPAREPART'
                     ? (spk.status === 'DALAM_PERBAIKAN' && spk.tahap_perbaikan === 'MENUNGGU_SPAREPART')
+                    : filterStatus === 'MENUNGGU_PERSETUJUAN'
+                    ? hasPendingChangeOrder(spk)
                     : filterStatus === 'SIAP_DIAMBIL'
                     ? (spk.status === 'DALAM_PERBAIKAN' && spk.tahap_perbaikan === 'SIAP_DIAMBIL')
+                    : filterStatus === 'UNREAD_CHAT'
+                    ? (getUnreadChatCount(spk, user?.role) > 0)
                     : filterStatus === 'AGING_SPK_TERBIT'
                     ? (spk.status === 'SPK_TERBIT' && (computeSpkQueueAgingDays(spk, todayLocalIso) ?? 0) > 3)
                     : filterStatus === 'OVERRIDE_TANPA_NOTA'
@@ -1986,6 +2063,26 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                             </button>
                           </>
                         ) : null}
+                        {isVendor && (
+                          <button
+                            type="button"
+                            onClick={() => setChangeOrderSpk(spk)}
+                            className={`bg-orange-100 hover:bg-orange-200 text-orange-900 border border-orange-300 ${btnBase}`}
+                            title="Ajukan persetujuan tambahan pekerjaan/biaya di luar keluhan awal"
+                          >
+                            + Biaya Tambahan
+                          </button>
+                        )}
+                        {isAdmin && hasPendingChangeOrder(spk) && (
+                          <button
+                            type="button"
+                            onClick={() => setChangeOrderSpk(spk)}
+                            className={`bg-orange-600 hover:bg-orange-700 text-white ${btnBase}`}
+                            title="Tinjau dan putuskan pengajuan tambahan biaya bengkel"
+                          >
+                            📝 Tinjau Tambahan
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => setTransitionState({ spk, targetStatus: 'SELESAI' })}
@@ -2040,7 +2137,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
 
                   {/* Panel Ringkasan KPI & Alert Strip (Eksklusif Dashboard Rektorat Admin — Klik sebagai Filter Instan) */}
                   {isAdmin && (
-                    <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5 mb-4">
+                    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5 mb-4">
                       <button
                         type="button"
                         onClick={() => {
@@ -2080,11 +2177,41 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                         <span className={`text-[11px] font-semibold block ${filterStatus === 'MENUNGGU_SPAREPART' ? 'text-amber-100' : 'text-gray-600'}`}>
                           Menunggu Sparepart
                         </span>
-                        <div className="flex items-baseline gap-1.5 mt-0.5">
+                        <div className="flex items-baseline gap-1.5 mt-0.5 flex-wrap">
                           <span className="text-xl font-extrabold">{statusCounts.MENUNGGU_SPAREPART || 0}</span>
                           {(statusCounts.INDENT_ALERT || 0) > 0 && (
                             <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${filterStatus === 'MENUNGGU_SPAREPART' ? 'bg-white text-red-700' : 'bg-red-600 text-white'}`}>
                               {statusCounts.INDENT_ALERT} Lewat ETA/&gt;7h
+                            </span>
+                          )}
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFilterStatus(filterStatus === 'MENUNGGU_PERSETUJUAN' ? '' : 'MENUNGGU_PERSETUJUAN');
+                          setSpkPage(1);
+                          setSelectedSpkIds([]);
+                        }}
+                        className={`cursor-pointer text-left rounded-xl p-3 border transition-all ${
+                          filterStatus === 'MENUNGGU_PERSETUJUAN'
+                            ? 'bg-orange-700 text-white border-orange-800 shadow-sm'
+                            : (statusCounts.HIGH_VALUE_CO || 0) > 0
+                            ? 'bg-red-50 hover:bg-red-100 border-red-300 text-red-950'
+                            : (statusCounts.MENUNGGU_PERSETUJUAN || 0) > 0
+                            ? 'bg-orange-50 hover:bg-orange-100 border-orange-300 text-orange-950'
+                            : 'bg-gray-50 hover:bg-gray-100 border-gray-200 text-gray-700'
+                        }`}
+                      >
+                        <span className={`text-[11px] font-semibold block ${filterStatus === 'MENUNGGU_PERSETUJUAN' ? 'text-orange-100' : 'text-gray-600'}`}>
+                          Persetujuan Biaya +
+                        </span>
+                        <div className="flex items-baseline gap-1.5 mt-0.5 flex-wrap">
+                          <span className="text-xl font-extrabold">{statusCounts.MENUNGGU_PERSETUJUAN || 0}</span>
+                          {(statusCounts.HIGH_VALUE_CO || 0) > 0 && (
+                            <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${filterStatus === 'MENUNGGU_PERSETUJUAN' ? 'bg-white text-red-700' : 'bg-red-600 text-white'}`}>
+                              {statusCounts.HIGH_VALUE_CO} &gt;Rp 2 Jt
                             </span>
                           )}
                         </div>
@@ -2128,11 +2255,11 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                         <span className="text-xl font-extrabold block mt-0.5">{statusCounts.MENUNGGU_NOTA || 0}</span>
                       </button>
 
-                      <div className="col-span-2 lg:col-span-1 rounded-xl p-3 border bg-emerald-50/70 border-emerald-200 text-emerald-950">
+                      <div className="rounded-xl p-3 border bg-emerald-50/70 border-emerald-200 text-emerald-950">
                         <span className="text-[11px] font-semibold text-emerald-800 block">
                           Realisasi Biaya ({currentMonthPrefix})
                         </span>
-                        <span className="text-base sm:text-lg font-extrabold font-mono block mt-0.5 truncate" title={`Rp ${monthlyRealizedCost.toLocaleString('id-ID')}`}>
+                        <span className="text-base font-extrabold font-mono block mt-0.5 truncate" title={`Rp ${monthlyRealizedCost.toLocaleString('id-ID')}`}>
                           Rp {monthlyRealizedCost.toLocaleString('id-ID')}
                         </span>
                       </div>
@@ -2285,6 +2412,25 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                           Menunggu Nota ({statusCounts.MENUNGGU_NOTA})
                         </button>
                       )}
+                      {(isAdmin || isVendor) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFilterStatus(filterStatus === 'UNREAD_CHAT' ? '' : 'UNREAD_CHAT');
+                            setSpkPage(1);
+                            setSelectedSpkIds([]);
+                          }}
+                          className={`cursor-pointer px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors ${
+                            filterStatus === 'UNREAD_CHAT'
+                              ? 'bg-red-600 text-white border-red-700 shadow-2xs'
+                              : (statusCounts.UNREAD_CHAT || 0) > 0
+                              ? 'bg-red-50 hover:bg-red-100 text-red-700 border-red-300'
+                              : 'bg-white hover:bg-gray-100 text-gray-600 border-gray-200'
+                          }`}
+                        >
+                          💬 Ada Pesan Baru ({statusCounts.UNREAD_CHAT || 0})
+                        </button>
+                      )}
                       {isAdmin && (statusCounts.OVERRIDE_TANPA_NOTA || 0) > 0 && (
                         <button
                           type="button"
@@ -2357,8 +2503,10 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                         ))}
                         <option value="AGING_SPK_TERBIT">SPK Terbit (&gt;3 Hari Belum Masuk)</option>
                         <option value="MENUNGGU_SPAREPART">Dalam Perbaikan — Menunggu Sparepart</option>
+                        <option value="MENUNGGU_PERSETUJUAN">Dalam Perbaikan — Menunggu Persetujuan Biaya +</option>
                         <option value="SIAP_DIAMBIL">Dalam Perbaikan — Siap Diambil</option>
                         <option value="MENUNGGU_NOTA">Selesai (Menunggu Nota)</option>
+                        {(isAdmin || isVendor) && <option value="UNREAD_CHAT">💬 Ada Pesan Baru (Unread)</option>}
                         {isAdmin && <option value="OVERRIDE_TANPA_NOTA">Arsip — Override Tanpa Nota</option>}
                       </select>
                       <select
@@ -2431,7 +2579,16 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                   )}
 
                   {/* Contextual Bulk Action Bar */}
-                  {selectedSpkIds.length > 0 && (
+                  {selectedSpkIds.length > 0 && (() => {
+                    const selectedRecords = spks.filter((s) => selectedSpkIds.includes(s.id));
+                    const eligibleArchiveAll = selectedRecords.length > 0 && selectedRecords.every(
+                      (s) => s.status === 'SELESAI' && Boolean(s.nota_url && String(s.nota_url).trim())
+                    );
+                    const archiveBlockedCount = selectedRecords.length - selectedRecords.filter(
+                      (s) => s.status === 'SELESAI' && Boolean(s.nota_url && String(s.nota_url).trim())
+                    ).length;
+
+                    return (
                     <div className="sticky top-2 z-30 bg-blue-50/95 backdrop-blur-md border border-blue-200 rounded-xl p-3 mb-4 shadow-sm flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 transition-all duration-200">
                       <div className="flex items-center gap-2.5 flex-wrap">
                         <span className="bg-blue-600 text-white font-bold text-xs px-2.5 py-1 rounded-full shadow-xs">
@@ -2458,11 +2615,40 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                         {isAdmin && (
                           <button
                             type="button"
+                            disabled={!eligibleArchiveAll || isDownloading || loading}
+                            onClick={() => {
+                              setBulkArchiveConfirmed(false);
+                              setShowBulkArchiveModal(true);
+                            }}
+                            title={
+                              eligibleArchiveAll
+                                ? `Arsipkan massal ${selectedSpkIds.length} SPK yang sudah Selesai & memiliki dokumen nota`
+                                : `${archiveBlockedCount} SPK terpilih belum berstatus Selesai atau belum memiliki file nota (wajib bernota lengkap agar siap bayar)`
+                            }
+                            className="cursor-pointer disabled:cursor-not-allowed bg-purple-600 hover:bg-purple-700 text-white px-3 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 shadow-sm transition-all disabled:opacity-45"
+                          >
+                            <span>📦</span> Arsipkan ({selectedSpkIds.length})
+                          </button>
+                        )}
+                        {isAdmin && (
+                          <button
+                            type="button"
                             onClick={() => setShowBulkStatusModal(true)}
                             disabled={isDownloading || loading}
                             className="cursor-pointer disabled:cursor-not-allowed bg-slate-800 hover:bg-slate-900 text-white px-3 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 shadow-sm transition-all disabled:opacity-50"
                           >
                             <span>⚡</span> Kelola Status ({selectedSpkIds.length})
+                          </button>
+                        )}
+                        {(isAdmin || isVendor) && (
+                          <button
+                            type="button"
+                            disabled={Boolean(exportingFormat) || isDownloading || loading}
+                            onClick={() => handleServerExport('csv', selectedSpkIds)}
+                            className="cursor-pointer disabled:cursor-not-allowed bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 shadow-sm transition-all disabled:opacity-50"
+                            title="Export CSV hanya untuk SPK yang sedang dicentang"
+                          >
+                            <span>📊</span> CSV Terpilih ({selectedSpkIds.length})
                           </button>
                         )}
                         {isAdmin && (
@@ -2506,7 +2692,8 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                         </button>
                       </div>
                     </div>
-                  )}
+                    );
+                  })()}
 
                   {/* Mobile Card List (< md) */}
                   <div className="md:hidden space-y-3">
@@ -2653,6 +2840,26 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                                 </span>
                               </div>
                             )}
+                            {hasPendingChangeOrder(spk) && (() => {
+                              const pendingCos = getPendingChangeOrders(spk);
+                              const isHigh = hasPendingHighValueChangeOrder(spk);
+                              return (
+                                <div className="mb-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                                  <button
+                                    type="button"
+                                    onClick={() => setChangeOrderSpk(spk)}
+                                    className="cursor-pointer px-2 py-0.5 rounded-full font-bold bg-orange-100 hover:bg-orange-200 text-orange-900 border border-orange-300"
+                                  >
+                                    📝 Menunggu Persetujuan ({pendingCos.length})
+                                  </button>
+                                  {(isAdmin || isVendor) && isHigh && (
+                                    <span className="px-1.5 py-0.5 rounded bg-red-600 text-white font-bold text-[10px]">
+                                      ⚠ &gt; Rp 2 Jt
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })()}
                             {spk.status === 'SPK_TERBIT' && (() => {
                               const aging = computeSpkQueueAgingDays(spk, todayLocalIso);
                               const qMeta = getQueueStatusMeta(spk.status_antrean);
@@ -2749,15 +2956,27 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                                   <IconWrench /> Pekerjaan
                                 </button>
                               )}
-                              {!['PENGAJUAN', 'DITOLAK'].includes(spk.status) && (
-                                <button
-                                  type="button"
-                                  onClick={() => setVendorNoteSpk(spk)}
-                                  className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-gray-100 hover:bg-amber-50 text-gray-700 hover:text-amber-700 border border-gray-200"
-                                >
-                                  <IconChat /> Catatan
-                                </button>
-                              )}
+                              {!['PENGAJUAN', 'DITOLAK'].includes(spk.status) && (() => {
+                                const unread = getUnreadChatCount(spk, user?.role);
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() => setVendorNoteSpk(spk)}
+                                    className={`cursor-pointer relative inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border ${
+                                      unread > 0
+                                        ? 'bg-red-50 hover:bg-red-100 text-red-700 border-red-300 font-bold'
+                                        : 'bg-gray-100 hover:bg-amber-50 text-gray-700 hover:text-amber-700 border-gray-200'
+                                    }`}
+                                  >
+                                    <IconChat /> Catatan
+                                    {unread > 0 && (
+                                      <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-red-600 text-white text-[10px] font-extrabold leading-tight">
+                                        {unread}
+                                      </span>
+                                    )}
+                                  </button>
+                                );
+                              })()}
                               {canDelete && (
                                 <button
                                   type="button"
@@ -2936,6 +3155,27 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                                     🚗 Siap Diambil
                                   </span>
                                 )}
+                                {hasPendingChangeOrder(spk) && (() => {
+                                  const pendingCos = getPendingChangeOrders(spk);
+                                  const isHigh = hasPendingHighValueChangeOrder(spk);
+                                  return (
+                                    <div className="flex flex-col items-center gap-1 text-[10px]">
+                                      <button
+                                        type="button"
+                                        onClick={() => setChangeOrderSpk(spk)}
+                                        className="cursor-pointer px-2 py-0.5 rounded-full font-bold bg-orange-100 hover:bg-orange-200 text-orange-900 border border-orange-300 whitespace-nowrap"
+                                        title="Klik untuk membuka detail pengajuan biaya tambahan"
+                                      >
+                                        📝 Tunggu Persetujuan ({pendingCos.length})
+                                      </button>
+                                      {(isAdmin || isVendor) && isHigh && (
+                                        <span className="px-1.5 py-0.2 rounded bg-red-600 text-white font-bold">
+                                          ⚠ Verifikasi Pejabat (&gt; Rp 2 Jt)
+                                        </span>
+                                      )}
+                                    </div>
+                                  );
+                                })()}
                                 {/* Aging Alert & Queue Status untuk SPK_TERBIT */}
                                 {spk.status === 'SPK_TERBIT' && (() => {
                                   const aging = computeSpkQueueAgingDays(spk, todayLocalIso);
@@ -3036,17 +3276,29 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                                     <IconWrench />
                                   </button>
                                 )}
-                                {!['PENGAJUAN', 'DITOLAK'].includes(spk.status) && (
-                                  <button
-                                    type="button"
-                                    onClick={() => setVendorNoteSpk(spk)}
-                                    className="cursor-pointer p-1.5 rounded-md text-gray-600 hover:text-amber-700 hover:bg-amber-50 transition-colors"
-                                    title="Catatan Kendala & Estimasi Bengkel"
-                                    aria-label={`Catatan Bengkel ${spkLabel}`}
-                                  >
-                                    <IconChat />
-                                  </button>
-                                )}
+                                {!['PENGAJUAN', 'DITOLAK'].includes(spk.status) && (() => {
+                                  const unread = getUnreadChatCount(spk, user?.role);
+                                  return (
+                                    <button
+                                      type="button"
+                                      onClick={() => setVendorNoteSpk(spk)}
+                                      className={`cursor-pointer relative p-1.5 rounded-md transition-colors ${
+                                        unread > 0
+                                          ? 'text-red-700 bg-red-50 hover:bg-red-100'
+                                          : 'text-gray-600 hover:text-amber-700 hover:bg-amber-50'
+                                      }`}
+                                      title={unread > 0 ? `${unread} pesan baru belum dibaca — klik untuk membuka log komunikasi` : 'Log Komunikasi & Catatan SPK (2-Arah)'}
+                                      aria-label={`Catatan ${spkLabel}${unread > 0 ? ` (${unread} pesan baru)` : ''}`}
+                                    >
+                                      <IconChat />
+                                      {unread > 0 && (
+                                        <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-red-600 text-white text-[10px] font-extrabold flex items-center justify-center leading-none shadow-xs">
+                                          {unread > 9 ? '9+' : unread}
+                                        </span>
+                                      )}
+                                    </button>
+                                  );
+                                })()}
                                 {canDelete && (
                                   <button
                                     type="button"
@@ -4778,6 +5030,10 @@ const MasterDashboard = ({ onSettingsSaved }) => {
               setUploadNotaSpk(targetSpk);
             }}
             onOpenVendorNotes={(targetSpk) => setVendorNoteSpk(targetSpk)}
+            onOpenChangeOrders={(targetSpk) => {
+              setDetailSpkId(null);
+              setChangeOrderSpk(targetSpk);
+            }}
             onClose={() => setDetailSpkId(null)}
           />
         );
@@ -4831,14 +5087,110 @@ const MasterDashboard = ({ onSettingsSaved }) => {
         />
       )}
 
-      {/* Modal Catatan Kendala & Estimasi Bengkel */}
+      {/* Modal Persetujuan Tambahan Pekerjaan & Biaya (Change Order / Supplement Approval) */}
+      {changeOrderSpk && (
+        <ChangeOrderModal
+          spk={spks.find((item) => item.id === changeOrderSpk.id) || changeOrderSpk}
+          onClose={() => setChangeOrderSpk(null)}
+          onSuccess={(updatedSpk, notice) => {
+            setSpks((prev) => prev.map((item) => (item.id === updatedSpk.id ? updatedSpk : item)));
+            setChangeOrderSpk(updatedSpk);
+            if (notice) {
+              setSuccessMsg(notice);
+              setTimeout(() => setSuccessMsg(''), 6000);
+            }
+          }}
+        />
+      )}
+
+      {/* Modal Konfirmasi Arsip Massal Aman Audit (Eksklusif Admin — Seluruh SPK Terpilih Wajib SELESAI + Bernota) */}
+      {showBulkArchiveModal && isAdmin && (() => {
+        const selectedRecords = spks.filter((s) => selectedSpkIds.includes(s.id));
+        const totalBatchCost = selectedRecords.reduce((sum, s) => sum + (extractSpkBillingTotals(s).grandTotal || 0), 0);
+        return (
+          <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+            <div className="bg-white p-5 sm:p-6 rounded-xl w-full max-w-lg shadow-2xl max-h-[90vh] overflow-y-auto">
+              <div className="flex items-start justify-between gap-2 pb-3 border-b mb-4">
+                <div>
+                  <h3 className="text-lg font-bold text-purple-800">📦 Konfirmasi Arsip Massal SPK</h3>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    {selectedRecords.length} SPK berstatus <strong>Selesai</strong> dengan dokumen nota lengkap siap diarsipkan &amp; dikunci permanen.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={bulkArchiving}
+                  onClick={() => setShowBulkArchiveModal(false)}
+                  className="cursor-pointer text-gray-400 hover:text-gray-700 font-bold text-lg"
+                  aria-label="Tutup modal arsip massal"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 mb-4 max-h-44 overflow-y-auto text-xs space-y-1.5">
+                {selectedRecords.map((s) => (
+                  <div key={s.id} className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-gray-800">{s.nomorSPK || s.id} ({s.vehicle?.nomor_polisi || '-'})</span>
+                    <span className="font-mono text-emerald-700 font-semibold">
+                      Rp {(extractSpkBillingTotals(s).grandTotal || 0).toLocaleString('id-ID')}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              <div className="bg-purple-50 border border-purple-200 rounded-lg p-3 mb-4 text-xs flex items-center justify-between">
+                <span className="font-semibold text-purple-900">Total Biaya {selectedRecords.length} SPK Siap Bayar:</span>
+                <strong className="font-mono text-sm text-purple-900">Rp {totalBatchCost.toLocaleString('id-ID')}</strong>
+              </div>
+
+              <label className="flex items-start gap-2.5 text-xs text-gray-800 bg-amber-50 border border-amber-200 rounded-lg p-3 mb-5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={bulkArchiveConfirmed}
+                  onChange={(e) => setBulkArchiveConfirmed(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 text-purple-600 rounded border-gray-300"
+                />
+                <span>
+                  Saya mengonfirmasi seluruh <strong>{selectedRecords.length} kendaraan</strong> pada daftar di atas telah diterima kembali dengan baik dan seluruh dokumen nota telah diverifikasi. SPK berstatus <strong>Arsip</strong> akan terkunci permanen.
+                </span>
+              </label>
+
+              <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-3 border-t">
+                <button
+                  type="button"
+                  disabled={bulkArchiving}
+                  onClick={() => setShowBulkArchiveModal(false)}
+                  className="cursor-pointer w-full sm:w-auto px-4 py-2 text-sm rounded-lg bg-gray-100 hover:bg-gray-200 font-medium text-gray-700"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={!bulkArchiveConfirmed || bulkArchiving}
+                  onClick={handleBulkArchiveSPK}
+                  className="cursor-pointer disabled:cursor-not-allowed w-full sm:w-auto px-5 py-2 text-sm rounded-lg bg-purple-600 hover:bg-purple-700 text-white font-semibold disabled:opacity-50"
+                >
+                  {bulkArchiving ? 'Mengarsipkan...' : `Arsipkan ${selectedRecords.length} SPK Sekarang`}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Modal Catatan & Komunikasi 2-Arah SPK */}
       {vendorNoteSpk && (
         <VendorNoteModal
           spk={spks.find((item) => item.id === vendorNoteSpk.id) || vendorNoteSpk}
           refreshKey={vendorNoteRefreshKey}
           onClose={() => setVendorNoteSpk(null)}
-          onNoteAdded={() => {
-            setSuccessMsg('Catatan kendala / estimasi bengkel berhasil disimpan.');
+          onMarkedRead={handleMarkNotesRead}
+          onNoteAdded={(note, spkId) => {
+            if (note?.chat_meta && spkId) {
+              setSpks((prev) => prev.map((item) => (item.id === spkId ? { ...item, chat_meta: note.chat_meta } : item)));
+            }
+            setSuccessMsg(isAdmin ? 'Balasan Admin berhasil dikirim ke Bengkel.' : 'Catatan kendala / estimasi bengkel berhasil disimpan.');
             setTimeout(() => setSuccessMsg(''), 5000);
           }}
         />

@@ -12,11 +12,13 @@ import {
   parseSpkJsonArray
 } from '../utils/tabelPekerjaan';
 import {
+  CHANGE_ORDER_PEJABAT_THRESHOLD,
   computeFrontendSlaMetrics,
   formatIndentReason,
   formatPhysicalStatus,
   getIndentAlertStatus,
   getQueueStatusMeta,
+  parseChangeOrders,
   parseIndentInfo,
   parseStageHistory
 } from '../constants/repairStages';
@@ -70,6 +72,7 @@ const ClientSpkDetailModal = ({
   onDownloadRincianPdf,
   onUploadNota,
   onOpenVendorNotes,
+  onOpenChangeOrders,
   onClose
 }) => {
   const dialogRef = useRef(null);
@@ -99,6 +102,7 @@ const ClientSpkDetailModal = ({
   const indentAlert = getIndentAlertStatus(spk);
   const stageHistory = parseStageHistory(spk);
   const indentHistory = stageHistory.filter((e) => e.tahap === 'MENUNGGU_SPAREPART');
+  const changeOrders = parseChangeOrders(spk);
   const queueMeta = getQueueStatusMeta(spk.status_antrean);
   const notaAudit = getSpkNotaAuditState(spk);
 
@@ -333,6 +337,65 @@ const ClientSpkDetailModal = ({
                   </p>
                 </div>
               ))}
+            </div>
+          </div>
+        )}
+
+        {/* Pengajuan Tambahan Pekerjaan & Biaya (Change Order — RBAC biaya ketat) */}
+        {changeOrders.length > 0 && (
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-gray-500">
+                Pengajuan Tambahan Pekerjaan ({changeOrders.length})
+              </h2>
+              {canViewFinancials && onOpenChangeOrders && (
+                <button
+                  type="button"
+                  onClick={() => onOpenChangeOrders(spk)}
+                  className="cursor-pointer text-xs font-semibold text-orange-700 hover:underline"
+                >
+                  Kelola / Tinjau Tambahan ↗
+                </button>
+              )}
+            </div>
+            <div className="space-y-2">
+              {changeOrders.map((co) => {
+                const isHigh = Boolean(co.butuhVerifikasiPejabat) || Number(co.totalEstimasi || 0) > CHANGE_ORDER_PEJABAT_THRESHOLD;
+                const badgeCls = co.status === 'APPROVED'
+                  ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                  : co.status === 'REJECTED'
+                  ? 'bg-red-100 text-red-900 border-red-300'
+                  : 'bg-orange-100 text-orange-900 border-orange-300';
+                const statusTxt = co.status === 'APPROVED' ? 'Disetujui' : co.status === 'REJECTED' ? 'Ditolak' : 'Menunggu Persetujuan';
+                return (
+                  <div key={co.id} className="bg-orange-50/40 border border-orange-200 rounded-lg p-3 text-xs space-y-1">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className={`px-2 py-0.5 rounded-full font-bold border text-[10px] ${badgeCls}`}>
+                          {statusTxt}
+                        </span>
+                        {canViewFinancials && isHigh && (
+                          <span className="px-1.5 py-0.5 rounded bg-red-600 text-white font-bold text-[10px]">
+                            ⚠ Verifikasi Pejabat (&gt; Rp 2 Jt)
+                          </span>
+                        )}
+                      </div>
+                      {canViewFinancials && (
+                        <strong className="font-mono text-gray-900">
+                          Rp {Number(co.totalEstimasi || 0).toLocaleString('id-ID')}
+                        </strong>
+                      )}
+                    </div>
+                    <p className="text-gray-800"><strong>Temuan:</strong> {co.alasan_tambahan}</p>
+                    <p className="text-gray-600">
+                      <strong>Item:</strong> {(co.items || []).map((i) => i.jenisPekerjaan).join(', ')}
+                    </p>
+                    {co.decision_note && (
+                      <p className="text-gray-600"><strong>Catatan Keputusan:</strong> {co.decision_note}</p>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}

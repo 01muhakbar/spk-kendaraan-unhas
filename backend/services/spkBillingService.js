@@ -53,7 +53,9 @@ const ensureBillingAuditColumns = async () => {
             ['indent_info', { type: DataTypes.JSON, allowNull: true }],
             ['riwayat_tahap_perbaikan', { type: DataTypes.JSON, allowNull: true }],
             ['status_antrean', { type: DataTypes.STRING(30), allowNull: true }],
-            ['catatan_antrean', { type: DataTypes.STRING(250), allowNull: true }]
+            ['catatan_antrean', { type: DataTypes.STRING(250), allowNull: true }],
+            ['change_orders', { type: DataTypes.JSON, allowNull: true }],
+            ['chat_meta', { type: DataTypes.JSON, allowNull: true }]
           ];
           for (const [col, def] of defs) {
             if (!Object.hasOwn(spkCols, col)) {
