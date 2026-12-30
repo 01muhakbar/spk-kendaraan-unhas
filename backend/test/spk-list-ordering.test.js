@@ -88,6 +88,9 @@ test('GET /api/v1/spk, exports, and POST /spk/import enforce deterministic SPK n
 
   const capturedOrders = [];
   models.SPK.findAll = async (options = {}) => {
+    if (options.paranoid === false) {
+      return [];
+    }
     capturedOrders.push(options.order || []);
     return [
       { id: 'r-266', nomorSPK: '266/RT/P-Kend/2026', tahun: 2027, nomorUrut: 999, status: 'SPK_TERBIT', tanggalLaporan: '2026-09-10' },

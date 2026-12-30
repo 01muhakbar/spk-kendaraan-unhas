@@ -160,11 +160,19 @@ const AppShell = () => {
 
           {user ? (
             <div className="flex items-center justify-between sm:justify-end gap-2 sm:gap-3 w-full sm:w-auto pt-2 border-t border-blue-700/60 sm:pt-0 sm:border-t-0">
-              <Link to="/" className="hover:text-blue-200 transition-colors text-sm font-medium hidden sm:inline">
+              <Link
+                to="/"
+                aria-current={location.pathname === '/' ? 'page' : undefined}
+                className={`transition-colors text-sm font-semibold hidden sm:inline-block px-3 py-1.5 rounded-lg ${
+                  location.pathname === '/'
+                    ? 'bg-white/15 text-white'
+                    : 'text-blue-100 hover:text-white hover:bg-white/10'
+                }`}
+              >
                 Dashboard
               </Link>
               <div className="flex items-center gap-2 bg-blue-900/60 px-2.5 sm:px-3 py-1.5 rounded-lg border border-blue-700 min-w-0 flex-1 sm:flex-initial justify-between sm:justify-start">
-                <span className="text-xs sm:text-sm font-semibold truncate max-w-[175px] sm:max-w-[180px]" title={`${user.nama_lengkap} (${user.email})`}>
+                <span className="text-xs sm:text-sm font-semibold truncate max-w-[175px] sm:max-w-[230px]" title={`${user.nama_lengkap} (${user.email})`}>
                   {user.nama_lengkap}
                 </span>
                 <span className={`text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-full shrink-0 ${ROLE_BADGE_STYLES[user.role] || 'bg-gray-200 text-gray-800'}`}>

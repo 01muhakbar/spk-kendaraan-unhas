@@ -509,6 +509,69 @@ router.get('/:id/download-pdf', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), asy
   }
 });
 
+// GET /api/v1/spk/trash — Daftar SPK yang di-soft-delete agar dapat dipulihkan Admin (Zero Data Loss)
+router.get('/trash', authorizeRoles('ADMIN'), async (req, res) => {
+  try {
+    const deletedList = await SPK.findAll({
+      where: { deletedAt: { [Op.ne]: null } },
+      paranoid: false,
+      include: SPK_INCLUDES,
+      order: [['deletedAt', 'DESC']]
+    });
+    return res.json(deletedList);
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
+// POST /api/v1/spk/:id/restore — Pulihkan SPK dari status soft-delete (Eksklusif ADMIN)
+router.post('/:id/restore', authorizeRoles('ADMIN'), async (req, res) => {
+  try {
+    const result = await sequelize.transaction(async (transaction) => {
+      const spk = await SPK.findByPk(req.params.id, {
+        paranoid: false,
+        include: SPK_INCLUDES,
+        transaction
+      });
+      if (!spk) {
+        return { status: 404, body: { error: 'SPK tidak ditemukan.' } };
+      }
+      if (!spk.deletedAt) {
+        return { status: 400, body: { error: 'SPK masih aktif dan tidak berada di daftar terhapus.' } };
+      }
+
+      await spk.restore({ transaction });
+      await logAudit({
+        userId: req.user.id,
+        aksi: 'RESTORE_SPK',
+        entitas: 'SPK',
+        entitasId: spk.id,
+        detailPerubahan: {
+          nomorSPK: spk.nomorSPK || null,
+          status: spk.status
+        },
+        ipAddress: getClientIp(req),
+        transaction
+      });
+
+      const reloaded = await spk.reload({ include: SPK_INCLUDES, transaction });
+      return { status: 200, body: reloaded };
+    });
+
+    if (result.status === 200) {
+      broadcastSpkEvent({
+        type: 'RESTORED',
+        spk: toPlainSpk(result.body),
+        actorName: req.user.nama_lengkap,
+        actorRole: req.user.role
+      });
+    }
+    return res.status(result.status).json(result.body);
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
 // GET satu SPK by id dengan pengecekan Anti-IDOR
 router.get('/:id', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), async (req, res) => {
   try {
@@ -871,24 +934,41 @@ router.post('/', authorizeRoles('ADMIN', 'CLIENT'), async (req, res) => {
   }
 });
 
-// POST - import SPK (Eksklusif ADMIN)
+// POST - import SPK (Eksklusif ADMIN — mode aman anti-overwrite agar data SPK lama tidak pernah tertimpa)
 router.post('/import', authorizeRoles('ADMIN'), async (req, res) => {
   const transaction = await sequelize.transaction();
   try {
     const rawDataArray = req.body;
-    if (!Array.isArray(rawDataArray)) {
+    if (!Array.isArray(rawDataArray) || rawDataArray.length === 0) {
       await transaction.rollback();
-      return res.status(400).json({ error: 'Format data tidak valid, harus berupa array' });
+      return res.status(400).json({ error: 'Format data tidak valid, harus berupa array minimal 1 baris.' });
     }
 
+    // Normalisasi alias header agar kompatibel dengan Template CSV (underscore) maupun Export CSV (spasi)
+    const normalizedInput = rawDataArray.map((item) => {
+      if (!item || typeof item !== 'object') return {};
+      return {
+        ...item,
+        Nomor_SPK: item.Nomor_SPK ?? item['Nomor SPK'] ?? item.nomorSPK,
+        Tanggal_Laporan: item.Tanggal_Laporan ?? item['Tanggal Laporan'] ?? item.tanggalLaporan,
+        Nomor_Polisi: item.Nomor_Polisi ?? item['No. Polisi'] ?? item.nomorPolisi,
+        Nama_Bengkel: item.Nama_Bengkel ?? item['Bengkel'] ?? item.namaBengkel,
+        Daftar_Kerusakan: item.Daftar_Kerusakan ?? item['Daftar Kerusakan'],
+        Status: item.Status ?? item.status,
+        tanggalPersetujuan: item.tanggalPersetujuan ?? item['Tanggal Persetujuan'],
+        tanggalMasukBengkel: item.tanggalMasukBengkel ?? item['Tanggal Masuk Bengkel'],
+        masaGaransi: item.masaGaransi ?? item['Masa Garansi']
+      };
+    });
+
     const importSchema = z.array(z.object({
-      Nomor_SPK: z.string().min(1).optional(),
-      nomorSPK: z.string().min(1).optional(),
-      Tanggal_Laporan: z.string().min(1).optional(),
-      tanggalLaporan: z.string().min(1).optional(),
-      Nomor_Polisi: z.string().min(1).optional(),
-      Nama_Bengkel: z.string().min(1).optional(),
-      Daftar_Kerusakan: z.string().min(1).optional(),
+      Nomor_SPK: z.string().trim().min(1).optional(),
+      nomorSPK: z.string().trim().min(1).optional(),
+      Tanggal_Laporan: z.string().trim().min(1).optional(),
+      tanggalLaporan: z.string().trim().min(1).optional(),
+      Nomor_Polisi: z.string().trim().min(1).optional(),
+      Nama_Bengkel: z.string().trim().min(1).optional(),
+      Daftar_Kerusakan: z.string().optional(),
       Rekomendasi: z.string().optional(),
       vehicleId: z.string().uuid().optional(),
       vendorId: z.string().uuid().optional()
@@ -898,32 +978,92 @@ router.post('/import', authorizeRoles('ADMIN'), async (req, res) => {
       .refine(data => data.Nomor_Polisi || data.vehicleId, { message: 'Nomor Polisi / Vehicle ID wajib diisi' })
       .refine(data => data.Nama_Bengkel || data.vendorId, { message: 'Nama Bengkel / Vendor ID wajib diisi' }));
 
-    importSchema.parse(rawDataArray);
+    importSchema.parse(normalizedInput);
+
+    // Kumpulkan nomor SPK yang sudah ada (termasuk yang di-soft-delete) agar TIDAK PERNAH menimpa data lama
+    const candidateNomorSpks = [...new Set(
+      normalizedInput.map((item) => String(item.Nomor_SPK || item.nomorSPK || '').trim()).filter(Boolean)
+    )];
+    const existingRows = candidateNomorSpks.length > 0
+      ? await SPK.findAll({
+          attributes: ['id', 'nomorSPK', 'nomorUrut', 'tahun'],
+          where: { nomorSPK: { [Op.in]: candidateNomorSpks } },
+          paranoid: false,
+          transaction
+        })
+      : [];
+
+    const existingNomorSet = new Set(
+      (Array.isArray(existingRows) ? existingRows : [])
+        .map((r) => String(r.nomorSPK || '').trim().toUpperCase())
+        .filter(Boolean)
+    );
+    const existingUrutYearSet = new Set(
+      (Array.isArray(existingRows) ? existingRows : [])
+        .filter((r) => r.nomorUrut && r.tahun)
+        .map((r) => `${r.tahun}:${r.nomorUrut}`)
+    );
 
     const processedDataArray = [];
     const skippedRows = [];
+    const duplicateRows = [];
+    const seenInBatch = new Set();
 
-    for (let i = 0; i < rawDataArray.length; i++) {
-      const item = rawDataArray[i];
+    for (let i = 0; i < normalizedInput.length; i++) {
+      const item = normalizedInput[i];
       const rowNumber = i + 1;
 
       try {
-        const nomorSPK = item.Nomor_SPK || item.nomorSPK;
-        const tanggalLaporan = item.Tanggal_Laporan || item.tanggalLaporan;
+        const nomorSPK = String(item.Nomor_SPK || item.nomorSPK || '').trim();
+        const tanggalLaporan = String(item.Tanggal_Laporan || item.tanggalLaporan || '').trim();
 
         if (!nomorSPK) throw new Error('Nomor SPK wajib diisi.');
         if (!tanggalLaporan) throw new Error('Tanggal Laporan wajib diisi.');
 
+        const parsedParts = parseNomorSpkParts({
+          nomorSPK,
+          nomorUrut: item.nomorUrut,
+          tahun: item.tahun,
+          tanggalLaporan
+        });
+        const normalizedNomorKey = nomorSPK.toUpperCase();
+        const urutYearKey = parsedParts.nomorUrut && parsedParts.tahun
+          ? `${parsedParts.tahun}:${parsedParts.nomorUrut}`
+          : null;
+
+        if (existingNomorSet.has(normalizedNomorKey) || (urutYearKey && existingUrutYearSet.has(urutYearKey))) {
+          duplicateRows.push(`Baris ${rowNumber} (${nomorSPK}): sudah ada di database — dilewati agar data lama tidak tertimpa.`);
+          continue;
+        }
+        if (seenInBatch.has(normalizedNomorKey) || (urutYearKey && seenInBatch.has(urutYearKey))) {
+          duplicateRows.push(`Baris ${rowNumber} (${nomorSPK}): duplikat di dalam file impor — dilewati.`);
+          continue;
+        }
+
         let vehicleId = item.vehicleId;
         if (item.Nomor_Polisi) {
-          const vehicle = await Vehicle.findOne({ where: { nomor_polisi: item.Nomor_Polisi } });
+          const rawPlate = String(item.Nomor_Polisi).trim().replace(/\s+/g, ' ').toUpperCase();
+          let vehicle = await Vehicle.findOne({ where: { nomor_polisi: rawPlate } });
+          if (!vehicle) {
+            const compactPlate = rawPlate.replace(/\s+/g, '');
+            try {
+              vehicle = await Vehicle.findOne({
+                where: sequelize.where(
+                  sequelize.fn('REPLACE', sequelize.fn('UPPER', sequelize.col('nomor_polisi')), ' ', ''),
+                  compactPlate
+                )
+              });
+            } catch {
+              // ignore dialect/mock fallback
+            }
+          }
           if (!vehicle) throw new Error(`Nomor Polisi '${item.Nomor_Polisi}' tidak terdaftar.`);
           vehicleId = vehicle.id;
         }
 
         let vendorId = item.vendorId;
         if (item.Nama_Bengkel) {
-          const vendor = await VendorMaster.findOne({ where: { nama_bengkel: item.Nama_Bengkel } });
+          const vendor = await VendorMaster.findOne({ where: { nama_bengkel: String(item.Nama_Bengkel).trim() } });
           if (!vendor) throw new Error(`Nama Bengkel '${item.Nama_Bengkel}' tidak terdaftar.`);
           vendorId = vendor.id;
         }
@@ -937,7 +1077,7 @@ router.post('/import', authorizeRoles('ADMIN'), async (req, res) => {
 
         if (item.Daftar_Kerusakan && typeof item.Daftar_Kerusakan === 'string') {
           const kerusakanArrayStr = item.Daftar_Kerusakan
-            .split(/[\n,]+/)
+            .split(/[\n,;]+/)
             .map(k => k.trim().replace(/^[0-9]+\.\s*/, ''))
             .filter(Boolean);
 
@@ -950,12 +1090,13 @@ router.post('/import', authorizeRoles('ADMIN'), async (req, res) => {
           }));
         }
 
-        const parsedParts = parseNomorSpkParts({
-          nomorSPK,
-          nomorUrut: item.nomorUrut,
-          tahun: item.tahun,
-          tanggalLaporan
-        });
+        const rawStatus = String(item.Status || '').trim().toUpperCase();
+        const safeStatus = ['SPK_TERBIT', 'DALAM_PERBAIKAN', 'SELESAI', 'ARSIP'].includes(rawStatus)
+          ? rawStatus
+          : 'SPK_TERBIT';
+
+        seenInBatch.add(normalizedNomorKey);
+        if (urutYearKey) seenInBatch.add(urutYearKey);
 
         processedDataArray.push({
           ...item,
@@ -965,7 +1106,7 @@ router.post('/import', authorizeRoles('ADMIN'), async (req, res) => {
           tanggalLaporan,
           vehicleId,
           vendorId,
-          status: 'SPK_TERBIT',
+          status: safeStatus,
           created_by: req.user.id,
           updated_by: req.user.id,
           daftarKerusakan,
@@ -978,29 +1119,22 @@ router.post('/import', authorizeRoles('ADMIN'), async (req, res) => {
     }
 
     if (processedDataArray.length === 0) {
-      throw new Error(`Semua baris gagal divalidasi. Tidak ada data yang diimpor.\n\nDetail:\n${skippedRows.slice(0, 5).join('\n')}${skippedRows.length > 5 ? '\n...' : ''}`);
+      if (duplicateRows.length > 0 && skippedRows.length === 0) {
+        await transaction.rollback();
+        return res.status(200).json({
+          message: `Tidak ada data baru yang diimpor. ${duplicateRows.length} baris dilewati karena Nomor SPK sudah ada di database (data lama tetap aman).`,
+          importedCount: 0,
+          duplicateCount: duplicateRows.length,
+          duplicates: duplicateRows,
+          skipped: []
+        });
+      }
+      throw new Error(`Semua baris gagal divalidasi. Tidak ada data yang diimpor.\n\nDetail:\n${[...skippedRows, ...duplicateRows].slice(0, 5).join('\n')}${skippedRows.length + duplicateRows.length > 5 ? '\n...' : ''}`);
     }
 
+    // Mode aman: ignoreDuplicates (tanpa updateOnDuplicate) agar data SPK lama tidak pernah tertimpa
     await SPK.bulkCreate(processedDataArray, {
-      updateOnDuplicate: [
-        'nomorUrut',
-        'tahun',
-        'tanggalLaporan',
-        'daftarKerusakan',
-        'tabelPengecekan',
-        'tanggalPengecekan',
-        'tanggalPersetujuan',
-        'tabelPekerjaan',
-        'masaGaransi',
-        'tanggalMasukBengkel',
-        'penerimaType',
-        'pelaporType',
-        'tabelPekerjaanType',
-        'vehicleId',
-        'vendorId',
-        'updated_by',
-        'updatedAt'
-      ],
+      ignoreDuplicates: true,
       transaction
     });
 
@@ -1009,7 +1143,11 @@ router.post('/import', authorizeRoles('ADMIN'), async (req, res) => {
       aksi: 'IMPORT_SPK',
       entitas: 'SPK',
       entitasId: 'BULK',
-      detailPerubahan: { imported_count: processedDataArray.length, skipped_count: skippedRows.length },
+      detailPerubahan: {
+        imported_count: processedDataArray.length,
+        duplicate_skipped_count: duplicateRows.length,
+        skipped_count: skippedRows.length
+      },
       ipAddress: getClientIp(req),
       transaction
     });
@@ -1022,12 +1160,22 @@ router.post('/import', authorizeRoles('ADMIN'), async (req, res) => {
       actorRole: req.user.role
     });
 
-    let finalMessage = `Berhasil mengimpor ${processedDataArray.length} data.`;
-    if (skippedRows.length > 0) {
-      finalMessage += ` Terdapat ${skippedRows.length} baris gagal diabaikan (karena Nomor Polisi / Bengkel tidak terdaftar).`;
+    const notes = [];
+    if (duplicateRows.length > 0) {
+      notes.push(`${duplicateRows.length} duplikat dilewati (data lama tetap utuh)`);
     }
+    if (skippedRows.length > 0) {
+      notes.push(`${skippedRows.length} baris gagal validasi diabaikan`);
+    }
+    const finalMessage = `Berhasil mengimpor ${processedDataArray.length} data SPK baru.${notes.length > 0 ? ` (${notes.join('; ')}).` : ''}`;
 
-    res.status(200).json({ message: finalMessage, skipped: skippedRows });
+    res.status(200).json({
+      message: finalMessage,
+      importedCount: processedDataArray.length,
+      duplicateCount: duplicateRows.length,
+      duplicates: duplicateRows,
+      skipped: skippedRows
+    });
   } catch (error) {
     if (transaction) await transaction.rollback();
     if (error instanceof z.ZodError) {
@@ -1620,18 +1768,11 @@ router.delete('/:id', authorizeRoles('ADMIN', 'CLIENT'), async (req, res) => {
   }
 });
 
-// ROUTE DARURAT: Membersihkan SPK yang di-soft-delete (Eksklusif ADMIN)
-router.get('/force-cleanup/now', authorizeRoles('ADMIN'), async (req, res) => {
-  try {
-    const count = await SPK.destroy({
-      where: { deletedAt: { [Op.ne]: null } },
-      force: true,
-      paranoid: false
-    });
-    res.json({ message: `Berhasil membersihkan ${count} SPK yang menyangkut di database!` });
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
+// Endpoint hard-delete via GET dinonaktifkan demi keamanan data Riwayat SPK (gunakan fitur Pulihkan / Soft Delete)
+router.get('/force-cleanup/now', authorizeRoles('ADMIN'), (req, res) => {
+  return res.status(405).json({
+    error: 'Penghapusan permanen via GET dinonaktifkan untuk melindungi data Riwayat SPK. Gunakan fitur SPK Terhapus untuk memulihkan data.'
+  });
 });
 
 module.exports = router;
