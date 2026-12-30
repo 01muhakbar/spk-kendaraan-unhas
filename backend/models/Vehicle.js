@@ -23,6 +23,27 @@ const Vehicle = sequelize.define('Vehicle', {
     type: DataTypes.STRING,
     allowNull: true
   },
+  unit_kerja: {
+    type: DataTypes.STRING(120),
+    allowNull: true
+  },
+  kode_aset: {
+    type: DataTypes.STRING(60),
+    allowNull: true
+  },
+  tahun_pembuatan: {
+    type: DataTypes.INTEGER,
+    allowNull: true
+  },
+  jenis_bbm: {
+    type: DataTypes.ENUM('BENSIN', 'SOLAR', 'HYBRID', 'LISTRIK_EV'),
+    allowNull: true
+  },
+  status_operasional: {
+    type: DataTypes.ENUM('AKTIF', 'RUSAK_BERAT', 'USUL_PENGHAPUSAN', 'NONAKTIF'),
+    allowNull: false,
+    defaultValue: 'AKTIF'
+  },
   model: {
     type: DataTypes.STRING,
     allowNull: true

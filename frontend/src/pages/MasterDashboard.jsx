@@ -18,6 +18,17 @@ import Pagination from '../components/Pagination';
 import { ROWS_PER_PAGE, paginateItems } from '../utils/pagination';
 import { sortSpks } from '../utils/spkSort';
 import { formatSpkStatus } from '../constants/spkStatuses';
+import {
+  STNK_JENIS_KENDARAAN_OPTIONS,
+  STNK_MODEL_KENDARAAN_OPTIONS,
+  UNHAS_UNIT_KERJA_OPTIONS,
+  JENIS_BBM_OPTIONS,
+  STATUS_OPERASIONAL_OPTIONS,
+  STATUS_OPERASIONAL_META,
+  formatJenisBbm,
+  formatStatusOperasional,
+  getVehicleAgeLabel
+} from '../constants/vehicleStandards';
 import JSZip from 'jszip';
 
 const API_BASE = import.meta.env.VITE_API_BASE || (import.meta.env.PROD ? '' : 'http://localhost:5000');
@@ -153,11 +164,15 @@ const MasterDashboard = ({ onSettingsSaved }) => {
   const [searchKeyword, setSearchKeyword] = useState('');
   const [vehicleSearchQuery, setVehicleSearchQuery] = useState('');
   const [vehicleStatusFilter, setVehicleStatusFilter] = useState('');
+  const [vehicleUnitFilter, setVehicleUnitFilter] = useState('');
+  const [vehicleOperationalFilter, setVehicleOperationalFilter] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
   const [spkSortMode, setSpkSortMode] = useState('nomor_desc');
   const [vehicleLiveConnected, setVehicleLiveConnected] = useState(false);
   const [savingVehicle, setSavingVehicle] = useState(false);
+  const [customUnitKerjaMode, setCustomUnitKerjaMode] = useState(false);
   const vehicleSaveLock = useRef(false);
+  const vehicleModalRef = useRef(null);
   const [signatorySearchQuery, setSignatorySearchQuery] = useState('');
   const [signatoryRoleFilter, setSignatoryRoleFilter] = useState('');
   const [signatoryLiveConnected, setSignatoryLiveConnected] = useState(false);
@@ -289,13 +304,20 @@ const MasterDashboard = ({ onSettingsSaved }) => {
     nomor_polisi: '',
     merek_type: '',
     jenis_kendaraan: '',
+    unit_kerja: '',
+    kode_aset: '',
+    tahun_pembuatan: '',
+    jenis_bbm: '',
+    status_operasional: 'AKTIF',
     nama_sopir: '',
     model: '',
     warna: '',
     isi_silinder: '',
     jumlah_roda: 4,
     no_rangka: '',
-    no_mesin: ''
+    no_mesin: '',
+    tgl_jatuh_tempo_pajak: '',
+    tgl_jatuh_tempo_stnk: ''
   };
   const [vehicleForm, setVehicleForm] = useState(initialVehicleForm);
   const [signatoryForm, setSignatoryForm] = useState({ nama_lengkap: '', nip_nik: '', jabatan: '', kategori_peran: 'TEKNISI' });
@@ -484,6 +506,16 @@ const MasterDashboard = ({ onSettingsSaved }) => {
       dialog.close();
     }
   }, [showVendorModal]);
+
+  useEffect(() => {
+    const dialog = vehicleModalRef.current;
+    if (!dialog) return;
+    if (showVehicleModal) {
+      if (!dialog.open) dialog.showModal();
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [showVehicleModal]);
 
   useEffect(() => {
     const dialog = vendorDeleteDialogRef.current;
@@ -733,22 +765,32 @@ const MasterDashboard = ({ onSettingsSaved }) => {
     setEditData(data);
     if (type === 'vehicle') {
       if (data) {
+        const existingUnit = data.unit_kerja || '';
+        setCustomUnitKerjaMode(Boolean(existingUnit && !UNHAS_UNIT_KERJA_OPTIONS.includes(existingUnit)));
         setVehicleForm({
           nomor_polisi: data.nomor_polisi || '',
           merek_type: data.merek_type || '',
           jenis_kendaraan: data.jenis_kendaraan || '',
+          unit_kerja: existingUnit,
+          kode_aset: data.kode_aset || '',
+          tahun_pembuatan: data.tahun_pembuatan !== undefined && data.tahun_pembuatan !== null ? String(data.tahun_pembuatan) : '',
+          jenis_bbm: data.jenis_bbm || '',
+          status_operasional: data.status_operasional || 'AKTIF',
           nama_sopir: data.nama_sopir || '',
           model: data.model || '',
           warna: data.warna || '',
-          isi_silinder: data.isi_silinder !== undefined && data.isi_silinder !== null ? data.isi_silinder : '',
+          isi_silinder: data.isi_silinder !== undefined && data.isi_silinder !== null ? String(data.isi_silinder) : '',
           jumlah_roda: data.jumlah_roda !== undefined && data.jumlah_roda !== null
             ? data.jumlah_roda
             : (data.jenis_kendaraan && data.jenis_kendaraan.toLowerCase().includes('motor') ? 2 :
                (data.jenis_kendaraan && (data.jenis_kendaraan.toLowerCase().includes('bus') || data.jenis_kendaraan.toLowerCase().includes('truk'))) ? 6 : 4),
           no_rangka: data.no_rangka || '',
-          no_mesin: data.no_mesin || ''
+          no_mesin: data.no_mesin || '',
+          tgl_jatuh_tempo_pajak: data.tgl_jatuh_tempo_pajak ? String(data.tgl_jatuh_tempo_pajak).slice(0, 10) : '',
+          tgl_jatuh_tempo_stnk: data.tgl_jatuh_tempo_stnk ? String(data.tgl_jatuh_tempo_stnk).slice(0, 10) : ''
         });
       } else {
+        setCustomUnitKerjaMode(false);
         setVehicleForm(initialVehicleForm);
       }
       setShowVehicleModal(true);
@@ -801,20 +843,29 @@ const MasterDashboard = ({ onSettingsSaved }) => {
     try {
       const normalizedPlate = (vehicleForm.nomor_polisi || '').trim().replace(/\s+/g, ' ').toUpperCase();
       const rawCc = vehicleForm.isi_silinder !== undefined && vehicleForm.isi_silinder !== null
-        ? String(vehicleForm.isi_silinder).trim()
+        ? String(vehicleForm.isi_silinder).replace(/\D/g, '')
+        : '';
+      const rawYear = vehicleForm.tahun_pembuatan !== undefined && vehicleForm.tahun_pembuatan !== null
+        ? String(vehicleForm.tahun_pembuatan).replace(/\D/g, '')
         : '';
       const payload = {
-        ...vehicleForm,
         nomor_polisi: normalizedPlate,
         merek_type: (vehicleForm.merek_type || '').trim(),
         jenis_kendaraan: (vehicleForm.jenis_kendaraan || '').trim(),
+        unit_kerja: vehicleForm.unit_kerja?.trim() || null,
+        kode_aset: vehicleForm.kode_aset?.trim() ? vehicleForm.kode_aset.trim().replace(/\s+/g, ' ').toUpperCase() : null,
+        tahun_pembuatan: rawYear !== '' ? parseInt(rawYear, 10) : null,
+        jenis_bbm: vehicleForm.jenis_bbm || null,
+        status_operasional: vehicleForm.status_operasional || 'AKTIF',
         nama_sopir: vehicleForm.nama_sopir?.trim() || null,
         model: vehicleForm.model?.trim() || null,
         warna: vehicleForm.warna?.trim() || null,
         isi_silinder: rawCc !== '' ? parseInt(rawCc, 10) : null,
         jumlah_roda: vehicleForm.jumlah_roda ? parseInt(vehicleForm.jumlah_roda, 10) : 4,
         no_rangka: vehicleForm.no_rangka?.trim() ? vehicleForm.no_rangka.trim().toUpperCase() : null,
-        no_mesin: vehicleForm.no_mesin?.trim() ? vehicleForm.no_mesin.trim().toUpperCase() : null
+        no_mesin: vehicleForm.no_mesin?.trim() ? vehicleForm.no_mesin.trim().toUpperCase() : null,
+        tgl_jatuh_tempo_pajak: vehicleForm.tgl_jatuh_tempo_pajak?.trim() || null,
+        tgl_jatuh_tempo_stnk: vehicleForm.tgl_jatuh_tempo_stnk?.trim() || null
       };
 
       const response = editData
@@ -1142,8 +1193,13 @@ const MasterDashboard = ({ onSettingsSaved }) => {
       Nomor_Polisi: v.nomor_polisi || '',
       Merek_Type: v.merek_type || '',
       Jenis_Kendaraan: v.jenis_kendaraan || '',
-      Pengguna_Sopir: v.nama_sopir || '',
       Model: v.model || '',
+      Tahun_Pembuatan: v.tahun_pembuatan != null ? v.tahun_pembuatan : '',
+      Jenis_BBM: v.jenis_bbm || '',
+      Kode_Aset: v.kode_aset || '',
+      Unit_Kerja: v.unit_kerja || '',
+      Pengguna_Sopir: v.nama_sopir || '',
+      Status_Operasional: v.status_operasional || 'AKTIF',
       Warna: v.warna || '',
       Isi_Silinder: v.isi_silinder != null ? v.isi_silinder : '',
       Jumlah_Roda: v.jumlah_roda || 4,
@@ -1153,7 +1209,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
       Tgl_Jatuh_Tempo_Pajak: v.tgl_jatuh_tempo_pajak || '',
       Tgl_Jatuh_Tempo_STNK: v.tgl_jatuh_tempo_stnk || ''
     }));
-    const csvString = Papa.unparse(exportData);
+    const csvString = '\uFEFF' + Papa.unparse(exportData);
     const blob = new Blob([csvString], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -1206,16 +1262,23 @@ const MasterDashboard = ({ onSettingsSaved }) => {
     const templateData = [{
       Nomor_Polisi: "DD 1234 XX",
       Merek_Type: "Toyota Innova Reborn",
-      Jenis_Kendaraan: "Minibus",
-      Pengguna_Sopir: "Budi Santoso",
+      Jenis_Kendaraan: "Mobil Penumpang",
       Model: "Minibus",
+      Tahun_Pembuatan: 2022,
+      Jenis_BBM: "BENSIN",
+      Kode_Aset: "BMN-UH-2022-001",
+      Unit_Kerja: "Rektorat / Pimpinan",
+      Pengguna_Sopir: "Budi Santoso",
+      Status_Operasional: "AKTIF",
       Warna: "Hitam Metalik",
       Isi_Silinder: 1998,
       Jumlah_Roda: 4,
       No_Rangka: "MHKW123456789",
-      No_Mesin: "1TR1234567"
+      No_Mesin: "1TR1234567",
+      Tgl_Jatuh_Tempo_Pajak: "2027-06-15",
+      Tgl_Jatuh_Tempo_STNK: "2030-06-15"
     }];
-    const csvString = Papa.unparse(templateData);
+    const csvString = '\uFEFF' + Papa.unparse(templateData);
     const blob = new Blob([csvString], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -2481,10 +2544,15 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                   else if (st === 'WARNING') acc.WARNING += 1;
                   else if (st === 'EXPIRED') acc.EXPIRED += 1;
                   if (isStnkIncomplete(v)) acc.INCOMPLETE_STNK += 1;
+                  if (v.status_operasional && v.status_operasional !== 'AKTIF') acc.NON_OP += 1;
                   return acc;
                 },
-                { AKTIF: 0, WARNING: 0, EXPIRED: 0, INCOMPLETE_STNK: 0 }
+                { AKTIF: 0, WARNING: 0, EXPIRED: 0, INCOMPLETE_STNK: 0, NON_OP: 0 }
               );
+
+              const availableUnits = [...new Set(
+                vehicles.map((v) => (v.unit_kerja || '').trim()).filter(Boolean)
+              )].sort((a, b) => a.localeCompare(b, 'id'));
 
               const query = (vehicleSearchQuery || '').trim().toLowerCase();
               const filteredVehicles = vehicles.filter(v => {
@@ -2492,11 +2560,23 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                 if (['AKTIF', 'WARNING', 'EXPIRED'].includes(vehicleStatusFilter) && (v.status_legalitas || 'AKTIF') !== vehicleStatusFilter) {
                   return false;
                 }
+                if (vehicleUnitFilter && (v.unit_kerja || '') !== vehicleUnitFilter) return false;
+                if (vehicleOperationalFilter) {
+                  const opStatus = v.status_operasional || 'AKTIF';
+                  if (vehicleOperationalFilter === 'NON_AKTIF_ALL') {
+                    if (opStatus === 'AKTIF') return false;
+                  } else if (opStatus !== vehicleOperationalFilter) {
+                    return false;
+                  }
+                }
                 if (!query) return true;
                 return (
                   (v.nomor_polisi || '').toLowerCase().includes(query) ||
                   (v.merek_type || '').toLowerCase().includes(query) ||
                   (v.jenis_kendaraan || '').toLowerCase().includes(query) ||
+                  (v.unit_kerja || '').toLowerCase().includes(query) ||
+                  (v.kode_aset || '').toLowerCase().includes(query) ||
+                  (v.tahun_pembuatan != null && String(v.tahun_pembuatan).includes(query)) ||
                   (v.nama_sopir || '').toLowerCase().includes(query) ||
                   (v.model || '').toLowerCase().includes(query) ||
                   (v.warna || '').toLowerCase().includes(query) ||
@@ -2506,7 +2586,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
               });
 
               const { items: currentVehicles, currentPage: safeVehiclePage } = paginateItems(filteredVehicles, vehiclePage, ROWS_PER_PAGE);
-              const hasVehicleFilter = Boolean(vehicleSearchQuery || vehicleStatusFilter);
+              const hasVehicleFilter = Boolean(vehicleSearchQuery || vehicleStatusFilter || vehicleUnitFilter || vehicleOperationalFilter);
 
               return (
               <div>
@@ -2623,38 +2703,88 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                     >
                       STNK Belum Lengkap ({vehicleStats.INCOMPLETE_STNK})
                     </button>
-                  </div>
-
-                  {/* Baris 3: Kolom Pencarian Lega (Tidak Terpotong) */}
-                  <div className="relative w-full sm:max-w-md">
-                    <input
-                      type="text"
-                      aria-label="Cari kendaraan dinas"
-                      placeholder="Cari No. Polisi, Merek, Sopir, Rangka/Mesin..."
-                      className="border border-gray-300 rounded-lg pl-9 pr-8 py-2 text-sm w-full focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
-                      value={vehicleSearchQuery}
-                      onChange={(e) => {
-                        setVehicleSearchQuery(e.target.value);
-                        setVehiclePage(1);
-                      }}
-                    />
-                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm pointer-events-none">
-                      🔍
-                    </span>
-                    {vehicleSearchQuery && (
+                    {vehicleStats.NON_OP > 0 && (
                       <button
                         type="button"
                         onClick={() => {
-                          setVehicleSearchQuery('');
+                          setVehicleOperationalFilter(vehicleOperationalFilter === 'NON_AKTIF_ALL' ? '' : 'NON_AKTIF_ALL');
                           setVehiclePage(1);
                         }}
-                        className="cursor-pointer absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-0.5 rounded-full hover:bg-gray-100 transition-colors"
-                        title="Hapus pencarian"
-                        aria-label="Hapus pencarian"
+                        className={`cursor-pointer px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors ${
+                          vehicleOperationalFilter === 'NON_AKTIF_ALL'
+                            ? 'bg-purple-700 text-white border-purple-700 shadow-2xs'
+                            : 'bg-purple-50 hover:bg-purple-100 text-purple-800 border-purple-200'
+                        }`}
                       >
-                        ✕
+                        Non-Operasional ({vehicleStats.NON_OP})
                       </button>
                     )}
+                  </div>
+
+                  {/* Baris 3: Kolom Pencarian + Filter Unit Kerja & Status Operasional */}
+                  <div className="grid grid-cols-1 sm:flex sm:flex-wrap gap-2 items-center">
+                    <div className="relative flex-1 min-w-[220px]">
+                      <input
+                        type="text"
+                        aria-label="Cari kendaraan dinas"
+                        placeholder="Cari No. Polisi, Merek, Unit Kerja, Kode Aset, Sopir, Rangka..."
+                        className="border border-gray-300 rounded-lg pl-9 pr-8 py-2 text-sm w-full focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+                        value={vehicleSearchQuery}
+                        onChange={(e) => {
+                          setVehicleSearchQuery(e.target.value);
+                          setVehiclePage(1);
+                        }}
+                      />
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm pointer-events-none">
+                        🔍
+                      </span>
+                      {vehicleSearchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setVehicleSearchQuery('');
+                            setVehiclePage(1);
+                          }}
+                          className="cursor-pointer absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-0.5 rounded-full hover:bg-gray-100 transition-colors"
+                          title="Hapus pencarian"
+                          aria-label="Hapus pencarian"
+                        >
+                          ✕
+                        </button>
+                      )}
+                    </div>
+
+                    {availableUnits.length > 0 && (
+                      <select
+                        aria-label="Filter Unit Kerja"
+                        value={vehicleUnitFilter}
+                        onChange={(e) => {
+                          setVehicleUnitFilter(e.target.value);
+                          setVehiclePage(1);
+                        }}
+                        className="cursor-pointer border border-gray-300 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 sm:max-w-[220px]"
+                      >
+                        <option value="">Semua Unit Kerja</option>
+                        {availableUnits.map((unit) => (
+                          <option key={unit} value={unit}>{unit}</option>
+                        ))}
+                      </select>
+                    )}
+
+                    <select
+                      aria-label="Filter Status Operasional"
+                      value={vehicleOperationalFilter}
+                      onChange={(e) => {
+                        setVehicleOperationalFilter(e.target.value);
+                        setVehiclePage(1);
+                      }}
+                      className="cursor-pointer border border-gray-300 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 sm:w-48"
+                    >
+                      <option value="">Semua Operasional</option>
+                      {STATUS_OPERASIONAL_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      ))}
+                    </select>
                   </div>
                 </div>
 
@@ -2673,6 +2803,8 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                             onClick={() => {
                               setVehicleSearchQuery('');
                               setVehicleStatusFilter('');
+                              setVehicleUnitFilter('');
+                              setVehicleOperationalFilter('');
                               setVehiclePage(1);
                             }}
                             className="cursor-pointer mt-2 text-xs font-semibold text-blue-600 hover:text-blue-800 underline"
@@ -2685,12 +2817,24 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                       )}
                     </div>
                   ) : (
-                    currentVehicles.map(v => (
+                    currentVehicles.map(v => {
+                      const opStatus = v.status_operasional || 'AKTIF';
+                      const opMeta = STATUS_OPERASIONAL_META[opStatus] || STATUS_OPERASIONAL_META.AKTIF;
+                      return (
                       <div key={v.id} className="bg-white border border-gray-200 rounded-xl p-3.5 shadow-2xs space-y-2.5">
                         <div className="flex items-start justify-between gap-2 pb-2 border-b border-gray-100">
                           <div>
-                            <div className="font-bold text-base text-gray-900 uppercase">{v.nomor_polisi}</div>
-                            <div className="text-xs text-gray-700">{v.merek_type || '-'}</div>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-bold text-base text-gray-900 uppercase">{v.nomor_polisi}</span>
+                              {opStatus !== 'AKTIF' && (
+                                <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${opMeta.badge}`}>
+                                  {opMeta.label}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs text-gray-700">
+                              {v.merek_type || '-'}{v.tahun_pembuatan ? ` (${v.tahun_pembuatan})` : ''}
+                            </div>
                           </div>
                           <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0 ${
                             v.status_legalitas === 'AKTIF' ? 'bg-green-100 text-green-700' :
@@ -2702,12 +2846,15 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                         </div>
                         <div className="grid grid-cols-2 gap-2 text-xs">
                           <div>
-                            <span className="text-gray-500 block text-[11px]">Jenis Kendaraan</span>
-                            <span className="font-medium text-gray-800">{v.jenis_kendaraan || '-'}</span>
+                            <span className="text-gray-500 block text-[11px]">Jenis / Model</span>
+                            <span className="font-medium text-gray-800">{v.jenis_kendaraan || '-'}{v.model ? ` • ${v.model}` : ''}</span>
                           </div>
                           <div>
-                            <span className="text-gray-500 block text-[11px]">Pengguna / Sopir</span>
-                            <span className="font-medium text-gray-800">{v.nama_sopir || <span className="text-gray-400">-</span>}</span>
+                            <span className="text-gray-500 block text-[11px]">Unit Kerja &amp; Sopir</span>
+                            <span className="font-medium text-gray-800">{v.unit_kerja || v.nama_sopir || <span className="text-gray-400">-</span>}</span>
+                            {v.unit_kerja && v.nama_sopir && (
+                              <span className="block text-[11px] text-gray-500">{v.nama_sopir}</span>
+                            )}
                           </div>
                         </div>
                         <div className="flex flex-wrap gap-1.5 pt-2 border-t border-gray-100">
@@ -2716,7 +2863,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                             onClick={() => { setDrawerNotice(''); setSelectedVehicleDetail(v); setShowDetailDrawer(true); }}
                             className="cursor-pointer flex-1 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1"
                           >
-                            <IconEye /> Detail STNK
+                            <IconEye /> Detail Aset &amp; STNK
                           </button>
                           <button
                             type="button"
@@ -2734,7 +2881,8 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                           </button>
                         </div>
                       </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
 
@@ -2744,10 +2892,10 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                     <thead className="bg-gray-50 border-b text-gray-700">
                       <tr>
                         <th className="p-3 whitespace-nowrap">No. Polisi</th>
-                        <th className="p-3 whitespace-nowrap">Merek / Type</th>
-                        <th className="p-3 whitespace-nowrap hidden md:table-cell">Jenis Kendaraan</th>
-                        <th className="p-3 whitespace-nowrap">Pengguna / Sopir</th>
-                        <th className="p-3 whitespace-nowrap">Status Legalitas</th>
+                        <th className="p-3 whitespace-nowrap">Merek / Tahun</th>
+                        <th className="p-3 whitespace-nowrap hidden md:table-cell">Jenis / Model</th>
+                        <th className="p-3 whitespace-nowrap">Unit Kerja &amp; Sopir</th>
+                        <th className="p-3 whitespace-nowrap">Status</th>
                         <th className="p-3 text-center whitespace-nowrap">Aksi</th>
                       </tr>
                     </thead>
@@ -2762,13 +2910,15 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                                   Tidak ada kendaraan yang sesuai dengan filter{vehicleSearchQuery ? ` "${vehicleSearchQuery}"` : ''}.
                                 </p>
                                 <p className="text-xs text-gray-400">
-                                  Coba periksa kata kunci Nomor Polisi, Merek, Sopir, No. Rangka, atau No. Mesin.
+                                  Coba periksa kata kunci Nomor Polisi, Merek, Unit Kerja, Kode Aset, Sopir, atau Rangka.
                                 </p>
                                 <button
                                   type="button"
                                   onClick={() => {
                                     setVehicleSearchQuery('');
                                     setVehicleStatusFilter('');
+                                    setVehicleUnitFilter('');
+                                    setVehicleOperationalFilter('');
                                     setVehiclePage(1);
                                   }}
                                   className="cursor-pointer mt-2 text-xs font-semibold text-blue-600 hover:text-blue-800 underline"
@@ -2782,20 +2932,52 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                           </td>
                         </tr>
                       ) : (
-                        currentVehicles.map(v => (
+                        currentVehicles.map(v => {
+                          const opStatus = v.status_operasional || 'AKTIF';
+                          const opMeta = STATUS_OPERASIONAL_META[opStatus] || STATUS_OPERASIONAL_META.AKTIF;
+                          return (
                           <tr key={v.id} className="border-b hover:bg-gray-50">
-                            <td className="p-3 font-bold uppercase text-gray-900 whitespace-nowrap">{v.nomor_polisi}</td>
-                            <td className="p-3 text-gray-800">{v.merek_type || '-'}</td>
-                            <td className="p-3 hidden md:table-cell text-gray-700">{v.jenis_kendaraan || '-'}</td>
-                            <td className="p-3 text-gray-700">{v.nama_sopir || <span className="text-gray-400">-</span>}</td>
+                            <td className="p-3 whitespace-nowrap">
+                              <div className="font-bold uppercase text-gray-900">{v.nomor_polisi}</div>
+                              {v.kode_aset && (
+                                <div className="text-[11px] font-mono text-gray-500">{v.kode_aset}</div>
+                              )}
+                            </td>
+                            <td className="p-3 text-gray-800">
+                              <div className="font-medium">{v.merek_type || '-'}</div>
+                              {(v.tahun_pembuatan || v.jenis_bbm) && (
+                                <div className="text-xs text-gray-500">
+                                  {v.tahun_pembuatan || ''}{v.tahun_pembuatan && v.jenis_bbm ? ' • ' : ''}{v.jenis_bbm ? formatJenisBbm(v.jenis_bbm) : ''}
+                                </div>
+                              )}
+                            </td>
+                            <td className="p-3 hidden md:table-cell text-gray-700">
+                              <div>{v.jenis_kendaraan || '-'}</div>
+                              {v.model && <div className="text-xs text-gray-500">{v.model}</div>}
+                            </td>
+                            <td className="p-3 text-gray-700">
+                              {v.unit_kerja && (
+                                <div className="font-medium text-gray-800 text-xs">{v.unit_kerja}</div>
+                              )}
+                              <div className={v.unit_kerja ? 'text-xs text-gray-500' : ''}>
+                                {v.nama_sopir || <span className="text-gray-400">-</span>}
+                              </div>
+                            </td>
                             <td className="p-3">
-                              <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold whitespace-nowrap ${
-                                v.status_legalitas === 'AKTIF' ? 'bg-green-100 text-green-700' :
-                                v.status_legalitas === 'WARNING' ? 'bg-yellow-100 text-yellow-700' :
-                                'bg-red-100 text-red-700'
-                              }`}>
-                                {v.status_legalitas === 'WARNING' ? 'Pajak < 30 Hari' : (v.status_legalitas || 'AKTIF')}
-                              </span>
+                              <div className="flex flex-col items-start gap-1">
+                                <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold whitespace-nowrap ${
+                                  v.status_legalitas === 'AKTIF' ? 'bg-green-100 text-green-700' :
+                                  v.status_legalitas === 'WARNING' ? 'bg-yellow-100 text-yellow-700' :
+                                  'bg-red-100 text-red-700'
+                                }`}>
+                                  {v.status_legalitas === 'WARNING' ? 'Pajak < 30 Hari' : (v.status_legalitas || 'AKTIF')}
+                                </span>
+                                {opStatus !== 'AKTIF' && (
+                                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border whitespace-nowrap ${opMeta.badge}`}>
+                                    {opMeta.label}
+                                  </span>
+                                )}
+                              </div>
                             </td>
                             <td className="p-3 text-center whitespace-nowrap">
                               <div className="inline-flex items-center justify-center gap-1">
@@ -2803,7 +2985,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                                   type="button"
                                   onClick={() => { setDrawerNotice(''); setSelectedVehicleDetail(v); setShowDetailDrawer(true); }}
                                   className="cursor-pointer p-1.5 rounded-md text-gray-600 hover:text-blue-700 hover:bg-blue-50 transition-colors"
-                                  title="Detail Legalitas & STNK"
+                                  title="Detail Aset, Legalitas & STNK"
                                   aria-label={`Detail STNK ${v.nomor_polisi}`}
                                 >
                                   <IconEye />
@@ -2829,7 +3011,8 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                               </div>
                             </td>
                           </tr>
-                        ))
+                          );
+                        })
                       )}
                     </tbody>
                   </table>
@@ -4263,23 +4446,46 @@ const MasterDashboard = ({ onSettingsSaved }) => {
         </div>
       )}
 
-      {/* Modal Vehicle (Redesain UI Form Tambah/Edit Kendaraan 2 Kolom Grid + Sticky Footer + Aksesibilitas) */}
-      {showVehicleModal && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center z-50 p-3 sm:p-4">
-          <div className="bg-white rounded-xl w-full max-w-4xl shadow-2xl max-h-[92vh] flex flex-col overflow-hidden">
+      {/* Modal Vehicle (Native Dialog + Standar Manajemen Aset PTN-BH & Legalitas STNK) */}
+      <dialog
+        ref={vehicleModalRef}
+        aria-labelledby="vehicle-modal-title"
+        onCancel={(e) => {
+          if (savingVehicle) {
+            e.preventDefault();
+            return;
+          }
+          setShowVehicleModal(false);
+          setErrorMsg('');
+        }}
+        className="m-auto p-0 rounded-xl w-[calc(100%-1.5rem)] max-w-4xl shadow-2xl border border-gray-200 bg-white max-h-[92vh] overflow-hidden backdrop:bg-black/50 backdrop:backdrop-blur-xs"
+      >
+        {showVehicleModal && (() => {
+          const hasLegacyJenis = Boolean(
+            vehicleForm.jenis_kendaraan &&
+            !STNK_JENIS_KENDARAAN_OPTIONS.includes(vehicleForm.jenis_kendaraan)
+          );
+          const hasLegacyModel = Boolean(
+            vehicleForm.model &&
+            !STNK_MODEL_KENDARAAN_OPTIONS.includes(vehicleForm.model)
+          );
+          const maxManufactureYear = new Date().getFullYear() + 1;
+          return (
+          <div className="flex flex-col max-h-[92vh]">
             <div className="flex justify-between items-center px-5 py-4 md:px-7 border-b bg-white shrink-0">
               <div>
-                <h3 className="text-lg md:text-xl font-bold text-gray-800">
-                  {editData ? 'Edit Kendaraan' : 'Tambah Kendaraan Baru'}
-                </h3>
+                <h1 id="vehicle-modal-title" className="text-lg md:text-xl font-bold text-gray-800">
+                  {editData ? 'Edit Data Kendaraan Dinas' : 'Tambah Kendaraan Baru'}
+                </h1>
                 <p className="text-xs text-gray-500 mt-0.5">
-                  Kelola data operasional dan legalitas STNK kendaraan dinas.
+                  Kelola atribut aset BMN, alokasi unit kerja, dan identitas legalitas STNK kendaraan dinas.
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setShowVehicleModal(false)}
-                className="cursor-pointer text-gray-400 hover:text-gray-700 p-1.5 rounded-lg hover:bg-gray-100 transition-colors"
+                disabled={savingVehicle}
+                onClick={() => { setShowVehicleModal(false); setErrorMsg(''); }}
+                className="cursor-pointer text-gray-400 hover:text-gray-700 p-1.5 rounded-lg hover:bg-gray-100 transition-colors disabled:opacity-50"
                 title="Tutup Modal"
                 aria-label="Tutup Modal Kendaraan"
               >
@@ -4292,11 +4498,11 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                 <ErrorAlert message={errorMsg} />
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                  {/* Kolom Kiri: Identitas Operasional */}
+                  {/* Kolom Kiri: Identitas Operasional & Aset BMN */}
                   <div className="space-y-3.5 md:border-r md:pr-6">
-                    <h4 className="font-semibold text-gray-700 border-b pb-2 flex items-center gap-2 text-sm">
-                      <span>🚗</span> Informasi Operasional
-                    </h4>
+                    <h2 className="font-semibold text-gray-700 border-b pb-2 flex items-center gap-2 text-sm">
+                      <span>🚗</span> Informasi Operasional &amp; Aset
+                    </h2>
                     <div>
                       <label htmlFor="veh-nopol" className="block text-xs font-semibold mb-1 text-gray-600">
                         Nomor Polisi <span className="text-red-500">*</span>
@@ -4304,15 +4510,16 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                       <input
                         id="veh-nopol"
                         type="text"
+                        autoFocus
                         required
                         maxLength={30}
                         disabled={savingVehicle}
-                        className={`${inputClass} mb-0 uppercase`}
+                        className={`${inputClass} mb-0 uppercase font-mono`}
                         value={vehicleForm.nomor_polisi}
-                        onChange={e => setVehicleForm({...vehicleForm, nomor_polisi: e.target.value.toUpperCase()})}
+                        onChange={e => setVehicleForm({ ...vehicleForm, nomor_polisi: e.target.value.toUpperCase() })}
                         placeholder="DD 1234 XX"
                       />
-                      <p className="text-[11px] text-gray-400 mt-1">Format plat resmi (contoh: DD 1234 XX)</p>
+                      <p className="text-[11px] text-gray-400 mt-1">Auto-uppercase &amp; anti-duplikat lintas spasi (contoh: DD 1234 XX)</p>
                     </div>
 
                     <div>
@@ -4327,65 +4534,191 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                         disabled={savingVehicle}
                         className={`${inputClass} mb-0`}
                         value={vehicleForm.merek_type}
-                        onChange={e => setVehicleForm({...vehicleForm, merek_type: e.target.value})}
-                        placeholder="Toyota Innova Reborn"
+                        onChange={e => setVehicleForm({ ...vehicleForm, merek_type: e.target.value })}
+                        placeholder="Toyota Innova Reborn 2.0 G"
                       />
                     </div>
 
                     <div>
                       <label htmlFor="veh-jenis" className="block text-xs font-semibold mb-1 text-gray-600">
-                        Jenis Kendaraan <span className="text-red-500">*</span>
+                        Jenis Kendaraan (Nomenklatur STNK) <span className="text-red-500">*</span>
+                      </label>
+                      <select
+                        id="veh-jenis"
+                        required
+                        disabled={savingVehicle}
+                        className={`${inputClass} mb-0 bg-white`}
+                        value={vehicleForm.jenis_kendaraan}
+                        onChange={e => setVehicleForm({ ...vehicleForm, jenis_kendaraan: e.target.value })}
+                      >
+                        <option value="">-- Pilih Jenis Sesuai STNK --</option>
+                        {hasLegacyJenis && (
+                          <option value={vehicleForm.jenis_kendaraan}>
+                            {vehicleForm.jenis_kendaraan} (Data Lama — disarankan pilih standar STNK)
+                          </option>
+                        )}
+                        {STNK_JENIS_KENDARAAN_OPTIONS.map((opt) => (
+                          <option key={opt} value={opt}>{opt}</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      <div>
+                        <label htmlFor="veh-tahun" className="block text-xs font-semibold mb-1 text-gray-600">
+                          Tahun Pembuatan
+                        </label>
+                        <input
+                          id="veh-tahun"
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={4}
+                          disabled={savingVehicle}
+                          className={`${inputClass} mb-0 font-mono`}
+                          value={vehicleForm.tahun_pembuatan || ''}
+                          onChange={e => setVehicleForm({ ...vehicleForm, tahun_pembuatan: e.target.value.replace(/\D/g, '').slice(0, 4) })}
+                          placeholder={`1970–${maxManufactureYear}`}
+                        />
+                      </div>
+
+                      <div>
+                        <label htmlFor="veh-bbm" className="block text-xs font-semibold mb-1 text-gray-600">
+                          Jenis BBM
+                        </label>
+                        <select
+                          id="veh-bbm"
+                          disabled={savingVehicle}
+                          className={`${inputClass} mb-0 bg-white`}
+                          value={vehicleForm.jenis_bbm || ''}
+                          onChange={e => setVehicleForm({ ...vehicleForm, jenis_bbm: e.target.value })}
+                        >
+                          <option value="">-- Pilih BBM --</option>
+                          {JENIS_BBM_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>{opt.label}</option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label htmlFor="veh-kode-aset" className="block text-xs font-semibold mb-1 text-gray-600">
+                        Kode Aset / Inventaris BMN
                       </label>
                       <input
-                        id="veh-jenis"
+                        id="veh-kode-aset"
                         type="text"
-                        required
-                        maxLength={100}
+                        maxLength={60}
                         disabled={savingVehicle}
-                        className={`${inputClass} mb-0`}
-                        value={vehicleForm.jenis_kendaraan}
-                        onChange={e => setVehicleForm({...vehicleForm, jenis_kendaraan: e.target.value})}
-                        placeholder="Minibus / Sedan / SUV / Pick Up"
+                        className={`${inputClass} mb-0 uppercase font-mono`}
+                        value={vehicleForm.kode_aset || ''}
+                        onChange={e => setVehicleForm({ ...vehicleForm, kode_aset: e.target.value.toUpperCase() })}
+                        placeholder="Contoh: BMN-UH-2022-001 (Opsional)"
                       />
                     </div>
 
                     <div>
-                      <label htmlFor="veh-sopir" className="block text-xs font-semibold mb-1 text-gray-600">
-                        Pengguna / Nama Sopir
+                      <label htmlFor="veh-unit-kerja" className="block text-xs font-semibold mb-1 text-gray-600">
+                        Unit Kerja / Fakultas (Alokasi Aset)
                       </label>
-                      <input
-                        id="veh-sopir"
-                        type="text"
-                        maxLength={120}
+                      <select
+                        id="veh-unit-kerja"
                         disabled={savingVehicle}
-                        className={`${inputClass} mb-0`}
-                        value={vehicleForm.nama_sopir || ''}
-                        onChange={e => setVehicleForm({...vehicleForm, nama_sopir: e.target.value})}
-                        placeholder="Nama Lengkap Pengguna / Sopir Dinas"
-                      />
+                        className={`${inputClass} mb-0 bg-white`}
+                        value={customUnitKerjaMode ? '__CUSTOM__' : (vehicleForm.unit_kerja || '')}
+                        onChange={(e) => {
+                          if (e.target.value === '__CUSTOM__') {
+                            setCustomUnitKerjaMode(true);
+                            setVehicleForm({ ...vehicleForm, unit_kerja: '' });
+                          } else {
+                            setCustomUnitKerjaMode(false);
+                            setVehicleForm({ ...vehicleForm, unit_kerja: e.target.value });
+                          }
+                        }}
+                      >
+                        <option value="">-- Pilih Unit Kerja / Fakultas --</option>
+                        {UNHAS_UNIT_KERJA_OPTIONS.map((unit) => (
+                          <option key={unit} value={unit}>{unit}</option>
+                        ))}
+                        <option value="__CUSTOM__">+ Unit Kerja Lainnya (Ketik Manual)</option>
+                      </select>
+                      {customUnitKerjaMode && (
+                        <input
+                          type="text"
+                          maxLength={120}
+                          disabled={savingVehicle}
+                          aria-label="Nama Unit Kerja Manual"
+                          className={`${inputClass} mt-2 mb-0`}
+                          value={vehicleForm.unit_kerja || ''}
+                          onChange={e => setVehicleForm({ ...vehicleForm, unit_kerja: e.target.value })}
+                          placeholder="Ketik nama biro, direktorat, atau unit kerja..."
+                        />
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      <div>
+                        <label htmlFor="veh-sopir" className="block text-xs font-semibold mb-1 text-gray-600">
+                          Pengguna / Nama Sopir
+                        </label>
+                        <input
+                          id="veh-sopir"
+                          type="text"
+                          maxLength={120}
+                          disabled={savingVehicle}
+                          className={`${inputClass} mb-0`}
+                          value={vehicleForm.nama_sopir || ''}
+                          onChange={e => setVehicleForm({ ...vehicleForm, nama_sopir: e.target.value })}
+                          placeholder="Nama Pengguna / Sopir"
+                        />
+                      </div>
+
+                      <div>
+                        <label htmlFor="veh-status-op" className="block text-xs font-semibold mb-1 text-gray-600">
+                          Status Operasional <span className="text-red-500">*</span>
+                        </label>
+                        <select
+                          id="veh-status-op"
+                          required
+                          disabled={savingVehicle}
+                          className={`${inputClass} mb-0 bg-white`}
+                          value={vehicleForm.status_operasional || 'AKTIF'}
+                          onChange={e => setVehicleForm({ ...vehicleForm, status_operasional: e.target.value })}
+                        >
+                          {STATUS_OPERASIONAL_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>{opt.label}</option>
+                          ))}
+                        </select>
+                      </div>
                     </div>
                   </div>
 
-                  {/* Kolom Kanan: Identitas Sesuai STNK */}
+                  {/* Kolom Kanan: Identitas Sesuai STNK & Jatuh Tempo */}
                   <div className="space-y-3.5 md:pl-2">
-                    <h4 className="font-semibold text-gray-700 border-b pb-2 flex items-center gap-2 text-sm">
-                      <span>📄</span> Identitas Legal (STNK)
-                    </h4>
+                    <h2 className="font-semibold text-gray-700 border-b pb-2 flex items-center gap-2 text-sm">
+                      <span>📄</span> Identitas Legal &amp; Jatuh Tempo (STNK)
+                    </h2>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                       <div>
                         <label htmlFor="veh-model" className="block text-xs font-semibold mb-1 text-gray-600">
-                          Model
+                          Model (Bentuk Bodi STNK)
                         </label>
-                        <input
+                        <select
                           id="veh-model"
-                          type="text"
-                          maxLength={100}
                           disabled={savingVehicle}
-                          className={`${inputClass} mb-0`}
+                          className={`${inputClass} mb-0 bg-white`}
                           value={vehicleForm.model || ''}
-                          onChange={e => setVehicleForm({...vehicleForm, model: e.target.value})}
-                          placeholder="Misal: Minibus"
-                        />
+                          onChange={e => setVehicleForm({ ...vehicleForm, model: e.target.value })}
+                        >
+                          <option value="">-- Pilih Model --</option>
+                          {hasLegacyModel && (
+                            <option value={vehicleForm.model}>
+                              {vehicleForm.model} (Data Lama)
+                            </option>
+                          )}
+                          {STNK_MODEL_KENDARAAN_OPTIONS.map((opt) => (
+                            <option key={opt} value={opt}>{opt}</option>
+                          ))}
+                        </select>
                       </div>
 
                       <div>
@@ -4399,7 +4732,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                           disabled={savingVehicle}
                           className={`${inputClass} mb-0`}
                           value={vehicleForm.warna || ''}
-                          onChange={e => setVehicleForm({...vehicleForm, warna: e.target.value})}
+                          onChange={e => setVehicleForm({ ...vehicleForm, warna: e.target.value })}
                           placeholder="Misal: Hitam Metalik"
                         />
                       </div>
@@ -4408,16 +4741,17 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                       <div className="relative">
                         <label htmlFor="veh-cc" className="block text-xs font-semibold mb-1 text-gray-600">
-                          Isi Silinder
+                          Isi Silinder (Angka Murni)
                         </label>
                         <input
                           id="veh-cc"
-                          type="number"
-                          min="0"
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={6}
                           disabled={savingVehicle}
-                          className={`${inputClass} mb-0 pr-10`}
+                          className={`${inputClass} mb-0 pr-10 font-mono`}
                           value={vehicleForm.isi_silinder !== undefined && vehicleForm.isi_silinder !== null ? vehicleForm.isi_silinder : ''}
-                          onChange={e => setVehicleForm({...vehicleForm, isi_silinder: e.target.value})}
+                          onChange={e => setVehicleForm({ ...vehicleForm, isi_silinder: e.target.value.replace(/\D/g, '').slice(0, 6) })}
                           placeholder="1500"
                         />
                         <span className="absolute right-3 top-7 text-gray-500 text-sm font-medium pointer-events-none">cc</span>
@@ -4432,13 +4766,13 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                           disabled={savingVehicle}
                           className={`${inputClass} mb-0 bg-white`}
                           value={vehicleForm.jumlah_roda !== undefined && vehicleForm.jumlah_roda !== null ? vehicleForm.jumlah_roda : 4}
-                          onChange={e => setVehicleForm({...vehicleForm, jumlah_roda: parseInt(e.target.value, 10)})}
+                          onChange={e => setVehicleForm({ ...vehicleForm, jumlah_roda: parseInt(e.target.value, 10) })}
                         >
-                          <option value={4}>Roda 4 (Mobil / Minibus / Sedan / Pick Up)</option>
-                          <option value={2}>Roda 2 (Sepeda Motor)</option>
-                          <option value={6}>Roda 6 (Bus Kampus / Truk)</option>
-                          <option value={3}>Roda 3 (Motor Roda Tiga / Viar)</option>
-                          <option value={10}>Roda 10 (Truk Tronton / Alat Berat)</option>
+                          <option value={4}>Roda 4 — Mobil / Pick Up</option>
+                          <option value={2}>Roda 2 — Sepeda Motor</option>
+                          <option value={6}>Roda 6 — Bus / Truk</option>
+                          <option value={3}>Roda 3 — Motor Roda Tiga</option>
+                          <option value={10}>Roda 10 — Truk Tronton</option>
                         </select>
                       </div>
                     </div>
@@ -4454,7 +4788,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                         disabled={savingVehicle}
                         className={`${inputClass} mb-0 uppercase tracking-wide font-mono`}
                         value={vehicleForm.no_rangka || ''}
-                        onChange={e => setVehicleForm({...vehicleForm, no_rangka: e.target.value.toUpperCase()})}
+                        onChange={e => setVehicleForm({ ...vehicleForm, no_rangka: e.target.value.toUpperCase() })}
                         placeholder="MHKW1234..."
                       />
                     </div>
@@ -4470,9 +4804,46 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                         disabled={savingVehicle}
                         className={`${inputClass} mb-0 uppercase tracking-wide font-mono`}
                         value={vehicleForm.no_mesin || ''}
-                        onChange={e => setVehicleForm({...vehicleForm, no_mesin: e.target.value.toUpperCase()})}
+                        onChange={e => setVehicleForm({ ...vehicleForm, no_mesin: e.target.value.toUpperCase() })}
                         placeholder="1TR1234..."
                       />
+                    </div>
+
+                    <div className="pt-2 border-t border-gray-200 space-y-2.5">
+                      <p className="text-xs font-semibold text-gray-700">
+                        Jatuh Tempo Pajak &amp; STNK (Terhubung Otomatis ke Menu Legalitas)
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                        <div>
+                          <label htmlFor="veh-tgl-pajak" className="block text-xs font-semibold mb-1 text-gray-600">
+                            Jatuh Tempo Pajak (1 Tahunan)
+                          </label>
+                          <input
+                            id="veh-tgl-pajak"
+                            type="date"
+                            disabled={savingVehicle}
+                            className={`${inputClass} mb-0`}
+                            value={vehicleForm.tgl_jatuh_tempo_pajak || ''}
+                            onChange={e => setVehicleForm({ ...vehicleForm, tgl_jatuh_tempo_pajak: e.target.value })}
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="veh-tgl-stnk" className="block text-xs font-semibold mb-1 text-gray-600">
+                            Masa Berlaku STNK (5 Tahunan)
+                          </label>
+                          <input
+                            id="veh-tgl-stnk"
+                            type="date"
+                            disabled={savingVehicle}
+                            className={`${inputClass} mb-0`}
+                            value={vehicleForm.tgl_jatuh_tempo_stnk || ''}
+                            onChange={e => setVehicleForm({ ...vehicleForm, tgl_jatuh_tempo_stnk: e.target.value })}
+                          />
+                        </div>
+                      </div>
+                      <p className="text-[11px] text-gray-500">
+                        Status legalitas (Aktif / Peringatan H-30 / Expired) dihitung otomatis dari tanggal terdekat.
+                      </p>
                     </div>
                   </div>
                 </div>
@@ -4483,7 +4854,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                 <button
                   type="button"
                   disabled={savingVehicle}
-                  onClick={() => setShowVehicleModal(false)}
+                  onClick={() => { setShowVehicleModal(false); setErrorMsg(''); }}
                   className="cursor-pointer w-full sm:w-auto px-4 py-2 text-gray-700 bg-white hover:bg-gray-100 border border-gray-300 rounded-lg text-sm font-medium transition-colors"
                 >
                   Batal
@@ -4498,8 +4869,9 @@ const MasterDashboard = ({ onSettingsSaved }) => {
               </div>
             </form>
           </div>
-        </div>
-      )}
+          );
+        })()}
+      </dialog>
 
       {/* Modal Konfirmasi Hapus Kendaraan (Pengaman Ketik Nomor Polisi + Proteksi Relasi 409) */}
       {vehicleToDelete && (
@@ -4654,15 +5026,26 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                 </div>
               </div>
 
-              {/* Card Data Operasional */}
+              {/* Card Data Operasional & Aset BMN */}
               <div className="bg-white border rounded-xl p-4 shadow-xs">
-                <h4 className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-3 pb-2 border-b flex items-center gap-1.5">
-                  <span>📋</span> Data Operasional
-                </h4>
+                <div className="flex items-center justify-between gap-2 mb-3 pb-2 border-b">
+                  <h4 className="text-xs font-bold text-gray-500 uppercase tracking-wider flex items-center gap-1.5">
+                    <span>📋</span> Data Operasional &amp; Aset
+                  </h4>
+                  <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                    (STATUS_OPERASIONAL_META[selectedVehicleDetail.status_operasional || 'AKTIF'] || STATUS_OPERASIONAL_META.AKTIF).badge
+                  }`}>
+                    {formatStatusOperasional(selectedVehicleDetail.status_operasional)}
+                  </span>
+                </div>
                 <div className="space-y-2.5 text-sm">
                   <div className="flex justify-between gap-3">
                     <span className="text-gray-500 text-xs shrink-0">Nomor Polisi:</span>
                     <span className="font-bold text-gray-800 text-right">{selectedVehicleDetail.nomor_polisi}</span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-gray-500 text-xs shrink-0">Kode Aset / BMN:</span>
+                    <span className="font-mono font-medium text-gray-800 text-right">{selectedVehicleDetail.kode_aset || '-'}</span>
                   </div>
                   <div className="flex justify-between gap-3">
                     <span className="text-gray-500 text-xs shrink-0">Merek / Type:</span>
@@ -4671,6 +5054,22 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                   <div className="flex justify-between gap-3">
                     <span className="text-gray-500 text-xs shrink-0">Jenis Kendaraan:</span>
                     <span className="font-medium text-gray-800 text-right">{selectedVehicleDetail.jenis_kendaraan}</span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-gray-500 text-xs shrink-0">Tahun / Usia Aset:</span>
+                    <span className="font-medium text-gray-800 text-right">
+                      {selectedVehicleDetail.tahun_pembuatan
+                        ? `${selectedVehicleDetail.tahun_pembuatan} (${getVehicleAgeLabel(selectedVehicleDetail.tahun_pembuatan)})`
+                        : '-'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-gray-500 text-xs shrink-0">Jenis BBM:</span>
+                    <span className="font-medium text-gray-800 text-right">{formatJenisBbm(selectedVehicleDetail.jenis_bbm)}</span>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-gray-500 text-xs shrink-0">Unit Kerja / Fakultas:</span>
+                    <span className="font-medium text-gray-800 text-right">{selectedVehicleDetail.unit_kerja || '-'}</span>
                   </div>
                   <div className="flex justify-between gap-3">
                     <span className="text-gray-500 text-xs shrink-0">Pengguna / Sopir:</span>

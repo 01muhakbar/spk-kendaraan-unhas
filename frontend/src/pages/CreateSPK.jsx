@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import Select from 'react-select';
 import { useAuth } from '../context/AuthContext';
+import { formatStatusOperasional } from '../constants/vehicleStandards';
 
 const API_BASE = import.meta.env.VITE_API_BASE || (import.meta.env.PROD ? '' : 'http://localhost:5000');
 const API = import.meta.env.VITE_API_URL || `${API_BASE}/api/v1`;
@@ -181,7 +182,8 @@ const CreateSPK = () => {
     const fetchMasterData = async () => {
       setLoadingVehicles(true);
       try {
-        const resK = await axios.get(`${API}/vehicles`);
+        const vehUrl = isAdmin ? `${API}/vehicles?operationalOnly=true` : `${API}/vehicles`;
+        const resK = await axios.get(vehUrl);
         if (cancelled) return;
         const list = Array.isArray(resK.data) ? resK.data : [];
         setKendaraans(list);
@@ -200,7 +202,7 @@ const CreateSPK = () => {
     };
     fetchMasterData();
     return () => { cancelled = true; };
-  }, [user?.kendaraan_id]);
+  }, [isAdmin, user?.kendaraan_id]);
 
   // Sinkronisasi realtime daftar kendaraan saat Admin menambah/mengubah Master Kendaraan di tab lain
   useEffect(() => {
@@ -208,7 +210,8 @@ const CreateSPK = () => {
 
     const silentRefreshVehicles = async () => {
       try {
-        const resK = await axios.get(`${API}/vehicles`);
+        const vehUrl = isAdmin ? `${API}/vehicles?operationalOnly=true` : `${API}/vehicles`;
+        const resK = await axios.get(vehUrl);
         if (Array.isArray(resK.data)) setKendaraans(resK.data);
       } catch {
         // silent fallback
@@ -242,10 +245,13 @@ const CreateSPK = () => {
   }, [isAdmin, isClient]);
 
   const selectedKendaraan = kendaraans.find(k => String(k.id) === String(formData.kendaraanId));
+  const isSelectedVehicleNonOperational = Boolean(
+    selectedKendaraan?.status_operasional && selectedKendaraan.status_operasional !== 'AKTIF'
+  );
 
   const vehicleOptions = kendaraans.map(k => ({
     value: String(k.id),
-    label: `${(k.nomor_polisi || '').toUpperCase()} — ${k.merek_type || '-'}${k.nama_sopir ? ` (${k.nama_sopir})` : ''}`
+    label: `${(k.nomor_polisi || '').toUpperCase()} — ${k.merek_type || '-'}${k.unit_kerja ? ` [${k.unit_kerja}]` : ''}${k.nama_sopir ? ` (${k.nama_sopir})` : ''}`
   }));
 
   // Handlers: Daftar Kerusakan
@@ -546,6 +552,15 @@ const CreateSPK = () => {
             {isAdmin
               ? 'silakan lanjutkan pengajuan SPK dan selesaikan administrasi pajak pada Menu Legalitas bila diperlukan.'
               : 'silakan lanjutkan pengajuan SPK dan informasikan ke Admin Rektorat terkait perpanjangan pajak/STNK kendaraan.'}
+          </p>
+        </div>
+      )}
+
+      {isSelectedVehicleNonOperational && (
+        <div role="alert" className="bg-red-50 border-l-4 border-red-500 p-4 mb-6 text-sm text-red-800 rounded-r shadow-sm">
+          <p className="font-bold">Kendaraan Berstatus Non-Operasional ({formatStatusOperasional(selectedKendaraan.status_operasional)})</p>
+          <p className="mt-0.5">
+            Kendaraan dinas ini sedang berstatus <strong>{formatStatusOperasional(selectedKendaraan.status_operasional)}</strong> di Master Kendaraan, sehingga tidak dapat diajukan SPK perbaikan baru. Hubungi Admin Rektorat apabila status operasional perlu diperbarui.
           </p>
         </div>
       )}
@@ -954,7 +969,7 @@ const CreateSPK = () => {
           </button>
           <button
             type="submit"
-            disabled={submitting || uploadingPhoto || isClientUnlinked}
+            disabled={submitting || uploadingPhoto || isClientUnlinked || isSelectedVehicleNonOperational}
             className="cursor-pointer inline-flex items-center justify-center gap-2 bg-blue-600 text-white px-8 py-3 rounded-xl font-bold text-sm sm:text-base hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed transition-all shadow-lg hover:shadow-xl"
           >
             <IconSend />

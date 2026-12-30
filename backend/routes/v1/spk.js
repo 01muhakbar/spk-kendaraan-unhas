@@ -866,6 +866,18 @@ router.post('/', authorizeRoles('ADMIN', 'CLIENT'), async (req, res) => {
       await t.rollback();
       return res.status(404).json({ error: 'Kendaraan tidak ditemukan di Master Kendaraan.' });
     }
+    if (vehicle.status_operasional && vehicle.status_operasional !== 'AKTIF') {
+      await t.rollback();
+      const statusLabelMap = {
+        RUSAK_BERAT: 'Rusak Berat',
+        USUL_PENGHAPUSAN: 'Usul Penghapusan',
+        NONAKTIF: 'Nonaktif'
+      };
+      const statusLabel = statusLabelMap[vehicle.status_operasional] || vehicle.status_operasional;
+      return res.status(400).json({
+        error: `Kendaraan ${vehicle.nomor_polisi} berstatus operasional "${statusLabel}" dan tidak dapat diajukan SPK perbaikan baru.`
+      });
+    }
 
     if (!hasNonEmptyDamageList(daftarKerusakan)) {
       await t.rollback();

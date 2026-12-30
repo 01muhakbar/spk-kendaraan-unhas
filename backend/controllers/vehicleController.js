@@ -2,7 +2,8 @@ const Vehicle = require('../models/Vehicle');
 const SPK = require('../models/SPK');
 const RiwayatLegalitas = require('../models/RiwayatLegalitas');
 const User = require('../models/User');
-const { Op } = require('sequelize');
+const sequelize = require('../config/database');
+const { DataTypes, Op } = require('sequelize');
 const { z } = require('zod');
 const { getClientIp, logAuditSafe } = require('../services/auditLogger');
 const { broadcastVehicleEvent } = require('../services/vehicleEventsHub');
@@ -10,6 +11,79 @@ const { broadcastVehicleEvent } = require('../services/vehicleEventsHub');
 const normalizePlateDisplay = (value) => String(value || '').trim().replace(/\s+/g, ' ').toUpperCase();
 const normalizePlateCompact = (value) => String(value || '').replace(/\s+/g, '').toUpperCase();
 const toPlain = (record) => (record && typeof record.toJSON === 'function' ? record.toJSON() : record);
+
+const VALID_JENIS_BBM = new Set(['BENSIN', 'SOLAR', 'HYBRID', 'LISTRIK_EV']);
+const VALID_STATUS_OPERASIONAL = new Set(['AKTIF', 'RUSAK_BERAT', 'USUL_PENGHAPUSAN', 'NONAKTIF']);
+
+let ensureColumnsPromise = null;
+const ensureVehicleAssetColumns = async () => {
+  if (ensureColumnsPromise) return ensureColumnsPromise;
+  ensureColumnsPromise = (async () => {
+    try {
+      const qi = sequelize.getQueryInterface();
+      const cols = await qi.describeTable('master_vehicles');
+      const addIfMissing = async (colName, def) => {
+        if (!Object.hasOwn(cols, colName)) {
+          await qi.addColumn('master_vehicles', colName, def);
+        }
+      };
+      await addIfMissing('unit_kerja', { type: DataTypes.STRING(120), allowNull: true });
+      await addIfMissing('kode_aset', { type: DataTypes.STRING(60), allowNull: true });
+      await addIfMissing('tahun_pembuatan', { type: DataTypes.INTEGER, allowNull: true });
+      await addIfMissing('jenis_bbm', { type: DataTypes.ENUM('BENSIN', 'SOLAR', 'HYBRID', 'LISTRIK_EV'), allowNull: true });
+      await addIfMissing('status_operasional', {
+        type: DataTypes.ENUM('AKTIF', 'RUSAK_BERAT', 'USUL_PENGHAPUSAN', 'NONAKTIF'),
+        allowNull: false,
+        defaultValue: 'AKTIF'
+      });
+    } catch {
+      // Abaikan secara aman pada unit test mock tanpa koneksi MySQL aktif
+    }
+  })();
+  return ensureColumnsPromise;
+};
+
+const getWitaTodayDateOnly = () => new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+const recomputeStatusLegalitas = (tglPajak, tglStnk) => {
+  const dates = [tglPajak, tglStnk]
+    .filter((d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.trim()))
+    .map((d) => d.trim())
+    .sort();
+  if (dates.length === 0) return 'AKTIF';
+
+  const earliestMs = Date.parse(`${dates[0]}T00:00:00Z`);
+  const todayMs = Date.parse(`${getWitaTodayDateOnly()}T00:00:00Z`);
+  const diffDays = Math.floor((earliestMs - todayMs) / (24 * 60 * 60 * 1000));
+  if (diffDays < 0) return 'EXPIRED';
+  if (diffDays <= 30) return 'WARNING';
+  return 'AKTIF';
+};
+
+const normalizeJenisBbm = (raw) => {
+  if (raw === undefined || raw === null) return { value: null };
+  const text = String(raw).trim().toUpperCase().replace(/[\s/-]+/g, '_');
+  if (!text) return { value: null };
+  if (VALID_JENIS_BBM.has(text)) return { value: text };
+  if (text.includes('LISTRIK') || text === 'EV') return { value: 'LISTRIK_EV' };
+  if (text.includes('BENSIN') || text.includes('PERTALITE') || text.includes('PERTAMAX')) return { value: 'BENSIN' };
+  if (text.includes('SOLAR') || text.includes('DEX') || text.includes('DIESEL')) return { value: 'SOLAR' };
+  if (text.includes('HYBRID')) return { value: 'HYBRID' };
+  return { error: 'Jenis BBM harus bernilai BENSIN, SOLAR, HYBRID, atau LISTRIK_EV.' };
+};
+
+const normalizeStatusOperasional = (raw, { defaultToAktif = false } = {}) => {
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return { value: defaultToAktif ? 'AKTIF' : undefined };
+  }
+  const text = String(raw).trim().toUpperCase().replace(/[\s/-]+/g, '_');
+  if (VALID_STATUS_OPERASIONAL.has(text)) return { value: text };
+  if (text.includes('RUSAK')) return { value: 'RUSAK_BERAT' };
+  if (text.includes('HAPUS') || text.includes('LELANG')) return { value: 'USUL_PENGHAPUSAN' };
+  if (text.includes('NON')) return { value: 'NONAKTIF' };
+  if (text.includes('AKTIF')) return { value: 'AKTIF' };
+  return { error: 'Status Operasional harus bernilai AKTIF, RUSAK_BERAT, USUL_PENGHAPUSAN, atau NONAKTIF.' };
+};
 
 const parseOptionalNonNegativeInt = (rawValue, fieldLabel) => {
   if (rawValue === undefined || rawValue === null) return { value: null };
@@ -40,12 +114,17 @@ const resolveUniqueConstraintError = (error) => {
 };
 
 // Helper to sanitize & validate payload
-const sanitizeVehiclePayload = (body) => {
+const sanitizeVehiclePayload = (body, { isCreate = false } = {}) => {
   const {
     nomor_polisi,
     merek_type,
     jenis_kendaraan,
     nama_sopir,
+    unit_kerja,
+    kode_aset,
+    tahun_pembuatan,
+    jenis_bbm,
+    status_operasional,
     model,
     warna,
     isi_silinder,
@@ -62,6 +141,26 @@ const sanitizeVehiclePayload = (body) => {
     return { error: ccParsed.error };
   }
 
+  let parsedTahun = null;
+  if (tahun_pembuatan !== undefined && tahun_pembuatan !== null && String(tahun_pembuatan).trim() !== '') {
+    const tParsed = parseOptionalNonNegativeInt(tahun_pembuatan, 'Tahun Pembuatan');
+    const maxAllowedYear = new Date(Date.now() + 8 * 60 * 60 * 1000).getUTCFullYear() + 1;
+    if (tParsed.error || tParsed.value < 1970 || tParsed.value > maxAllowedYear) {
+      return { error: `Tahun Pembuatan harus berupa tahun 4 digit antara 1970 sampai ${maxAllowedYear}.` };
+    }
+    parsedTahun = tParsed.value;
+  }
+
+  const bbmParsed = normalizeJenisBbm(jenis_bbm);
+  if (bbmParsed.error) {
+    return { error: bbmParsed.error };
+  }
+
+  const statusOpParsed = normalizeStatusOperasional(status_operasional, { defaultToAktif: isCreate });
+  if (statusOpParsed.error) {
+    return { error: statusOpParsed.error };
+  }
+
   const sanitized = {
     nomor_polisi: nomor_polisi ? normalizePlateDisplay(nomor_polisi) : '',
     merek_type: merek_type ? String(merek_type).trim() : '',
@@ -75,6 +174,24 @@ const sanitizeVehiclePayload = (body) => {
     no_mesin: no_mesin && String(no_mesin).trim() !== '' ? String(no_mesin).trim().toUpperCase() : null
   };
 
+  if (unit_kerja !== undefined) {
+    const cleanUnit = unit_kerja && String(unit_kerja).trim() !== '' ? String(unit_kerja).trim().slice(0, 120) : null;
+    sanitized.unit_kerja = cleanUnit;
+  }
+  if (kode_aset !== undefined) {
+    const cleanKode = kode_aset && String(kode_aset).trim() !== '' ? String(kode_aset).trim().replace(/\s+/g, ' ').toUpperCase().slice(0, 60) : null;
+    sanitized.kode_aset = cleanKode;
+  }
+  if (tahun_pembuatan !== undefined) {
+    sanitized.tahun_pembuatan = parsedTahun;
+  }
+  if (jenis_bbm !== undefined) {
+    sanitized.jenis_bbm = bbmParsed.value;
+  }
+  if (statusOpParsed.value !== undefined) {
+    sanitized.status_operasional = statusOpParsed.value;
+  }
+
   if (jumlah_roda !== undefined && jumlah_roda !== null && String(jumlah_roda).trim() !== '') {
     const rodaParsed = parseOptionalNonNegativeInt(jumlah_roda, 'Jumlah Roda');
     if (rodaParsed.error || rodaParsed.value < 2 || rodaParsed.value > 24) {
@@ -83,11 +200,46 @@ const sanitizeVehiclePayload = (body) => {
     sanitized.jumlah_roda = rodaParsed.value;
   }
 
-  if (tgl_jatuh_tempo_pajak !== undefined) sanitized.tgl_jatuh_tempo_pajak = tgl_jatuh_tempo_pajak || null;
-  if (tgl_jatuh_tempo_stnk !== undefined) sanitized.tgl_jatuh_tempo_stnk = tgl_jatuh_tempo_stnk || null;
-  if (status_legalitas !== undefined) sanitized.status_legalitas = status_legalitas || 'AKTIF';
+  const validateOptionalDate = (val, label) => {
+    if (val === undefined) return { provided: false };
+    if (val === null || String(val).trim() === '') return { provided: true, value: null };
+    const clean = String(val).trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
+      return { error: `Format ${label} harus YYYY-MM-DD.` };
+    }
+    return { provided: true, value: clean };
+  };
+
+  const pajakDate = validateOptionalDate(tgl_jatuh_tempo_pajak, 'Tanggal Jatuh Tempo Pajak');
+  if (pajakDate.error) return { error: pajakDate.error };
+  const stnkDate = validateOptionalDate(tgl_jatuh_tempo_stnk, 'Tanggal Berlaku STNK');
+  if (stnkDate.error) return { error: stnkDate.error };
+
+  if (pajakDate.provided) sanitized.tgl_jatuh_tempo_pajak = pajakDate.value;
+  if (stnkDate.provided) sanitized.tgl_jatuh_tempo_stnk = stnkDate.value;
+
+  if (pajakDate.provided || stnkDate.provided) {
+    sanitized.status_legalitas = recomputeStatusLegalitas(
+      pajakDate.provided ? pajakDate.value : null,
+      stnkDate.provided ? stnkDate.value : null
+    );
+  } else if (status_legalitas !== undefined) {
+    sanitized.status_legalitas = status_legalitas || 'AKTIF';
+  }
 
   return { payload: sanitized };
+};
+
+const findDuplicateKodeAset = async (rawKode, excludeId = null) => {
+  const target = rawKode ? String(rawKode).trim().replace(/\s+/g, ' ').toUpperCase() : '';
+  if (!target) return null;
+  const rows = await Vehicle.findAll({ attributes: ['id', 'kode_aset', 'nomor_polisi'] });
+  if (!Array.isArray(rows)) return null;
+  return rows.find((row) => {
+    if (excludeId && String(row.id) === String(excludeId)) return false;
+    const rowKode = row.kode_aset ? String(row.kode_aset).trim().replace(/\s+/g, ' ').toUpperCase() : '';
+    return rowKode && rowKode === target;
+  }) || null;
 };
 
 const findDuplicatePlateVehicle = async (rawPlate, excludeId = null) => {
@@ -101,10 +253,11 @@ const findDuplicatePlateVehicle = async (rawPlate, excludeId = null) => {
   }) || null;
 };
 
-// GET all vehicles with expanded global search
+// GET all vehicles with expanded global search & optional operationalOnly filter
 const getVehicles = async (req, res) => {
   try {
-    const { search } = req.query;
+    await ensureVehicleAssetColumns();
+    const { search, operationalOnly } = req.query;
     let whereClause = {};
 
     if (search && String(search).trim() !== '') {
@@ -115,6 +268,8 @@ const getVehicles = async (req, res) => {
           { merek_type: { [Op.like]: `%${q}%` } },
           { jenis_kendaraan: { [Op.like]: `%${q}%` } },
           { nama_sopir: { [Op.like]: `%${q}%` } },
+          { unit_kerja: { [Op.like]: `%${q}%` } },
+          { kode_aset: { [Op.like]: `%${q}%` } },
           { model: { [Op.like]: `%${q}%` } },
           { warna: { [Op.like]: `%${q}%` } },
           { no_rangka: { [Op.like]: `%${q}%` } },
@@ -132,7 +287,10 @@ const getVehicles = async (req, res) => {
         : { id: req.user.kendaraan_id };
     }
 
-    const vehicles = await Vehicle.findAll({ where: whereClause });
+    let vehicles = await Vehicle.findAll({ where: whereClause });
+    if (String(operationalOnly || '').toLowerCase() === 'true') {
+      vehicles = vehicles.filter((v) => !v.status_operasional || v.status_operasional === 'AKTIF');
+    }
 
     // Sorting deterministik di level server (Numerik Plat Nomor, lalu alfabetis sebagai tie-breaker)
     const sortedVehicles = [...vehicles].sort((a, b) => {
@@ -151,7 +309,8 @@ const getVehicles = async (req, res) => {
 // POST create vehicle
 const createVehicle = async (req, res) => {
   try {
-    const { payload, error: sanitizeError } = sanitizeVehiclePayload(req.body);
+    await ensureVehicleAssetColumns();
+    const { payload, error: sanitizeError } = sanitizeVehiclePayload(req.body, { isCreate: true });
     if (sanitizeError) {
       return res.status(400).json({ error: sanitizeError });
     }
@@ -171,6 +330,15 @@ const createVehicle = async (req, res) => {
       return res.status(409).json({
         error: `Nomor Polisi "${dupPlate.nomor_polisi}" sudah terdaftar di Master Kendaraan.`
       });
+    }
+
+    if (payload.kode_aset) {
+      const dupKode = await findDuplicateKodeAset(payload.kode_aset);
+      if (dupKode) {
+        return res.status(409).json({
+          error: `Kode Aset/BMN "${dupKode.kode_aset}" sudah digunakan oleh kendaraan ${dupKode.nomor_polisi}.`
+        });
+      }
     }
 
     const newVehicle = await Vehicle.create(payload);
@@ -203,6 +371,7 @@ const createVehicle = async (req, res) => {
 // PUT update vehicle
 const updateVehicle = async (req, res) => {
   try {
+    await ensureVehicleAssetColumns();
     const vehicle = await Vehicle.findByPk(req.params.id);
     if (!vehicle) {
       return res.status(404).json({ error: 'Kendaraan tidak ditemukan.' });
@@ -228,6 +397,26 @@ const updateVehicle = async (req, res) => {
       return res.status(409).json({
         error: `Nomor Polisi "${dupPlate.nomor_polisi}" sudah digunakan oleh kendaraan lain.`
       });
+    }
+
+    if (payload.kode_aset) {
+      const dupKode = await findDuplicateKodeAset(payload.kode_aset, req.params.id);
+      if (dupKode) {
+        return res.status(409).json({
+          error: `Kode Aset/BMN "${dupKode.kode_aset}" sudah digunakan oleh kendaraan ${dupKode.nomor_polisi}.`
+        });
+      }
+    }
+
+    // Jika salah satu tanggal jatuh tempo diubah, hitung ulang status_legalitas memakai gabungan tanggal lama + baru
+    if (Object.hasOwn(payload, 'tgl_jatuh_tempo_pajak') || Object.hasOwn(payload, 'tgl_jatuh_tempo_stnk')) {
+      const mergedPajak = Object.hasOwn(payload, 'tgl_jatuh_tempo_pajak')
+        ? payload.tgl_jatuh_tempo_pajak
+        : vehicle.tgl_jatuh_tempo_pajak;
+      const mergedStnk = Object.hasOwn(payload, 'tgl_jatuh_tempo_stnk')
+        ? payload.tgl_jatuh_tempo_stnk
+        : vehicle.tgl_jatuh_tempo_stnk;
+      payload.status_legalitas = recomputeStatusLegalitas(mergedPajak, mergedStnk);
     }
 
     await vehicle.update(payload);
@@ -327,12 +516,13 @@ const deleteVehicle = async (req, res) => {
 // POST bulk import vehicles — Mode aman anti-overwrite & anti-duplikat (data kendaraan lama 100% utuh)
 const bulkImportVehicles = async (req, res) => {
   try {
+    await ensureVehicleAssetColumns();
     if (!Array.isArray(req.body) || req.body.length === 0) {
       return res.status(400).json({ error: 'Data impor tidak boleh kosong.' });
     }
 
     const existingRows = await Vehicle.findAll({
-      attributes: ['id', 'nomor_polisi', 'no_rangka', 'no_mesin']
+      attributes: ['id', 'nomor_polisi', 'no_rangka', 'no_mesin', 'kode_aset']
     });
     const existingPlateSet = new Set(
       (Array.isArray(existingRows) ? existingRows : [])
@@ -349,12 +539,18 @@ const bulkImportVehicles = async (req, res) => {
         .map((v) => (v.no_mesin ? String(v.no_mesin).trim().toUpperCase() : ''))
         .filter(Boolean)
     );
+    const existingKodeAsetSet = new Set(
+      (Array.isArray(existingRows) ? existingRows : [])
+        .map((v) => (v.kode_aset ? String(v.kode_aset).trim().replace(/\s+/g, ' ').toUpperCase() : ''))
+        .filter(Boolean)
+    );
 
     const rowsToInsert = [];
     const duplicateRows = [];
     const seenPlates = new Set();
     const seenRangka = new Set();
     const seenMesin = new Set();
+    const seenKodeAset = new Set();
 
     for (let i = 0; i < req.body.length; i++) {
       const item = req.body[i] || {};
@@ -364,13 +560,20 @@ const bulkImportVehicles = async (req, res) => {
         merek_type: item.Merek_Type ?? item.merek_type,
         jenis_kendaraan: item.Jenis_Kendaraan ?? item.jenis_kendaraan,
         nama_sopir: item.Pengguna_Sopir ?? item.nama_sopir ?? item.pengguna,
+        unit_kerja: item.Unit_Kerja ?? item.unit_kerja,
+        kode_aset: item.Kode_Aset ?? item.kode_aset ?? item.Kode_BMN,
+        tahun_pembuatan: item.Tahun_Pembuatan ?? item.tahun_pembuatan,
+        jenis_bbm: item.Jenis_BBM ?? item.jenis_bbm,
+        status_operasional: item.Status_Operasional ?? item.status_operasional,
         model: item.Model ?? item.model,
         warna: item.Warna ?? item.warna,
         isi_silinder: item.Isi_Silinder ?? item.isi_silinder,
         jumlah_roda: item.Jumlah_Roda ?? item.jumlah_roda ?? item.roda,
         no_rangka: item.No_Rangka ?? item.no_rangka,
-        no_mesin: item.No_Mesin ?? item.no_mesin
-      });
+        no_mesin: item.No_Mesin ?? item.no_mesin,
+        tgl_jatuh_tempo_pajak: item.Tgl_Jatuh_Tempo_Pajak ?? item.tgl_jatuh_tempo_pajak,
+        tgl_jatuh_tempo_stnk: item.Tgl_Jatuh_Tempo_STNK ?? item.tgl_jatuh_tempo_stnk
+      }, { isCreate: true });
 
       if (sanitizeError) {
         return res.status(400).json({ error: `Baris ${rowNumber}: ${sanitizeError}` });
@@ -398,10 +601,15 @@ const bulkImportVehicles = async (req, res) => {
         duplicateRows.push(`Baris ${rowNumber} (${payload.nomor_polisi}): Nomor Mesin sudah terdaftar — dilewati.`);
         continue;
       }
+      if (payload.kode_aset && (existingKodeAsetSet.has(payload.kode_aset) || seenKodeAset.has(payload.kode_aset))) {
+        duplicateRows.push(`Baris ${rowNumber} (${payload.nomor_polisi}): Kode Aset/BMN sudah terdaftar — dilewati.`);
+        continue;
+      }
 
       seenPlates.add(compactPlate);
       if (payload.no_rangka) seenRangka.add(payload.no_rangka);
       if (payload.no_mesin) seenMesin.add(payload.no_mesin);
+      if (payload.kode_aset) seenKodeAset.add(payload.kode_aset);
       rowsToInsert.push(payload);
     }
 
