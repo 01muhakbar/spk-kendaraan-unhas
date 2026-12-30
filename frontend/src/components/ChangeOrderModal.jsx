@@ -7,6 +7,9 @@ import {
 } from '../constants/repairStages';
 import { resolveVendorRate } from '../utils/tabelPekerjaan';
 
+const MAX_FOTO_BYTES = 4 * 1024 * 1024;
+const ALLOWED_FOTO_MIME = ['image/jpeg', 'image/png', 'image/webp'];
+
 const formatRupiahInput = (val) => {
   const num = Number(val);
   if (!Number.isFinite(num) || num <= 0) return '';
@@ -14,7 +17,7 @@ const formatRupiahInput = (val) => {
 };
 
 const parseRupiahDigits = (raw) => {
-  const digits = String(raw || '').replace(/\D/g, '');
+  const digits = String(raw || '').replace(/\D/g, '').slice(0, 11);
   return digits ? Number(digits) : 0;
 };
 
@@ -40,10 +43,11 @@ const CO_STATUS_LABEL = {
 };
 
 /**
- * Native <dialog> modal for Change Order / Supplement Approval (Paket P2):
- * - VENDOR (or ADMIN) submits additional work/cost items during DALAM_PERBAIKAN
+ * Native <dialog> modal for Ajukan Tambahan Pekerjaan & Biaya (di luar keluhan awal SPK):
+ * - User-friendly 2-tier row layout with per-row Jumlah (Rp), Manual badge & reset ↺ %
+ * - Optional/recommended Foto Temuan Kerusakan upload for faster Admin verification
  * - Automatically flags estimates > Rp 2.000.000 for official verification
- * - ADMIN approves (optionally auto-merging items to Lembar 5) or rejects with mandatory note
+ * - Auto-merges approved items into Lembar 5 tabelPekerjaan to avoid double entry
  */
 const ChangeOrderModal = ({ spk, onClose, onSuccess }) => {
   const { user } = useAuth();
@@ -61,6 +65,8 @@ const ChangeOrderModal = ({ spk, onClose, onSuccess }) => {
     () => Boolean(isVendor || pendingOrders.length === 0)
   );
   const [alasanTambahan, setAlasanTambahan] = useState('');
+  const [fotoTemuanUrl, setFotoTemuanUrl] = useState('');
+  const [uploadingFoto, setUploadingFoto] = useState(false);
   const [items, setItems] = useState([makeBlankItem()]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -93,6 +99,45 @@ const ChangeOrderModal = ({ spk, onClose, onSuccess }) => {
     }));
   };
 
+  const resetRowJasaAuto = (idx) => {
+    setItems((prev) => prev.map((row, i) => {
+      if (i !== idx) return row;
+      return {
+        ...row,
+        biayaJasa: Math.round((Number(row.biayaSparepart) || 0) * (tarifPersen / 100)),
+        jasaManual: false
+      };
+    }));
+  };
+
+  const handleUploadFotoTemuan = async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setError('');
+    if (!ALLOWED_FOTO_MIME.includes(file.type)) {
+      setError('Foto temuan kerusakan harus berformat JPG, PNG, atau WEBP.');
+      event.target.value = '';
+      return;
+    }
+    if (file.size > MAX_FOTO_BYTES) {
+      setError('Ukuran foto temuan kerusakan maksimal 4 MB.');
+      event.target.value = '';
+      return;
+    }
+    setUploadingFoto(true);
+    const fd = new FormData();
+    fd.append('file', file);
+    try {
+      const { data } = await axios.post(`${API}/spk/upload-evidence?type=bukti_inden`, fd);
+      setFotoTemuanUrl(data.url);
+    } catch (err) {
+      setError(err?.response?.data?.error || 'Gagal mengunggah foto temuan kerusakan.');
+    } finally {
+      setUploadingFoto(false);
+      event.target.value = '';
+    }
+  };
+
   const subtotalSparepart = items.reduce((s, r) => s + (Number(r.biayaSparepart) || 0), 0);
   const subtotalJasa = items.reduce((s, r) => s + (Number(r.biayaJasa) || 0), 0);
   const totalEstimasi = subtotalSparepart + subtotalJasa;
@@ -100,7 +145,7 @@ const ChangeOrderModal = ({ spk, onClose, onSuccess }) => {
 
   const handleRequestSubmit = async (e) => {
     e.preventDefault();
-    if (submitting) return;
+    if (submitting || uploadingFoto) return;
     setError('');
     const validItems = items.filter((r) => r.jenisPekerjaan.trim() !== '');
     if (validItems.length === 0) {
@@ -116,16 +161,18 @@ const ChangeOrderModal = ({ spk, onClose, onSuccess }) => {
     try {
       const { data } = await axios.post(`${API}/spk/${spk.id}/change-orders`, {
         alasan_tambahan: alasanTambahan.trim(),
+        foto_temuan_url: fotoTemuanUrl || null,
         items: validItems.map((r) => ({
           jenisPekerjaan: r.jenisPekerjaan.trim(),
           kuantitas: String(r.kuantitas || '1').trim(),
           satuan: String(r.satuan || 'pcs').trim(),
           biayaSparepart: Number(r.biayaSparepart) || 0,
-          biayaJasa: Number(r.biayaJasa) || 0,
+          jasaService: Number(r.biayaJasa) || 0,
           jasaManual: Boolean(r.jasaManual)
         }))
       });
       setAlasanTambahan('');
+      setFotoTemuanUrl('');
       setItems([makeBlankItem()]);
       setShowRequestForm(false);
       onSuccess?.(data, 'Pengajuan tambahan pekerjaan/biaya berhasil dikirim ke Admin Rektorat.');
@@ -179,25 +226,25 @@ const ChangeOrderModal = ({ spk, onClose, onSuccess }) => {
       aria-labelledby="co-modal-title"
       onCancel={(e) => {
         e.preventDefault();
-        if (!submitting && !decidingId) onClose?.();
+        if (!submitting && !decidingId && !uploadingFoto) onClose?.();
       }}
-      className="m-auto p-0 rounded-xl w-[calc(100%-1.5rem)] max-w-3xl shadow-2xl border border-gray-200 bg-white max-h-[92vh] overflow-y-auto backdrop:bg-black/50 backdrop:backdrop-blur-xs"
+      className="m-auto p-0 rounded-xl w-[calc(100%-1.5rem)] max-w-4xl shadow-2xl border border-gray-200 bg-white max-h-[92vh] overflow-y-auto backdrop:bg-black/50 backdrop:backdrop-blur-xs"
     >
       <div className="p-5 sm:p-6">
         <div className="flex justify-between items-start gap-3 pb-3 border-b mb-4">
           <div>
             <h1 id="co-modal-title" className="text-lg font-bold text-gray-900">
-              📝 Persetujuan Tambahan Pekerjaan &amp; Biaya (Change Order)
+              📝 Ajukan Tambahan Pekerjaan &amp; Biaya
             </h1>
             <p className="text-xs text-gray-500 mt-0.5">
-              No. SPK: <strong className="text-gray-800">{spk.nomorSPK || 'Menunggu Terbit'}</strong> •{' '}
+              Di luar keluhan awal SPK • No. SPK: <strong className="text-gray-800">{spk.nomorSPK || 'Menunggu Terbit'}</strong> •{' '}
               Plat: <strong className="text-gray-800">{spk.vehicle?.nomor_polisi || '-'}</strong> •{' '}
               Bengkel: <strong className="text-gray-800">{spk.vendor?.nama_bengkel || '-'}</strong>
             </p>
           </div>
           <button
             type="button"
-            disabled={submitting || Boolean(decidingId)}
+            disabled={submitting || Boolean(decidingId) || uploadingFoto}
             onClick={onClose}
             aria-label="Tutup modal tambahan biaya"
             className="cursor-pointer p-1 text-gray-400 hover:text-gray-700 font-bold text-lg leading-none"
@@ -212,7 +259,7 @@ const ChangeOrderModal = ({ spk, onClose, onSuccess }) => {
           </div>
         )}
 
-        {/* Daftar Pengajuan Change Order yang Ada */}
+        {/* Daftar Pengajuan Tambahan yang Ada */}
         {changeOrders.length > 0 && (
           <div className="space-y-3 mb-5">
             <div className="flex items-center justify-between gap-2">
@@ -263,7 +310,7 @@ const ChangeOrderModal = ({ spk, onClose, onSuccess }) => {
                       )}
                       {co.merged_to_tabel && co.status === 'APPROVED' && (
                         <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                          Tersinkron ke Lembar 5
+                          Otomatis masuk Modal Selesai
                         </span>
                       )}
                     </div>
@@ -276,6 +323,18 @@ const ChangeOrderModal = ({ spk, onClose, onSuccess }) => {
                   <p className="text-xs sm:text-sm text-gray-800 mb-3 whitespace-pre-line">
                     <strong className="text-gray-600">Temuan / Alasan:</strong> {co.alasan_tambahan}
                   </p>
+
+                  {co.foto_temuan_url && (
+                    <div className="mb-3 flex items-center gap-3 bg-white border border-gray-200 rounded-lg p-2 text-xs">
+                      <img src={co.foto_temuan_url} alt="Foto temuan kerusakan tambahan" className="w-14 h-14 object-cover rounded border border-gray-300 shrink-0" />
+                      <div className="space-y-0.5">
+                        <p className="font-semibold text-gray-800">📷 Bukti Foto Temuan Kerusakan</p>
+                        <a href={co.foto_temuan_url} target="_blank" rel="noopener noreferrer" className="text-blue-700 hover:underline font-medium">
+                          Lihat Foto Ukuran Penuh ↗
+                        </a>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Tabel Rincian Item */}
                   <div className="overflow-x-auto bg-white rounded-lg border border-gray-200 mb-3">
@@ -292,13 +351,18 @@ const ChangeOrderModal = ({ spk, onClose, onSuccess }) => {
                       <tbody className="divide-y divide-gray-100">
                         {(co.items || []).map((it, idx) => {
                           const part = Number(it.biayaSparepart) || 0;
-                          const jasa = Number(it.biayaJasa) || 0;
+                          const jasa = Number(it.jasaService ?? it.biayaJasa) || 0;
                           return (
                             <tr key={idx}>
                               <td className="p-2 font-medium text-gray-800">{it.jenisPekerjaan}</td>
                               <td className="p-2 text-center text-gray-600">{it.kuantitas || 1} {it.satuan || ''}</td>
                               {canSeeCosts && <td className="p-2 text-right font-mono">{part.toLocaleString('id-ID')}</td>}
-                              {canSeeCosts && <td className="p-2 text-right font-mono">{jasa.toLocaleString('id-ID')}</td>}
+                              {canSeeCosts && (
+                                <td className="p-2 text-right font-mono">
+                                  {jasa.toLocaleString('id-ID')}
+                                  {it.jasaManual && <span className="ml-1 px-1 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">Manual</span>}
+                                </td>
+                              )}
                               {canSeeCosts && <td className="p-2 text-right font-mono font-bold">{(part + jasa).toLocaleString('id-ID')}</td>}
                             </tr>
                           );
@@ -353,7 +417,7 @@ const ChangeOrderModal = ({ spk, onClose, onSuccess }) => {
                           onChange={(e) => setMergeChecked((prev) => ({ ...prev, [co.id]: e.target.checked }))}
                           className="w-4 h-4 text-emerald-600 rounded border-gray-300"
                         />
-                        <span>Tambahkan otomatis rincian item ini ke <strong>Tabel Pekerjaan Lembar 5</strong> saat disetujui</span>
+                        <span>Tambahkan otomatis rincian item ini ke <strong>Tabel Pekerjaan Lembar 5</strong> (agar bengkel tidak input ulang di modal Selesai)</span>
                       </label>
 
                       <div>
@@ -395,13 +459,18 @@ const ChangeOrderModal = ({ spk, onClose, onSuccess }) => {
           </div>
         )}
 
-        {/* Form Pengajuan Tambahan Pekerjaan/Biaya Baru (VENDOR & ADMIN saat DALAM_PERBAIKAN) */}
+        {/* Form Pengajuan Tambahan Pekerjaan/Biaya Baru (Layout 2-Tingkat Lega + Foto Temuan) */}
         {canRequest && (showRequestForm || changeOrders.length === 0) && (
           <form onSubmit={handleRequestSubmit} className="border border-orange-200 bg-orange-50/30 rounded-xl p-4 space-y-4">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-sm font-bold text-gray-900">
-                Ajukan Tambahan Pekerjaan / Biaya (Di Luar Keluhan Awal)
-              </h2>
+              <div>
+                <h2 className="text-sm font-bold text-gray-900">
+                  Formulir Pengajuan Tambahan Pekerjaan &amp; Biaya
+                </h2>
+                <p className="text-[11px] text-gray-500">
+                  Item yang disetujui Admin akan otomatis masuk ke Tabel Pekerjaan saat Anda klik Selesaikan.
+                </p>
+              </div>
               {changeOrders.length > 0 && (
                 <button
                   type="button"
@@ -431,9 +500,36 @@ const ChangeOrderModal = ({ spk, onClose, onSuccess }) => {
             </div>
 
             <div>
+              <label htmlFor="co-foto-temuan" className="block text-xs font-semibold text-gray-700 mb-1">
+                Foto Temuan Kerusakan <span className="font-normal text-gray-500">(Opsional / Disarankan — JPG, PNG, WEBP maks 4 MB)</span>
+              </label>
+              <input
+                id="co-foto-temuan"
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                disabled={uploadingFoto || submitting}
+                onChange={handleUploadFotoTemuan}
+                className="block w-full text-xs text-gray-600 file:cursor-pointer file:mr-2.5 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-orange-100 file:text-orange-900 hover:file:bg-orange-200"
+              />
+              {uploadingFoto && <p className="text-xs text-blue-600 mt-1 animate-pulse">Mengunggah foto temuan kerusakan...</p>}
+              {fotoTemuanUrl && (
+                <div className="mt-2 flex items-center gap-3 bg-white border border-gray-200 rounded-lg p-2 text-xs">
+                  <img src={fotoTemuanUrl} alt="Pratinjau foto temuan kerusakan" className="w-12 h-12 object-cover rounded border" />
+                  <div className="flex-1 min-w-0">
+                    <p className="font-semibold text-emerald-700">✓ Foto temuan tersimpan</p>
+                    <div className="flex gap-3">
+                      <a href={fotoTemuanUrl} target="_blank" rel="noopener noreferrer" className="text-blue-700 hover:underline">Buka ↗</a>
+                      <button type="button" onClick={() => setFotoTemuanUrl('')} className="cursor-pointer text-red-600 hover:underline">Hapus</button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div>
               <div className="flex items-center justify-between mb-1.5">
                 <span className="text-xs font-semibold text-gray-700">
-                  Rincian Item Tambahan (Tarif Jasa Bengkel: {tarifPersen}%) <span className="text-red-500">*</span>
+                  Rincian Item Tambahan (Jasa Service Otomatis {tarifPersen}%) <span className="text-red-500">*</span>
                 </span>
                 <button
                   type="button"
@@ -443,65 +539,113 @@ const ChangeOrderModal = ({ spk, onClose, onSuccess }) => {
                   + Tambah Baris ({items.length}/30)
                 </button>
               </div>
-              <div className="space-y-2">
-                {items.map((row, idx) => (
-                  <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 bg-white p-2.5 rounded-lg border border-gray-200 items-center">
-                    <input
-                      type="text"
-                      required
-                      value={row.jenisPekerjaan}
-                      onChange={(e) => updateItem(idx, { jenisPekerjaan: e.target.value })}
-                      placeholder="Nama sparepart / pekerjaan tambahan"
-                      className="sm:col-span-5 p-2 border border-gray-300 rounded text-xs"
-                    />
-                    <input
-                      type="text"
-                      value={row.kuantitas}
-                      onChange={(e) => updateItem(idx, { kuantitas: e.target.value })}
-                      placeholder="Qty"
-                      className="sm:col-span-1 p-2 border border-gray-300 rounded text-xs text-center"
-                    />
-                    <input
-                      type="text"
-                      value={row.satuan}
-                      onChange={(e) => updateItem(idx, { satuan: e.target.value })}
-                      placeholder="Satuan"
-                      className="sm:col-span-1 p-2 border border-gray-300 rounded text-xs text-center"
-                    />
-                    <div className="sm:col-span-2">
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        value={formatRupiahInput(row.biayaSparepart)}
-                        onChange={(e) => updateItem(idx, { biayaSparepart: parseRupiahDigits(e.target.value) })}
-                        placeholder="Sparepart (Rp)"
-                        aria-label={`Biaya Sparepart baris ${idx + 1}`}
-                        className="w-full p-2 border border-gray-300 rounded text-xs text-right font-mono"
-                      />
+              <div className="space-y-2.5">
+                {items.map((row, idx) => {
+                  const rowJumlah = (Number(row.biayaSparepart) || 0) + (Number(row.biayaJasa) || 0);
+                  return (
+                    <div key={idx} className="bg-white p-3 rounded-lg border border-gray-200 space-y-2">
+                      {/* Tingkat 1: Nama Pekerjaan, Qty, Satuan, Hapus */}
+                      <div className="grid grid-cols-12 gap-2 items-center">
+                        <div className="col-span-12 sm:col-span-7">
+                          <label className="block text-[10px] font-semibold text-gray-500 mb-0.5">
+                            Nama Sparepart / Pekerjaan #{idx + 1} *
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            value={row.jenisPekerjaan}
+                            onChange={(e) => updateItem(idx, { jenisPekerjaan: e.target.value })}
+                            placeholder="Contoh: Seal transmisi depan / Kampas rem belakang"
+                            className="w-full p-2 border border-gray-300 rounded text-xs"
+                          />
+                        </div>
+                        <div className="col-span-5 sm:col-span-2">
+                          <label className="block text-[10px] font-semibold text-gray-500 mb-0.5">Qty</label>
+                          <input
+                            type="text"
+                            value={row.kuantitas}
+                            onChange={(e) => updateItem(idx, { kuantitas: e.target.value })}
+                            placeholder="1"
+                            className="w-full p-2 border border-gray-300 rounded text-xs text-center"
+                          />
+                        </div>
+                        <div className="col-span-5 sm:col-span-2">
+                          <label className="block text-[10px] font-semibold text-gray-500 mb-0.5">Satuan</label>
+                          <input
+                            type="text"
+                            value={row.satuan}
+                            onChange={(e) => updateItem(idx, { satuan: e.target.value })}
+                            placeholder="pcs"
+                            className="w-full p-2 border border-gray-300 rounded text-xs text-center"
+                          />
+                        </div>
+                        <div className="col-span-2 sm:col-span-1 flex justify-end pt-4">
+                          <button
+                            type="button"
+                            onClick={() => setItems((prev) => (prev.length > 1 ? prev.filter((_, i) => i !== idx) : [makeBlankItem()]))}
+                            className="cursor-pointer p-1.5 text-red-500 hover:bg-red-50 rounded text-xs font-bold"
+                            title={items.length > 1 ? 'Hapus baris' : 'Kosongkan baris'}
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Tingkat 2: Sparepart (Rp), Jasa Service (% + Manual/Reset), Jumlah (Rp) */}
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1.5 border-t border-gray-100 items-start">
+                        <div>
+                          <label className="block text-[10px] font-semibold text-gray-500 mb-0.5">
+                            Biaya Sparepart (Rp)
+                          </label>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            value={formatRupiahInput(row.biayaSparepart)}
+                            onChange={(e) => updateItem(idx, { biayaSparepart: parseRupiahDigits(e.target.value) })}
+                            placeholder="Contoh: 1.500.000"
+                            className="w-full p-2 border border-gray-300 rounded text-xs text-right font-mono"
+                          />
+                        </div>
+                        <div>
+                          <div className="flex items-center justify-between mb-0.5">
+                            <label className="text-[10px] font-semibold text-gray-500">
+                              Jasa Service ({tarifPersen}%)
+                            </label>
+                            {row.jasaManual && (
+                              <div className="flex items-center gap-1">
+                                <span className="px-1 py-0.2 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">Manual</span>
+                                <button
+                                  type="button"
+                                  onClick={() => resetRowJasaAuto(idx)}
+                                  className="cursor-pointer text-[10px] font-semibold text-blue-700 hover:underline"
+                                  title={`Kembalikan ke tarif standar ${tarifPersen}%`}
+                                >
+                                  ↺ {tarifPersen}%
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            value={formatRupiahInput(row.biayaJasa)}
+                            onChange={(e) => updateItem(idx, { biayaJasa: parseRupiahDigits(e.target.value), jasaManual: true })}
+                            placeholder="Otomatis"
+                            className={`w-full p-2 border rounded text-xs text-right font-mono ${row.jasaManual ? 'border-amber-400 bg-amber-50' : 'border-gray-300'}`}
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[10px] font-semibold text-gray-500 mb-0.5">
+                            Jumlah Baris (Rp)
+                          </label>
+                          <div className="w-full p-2 bg-slate-50 border border-slate-200 rounded text-xs text-right font-mono font-bold text-gray-900">
+                            Rp {rowJumlah.toLocaleString('id-ID')}
+                          </div>
+                        </div>
+                      </div>
                     </div>
-                    <div className="sm:col-span-2">
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        value={formatRupiahInput(row.biayaJasa)}
-                        onChange={(e) => updateItem(idx, { biayaJasa: parseRupiahDigits(e.target.value), jasaManual: true })}
-                        placeholder="Jasa (Rp)"
-                        aria-label={`Biaya Jasa baris ${idx + 1}`}
-                        className={`w-full p-2 border rounded text-xs text-right font-mono ${row.jasaManual ? 'border-amber-400 bg-amber-50' : 'border-gray-300'}`}
-                      />
-                    </div>
-                    <div className="sm:col-span-1 flex justify-end">
-                      <button
-                        type="button"
-                        onClick={() => setItems((prev) => (prev.length > 1 ? prev.filter((_, i) => i !== idx) : [makeBlankItem()]))}
-                        className="cursor-pointer p-1 text-red-500 hover:bg-red-50 rounded text-xs font-bold"
-                        title={items.length > 1 ? 'Hapus baris' : 'Kosongkan baris'}
-                      >
-                        ✕
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
 
@@ -530,7 +674,7 @@ const ChangeOrderModal = ({ spk, onClose, onSuccess }) => {
             <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-2 border-t border-orange-200">
               <button
                 type="button"
-                disabled={submitting}
+                disabled={submitting || uploadingFoto}
                 onClick={onClose}
                 className="cursor-pointer px-4 py-2 text-sm rounded-lg bg-gray-100 hover:bg-gray-200 font-medium text-gray-700"
               >
@@ -538,7 +682,7 @@ const ChangeOrderModal = ({ spk, onClose, onSuccess }) => {
               </button>
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || uploadingFoto}
                 className="cursor-pointer disabled:opacity-60 px-5 py-2 text-sm rounded-lg bg-orange-600 hover:bg-orange-700 text-white font-semibold"
               >
                 {submitting ? 'Mengirim Pengajuan...' : 'Kirim Pengajuan ke Admin'}

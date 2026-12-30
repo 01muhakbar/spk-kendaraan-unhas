@@ -1,12 +1,18 @@
 import { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import { API } from '../context/AuthContext';
-import { QUEUE_STATUS_OPTIONS, computeSpkQueueAgingDays } from '../constants/repairStages';
+import { QUEUE_STATUS_OPTIONS, computeSpkQueueAgingDays, getLocalTodayISO } from '../constants/repairStages';
 
-/** Native <dialog> modal for lightweight queue status confirmation on SPK_TERBIT aging alerts. */
+/**
+ * Native <dialog> modal for lightweight queue status confirmation on SPK_TERBIT aging alerts.
+ * Includes conditional Tanggal Rencana Masuk date picker when "Sudah Dijadwalkan Masuk" is selected,
+ * plus an explicit note that SLA repair counting only begins when "Mulai Perbaikan" is clicked.
+ */
 const QueueStatusModal = ({ spk, onClose, onSuccess }) => {
   const dialogRef = useRef(null);
+  const todayLocal = getLocalTodayISO();
   const [statusAntrean, setStatusAntrean] = useState(spk?.status_antrean || 'UNIT_BELUM_DIANTAR');
+  const [tanggalRencanaMasuk, setTanggalRencanaMasuk] = useState(spk?.tanggal_rencana_masuk || todayLocal);
   const [catatanAntrean, setCatatanAntrean] = useState(spk?.catatan_antrean || '');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -27,11 +33,16 @@ const QueueStatusModal = ({ spk, onClose, onSuccess }) => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (submitting) return;
+    if (statusAntrean === 'DIJADWALKAN' && !tanggalRencanaMasuk) {
+      setError('Tanggal Rencana Masuk wajib diisi saat memilih Sudah Dijadwalkan Masuk.');
+      return;
+    }
     setError('');
     setSubmitting(true);
     try {
       const { data } = await axios.patch(`${API}/spk/${spk.id}/queue-status`, {
         status_antrean: statusAntrean || null,
+        tanggal_rencana_masuk: statusAntrean === 'DIJADWALKAN' ? tanggalRencanaMasuk : null,
         catatan_antrean: catatanAntrean.trim()
       });
       onSuccess?.(data);
@@ -75,6 +86,10 @@ const QueueStatusModal = ({ spk, onClose, onSuccess }) => {
           </button>
         </div>
 
+        <div className="bg-blue-50 border-l-4 border-blue-500 text-blue-900 p-2.5 rounded text-xs mb-4 leading-relaxed">
+          <strong>Info SLA:</strong> Menyimpan konfirmasi antrean <strong>belum memulai hitungan waktu perbaikan (SLA)</strong>. Hitungan SLA bengkel baru dimulai ketika kendaraan masuk dan tombol <strong>Mulai Perbaikan</strong> diklik.
+        </div>
+
         {error && (
           <div role="alert" className="bg-red-50 border-l-4 border-red-500 text-red-700 p-3 rounded text-xs mb-4">
             {error}
@@ -107,6 +122,25 @@ const QueueStatusModal = ({ spk, onClose, onSuccess }) => {
             ))}
           </fieldset>
 
+          {statusAntrean === 'DIJADWALKAN' && (
+            <div className="bg-sky-50 border border-sky-200 rounded-lg p-3">
+              <label htmlFor="queue-plan-date" className="block text-xs font-semibold text-sky-950 mb-1">
+                Tanggal Rencana Masuk Bengkel <span className="text-red-500">*</span>
+              </label>
+              <input
+                id="queue-plan-date"
+                type="date"
+                required
+                value={tanggalRencanaMasuk}
+                onChange={(e) => setTanggalRencanaMasuk(e.target.value)}
+                className="w-full p-2 border border-sky-300 rounded-lg text-sm bg-white"
+              />
+              <p className="text-[11px] text-sky-800 mt-1">
+                Tanggal ini akan tampil langsung ke Admin Rektorat &amp; Pengemudi sebagai jadwal serah masuk unit.
+              </p>
+            </div>
+          )}
+
           <div>
             <label htmlFor="queue-catatan" className="block text-xs font-semibold text-gray-700 mb-1">
               Catatan Singkat (Opsional)
@@ -117,7 +151,7 @@ const QueueStatusModal = ({ spk, onClose, onSuccess }) => {
               maxLength={250}
               value={catatanAntrean}
               onChange={(e) => setCatatanAntrean(e.target.value)}
-              placeholder="Contoh: Sopir mengonfirmasi unit masuk besok pagi"
+              placeholder="Contoh: Sopir mengonfirmasi unit masuk pukul 09.00 WITA"
               className="w-full p-2.5 border border-gray-300 rounded-lg text-sm"
             />
           </div>

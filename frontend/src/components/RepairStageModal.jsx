@@ -4,6 +4,7 @@ import { API } from '../context/AuthContext';
 import {
   INDENT_REASON_OPTIONS,
   PHYSICAL_STATUS_OPTIONS,
+  addDaysIso,
   getLocalTodayISO,
   parseIndentInfo,
   formatIndentReason,
@@ -17,9 +18,10 @@ const isPdfUrl = (url) => Boolean(url && /\.pdf(\?|$)/i.test(url));
 
 /**
  * Native <dialog> modal for managing repair sub-stages inside DALAM_PERBAIKAN:
- * - MENUNGGU_SPAREPART (structured indent pause with ETA, physical status, optional proof)
+ * - MENUNGGU_SPAREPART (auto Revised ETA = ETA Part + 1 hari, physical status reminder, optional PO proof)
+ * - UPDATE_ETA (extend/revise ETA while preserving started_at and recording eta_history)
  * - DIKERJAKAN (Sparepart Tiba -> Lanjut Kerjakan, stops parts-waiting clock)
- * - SIAP_DIAMBIL (Signals Sopir & Admin that vehicle is ready for pickup)
+ * - SIAP_DIAMBIL (Signals Sopir & Admin when unit is ready before nota/billing finalization; stops Active Repair clock)
  */
 const RepairStageModal = ({ spk, targetStage, onClose, onSuccess }) => {
   const dialogRef = useRef(null);
@@ -32,6 +34,7 @@ const RepairStageModal = ({ spk, targetStage, onClose, onSuccess }) => {
   const [alasanInden, setAlasanInden] = useState(existingIndent?.alasan_inden || '');
   const [etaPart, setEtaPart] = useState(existingIndent?.eta_part || '');
   const [revisedEtaSelesai, setRevisedEtaSelesai] = useState(existingIndent?.revised_eta_selesai || '');
+  const [revisedEtaTouched, setRevisedEtaTouched] = useState(Boolean(existingIndent?.revised_eta_selesai));
   const [statusFisik, setStatusFisik] = useState(existingIndent?.status_fisik_kendaraan || 'MENGINAP_BENGKEL');
   const [buktiUrl, setBuktiUrl] = useState(existingIndent?.bukti_url || '');
   const [tanggalTiba, setTanggalTiba] = useState(todayLocal);
@@ -54,6 +57,15 @@ const RepairStageModal = ({ spk, targetStage, onClose, onSuccess }) => {
 
   const estimatedIndentDays = etaPart ? computeLeadTimeDays(todayLocal, etaPart) : null;
   const recommendProof = estimatedIndentDays !== null && estimatedIndentDays > 3;
+  const etaHistory = Array.isArray(existingIndent?.eta_history) ? existingIndent.eta_history : [];
+
+  const handleEtaPartChange = (nextEta) => {
+    setEtaPart(nextEta);
+    const autoPlusOne = addDaysIso(nextEta, 1) || nextEta;
+    if (!revisedEtaTouched || !revisedEtaSelesai || revisedEtaSelesai < nextEta) {
+      setRevisedEtaSelesai(autoPlusOne);
+    }
+  };
 
   const handleUploadBukti = async (event) => {
     const file = event.target.files?.[0];
@@ -115,6 +127,18 @@ const RepairStageModal = ({ spk, targetStage, onClose, onSuccess }) => {
       payload.status_fisik_kendaraan = statusFisik;
       if (buktiUrl) payload.bukti_url = buktiUrl;
       if (catatan.trim()) payload.catatan = catatan.trim();
+    } else if (targetStage === 'UPDATE_ETA') {
+      if (!etaPart || !revisedEtaSelesai) {
+        setError('Estimasi Tiba Part (ETA) baru dan Estimasi Selesai Baru wajib diisi.');
+        return;
+      }
+      if (revisedEtaSelesai < etaPart) {
+        setError('Estimasi Selesai Baru tidak boleh lebih awal dari Estimasi Tiba Part (ETA).');
+        return;
+      }
+      payload.eta_part = etaPart;
+      payload.revised_eta_selesai = revisedEtaSelesai;
+      if (catatan.trim()) payload.catatan = catatan.trim();
     } else {
       payload.tanggal_tiba = tanggalTiba || todayLocal;
       if (catatan.trim()) payload.catatan = catatan.trim();
@@ -133,6 +157,8 @@ const RepairStageModal = ({ spk, targetStage, onClose, onSuccess }) => {
 
   const modalTitle = targetStage === 'MENUNGGU_SPAREPART'
     ? 'Tunda: Menunggu Sparepart (Inden)'
+    : targetStage === 'UPDATE_ETA'
+    ? 'Perbarui Estimasi Tiba Sparepart (ETA)'
     : targetStage === 'SIAP_DIAMBIL'
     ? 'Tandai Kendaraan Siap Diambil'
     : 'Sparepart Tiba → Lanjut Kerjakan';
@@ -179,7 +205,7 @@ const RepairStageModal = ({ spk, targetStage, onClose, onSuccess }) => {
           {targetStage === 'MENUNGGU_SPAREPART' && (
             <>
               <div className="bg-amber-50 border-l-4 border-amber-500 text-amber-900 p-3 rounded text-xs leading-relaxed">
-                Durasi tunggu sparepart akan dicatat terpisah dari <strong>Active Repair Time</strong> (kinerja mekanik), dan langsung tampil sebagai progres pelacakan bagi <strong>Admin Rektorat</strong> &amp; <strong>Pengemudi</strong>.
+                Durasi tunggu sparepart dicatat terpisah dari <strong>Active Repair Time</strong> (kinerja mekanik) dan tampil langsung bagi <strong>Admin Rektorat</strong> &amp; <strong>Pengemudi</strong>.
               </div>
 
               <div>
@@ -251,19 +277,13 @@ const RepairStageModal = ({ spk, targetStage, onClose, onSuccess }) => {
                     type="date"
                     required
                     value={etaPart}
-                    onChange={(e) => {
-                      const next = e.target.value;
-                      setEtaPart(next);
-                      if (!revisedEtaSelesai || revisedEtaSelesai < next) {
-                        setRevisedEtaSelesai(next);
-                      }
-                    }}
+                    onChange={(e) => handleEtaPartChange(e.target.value)}
                     className="w-full p-2 border border-gray-300 rounded-lg text-sm bg-white"
                   />
                 </div>
                 <div>
                   <label htmlFor="indent-revised-eta" className="block text-xs font-semibold text-gray-700 mb-1">
-                    Estimasi Selesai Baru (Revised ETA) <span className="text-red-500">*</span>
+                    Estimasi Selesai Baru <span className="text-gray-400 font-normal">(Otomatis +1 hari)</span>
                   </label>
                   <input
                     id="indent-revised-eta"
@@ -271,7 +291,10 @@ const RepairStageModal = ({ spk, targetStage, onClose, onSuccess }) => {
                     required
                     min={etaPart || undefined}
                     value={revisedEtaSelesai}
-                    onChange={(e) => setRevisedEtaSelesai(e.target.value)}
+                    onChange={(e) => {
+                      setRevisedEtaTouched(true);
+                      setRevisedEtaSelesai(e.target.value);
+                    }}
                     className="w-full p-2 border border-gray-300 rounded-lg text-sm bg-white"
                   />
                 </div>
@@ -297,13 +320,18 @@ const RepairStageModal = ({ spk, targetStage, onClose, onSuccess }) => {
                     </span>
                   </label>
                 ))}
+                {statusFisik === 'DIPAKAI_SEMENTARA' && (
+                  <div className="mt-2 bg-sky-50 border border-sky-200 text-sky-950 rounded-lg p-2.5 text-[11px] leading-relaxed">
+                    <strong>Catatan untuk Admin &amp; Pengemudi:</strong> Kendaraan hanya digunakan sementara sambil menunggu barang tiba — unit <strong>wajib dibawa kembali ke bengkel</strong> begitu sparepart datang untuk pemasangan final (perbaikan belum tuntas).
+                  </div>
+                )}
               </fieldset>
 
               <div>
                 <label htmlFor="indent-bukti-file" className="block text-xs font-semibold text-gray-700 mb-1">
                   Bukti Pemesanan / PO / Info Stok Distributor (JPG/PNG/WEBP/PDF, maks 4 MB){' '}
                   <span className={`font-normal ${recommendProof ? 'text-amber-700 font-semibold' : 'text-gray-500'}`}>
-                    {recommendProof ? '(Disarankan wajib — estimasi inden > 3 hari)' : '(Opsional)'}
+                    {recommendProof ? '(Disarankan — estimasi inden > 3 hari)' : '(Opsional)'}
                   </span>
                 </label>
                 <input
@@ -350,6 +378,80 @@ const RepairStageModal = ({ spk, targetStage, onClose, onSuccess }) => {
             </>
           )}
 
+          {targetStage === 'UPDATE_ETA' && (
+            <div className="space-y-3">
+              <div className="bg-amber-50 border-l-4 border-amber-500 text-amber-950 p-3 rounded text-xs leading-relaxed">
+                Gunakan ini jika pengiriman sparepart mundur. Tanggal mulai inden <strong>tetap dipertahankan</strong> dan riwayat ETA sebelumnya otomatis tersimpan untuk transparansi audit.
+              </div>
+              {existingIndent && (
+                <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 text-xs space-y-1">
+                  <p><strong>Sparepart:</strong> {(existingIndent.items || []).join(', ')}</p>
+                  <p>
+                    <strong>ETA Saat Ini:</strong> {formatDateShortId(existingIndent.eta_part)} •{' '}
+                    <strong>Estimasi Selesai:</strong> {formatDateShortId(existingIndent.revised_eta_selesai)}
+                  </p>
+                </div>
+              )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="update-eta-part" className="block text-xs font-semibold text-gray-700 mb-1">
+                    ETA Tiba Part Baru <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    id="update-eta-part"
+                    type="date"
+                    required
+                    value={etaPart}
+                    onChange={(e) => handleEtaPartChange(e.target.value)}
+                    className="w-full p-2 border border-gray-300 rounded-lg text-sm bg-white"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="update-revised-eta" className="block text-xs font-semibold text-gray-700 mb-1">
+                    Estimasi Selesai Baru <span className="text-gray-400 font-normal">(Otomatis +1 hari)</span>
+                  </label>
+                  <input
+                    id="update-revised-eta"
+                    type="date"
+                    required
+                    min={etaPart || undefined}
+                    value={revisedEtaSelesai}
+                    onChange={(e) => {
+                      setRevisedEtaTouched(true);
+                      setRevisedEtaSelesai(e.target.value);
+                    }}
+                    className="w-full p-2 border border-gray-300 rounded-lg text-sm bg-white"
+                  />
+                </div>
+              </div>
+              <div>
+                <label htmlFor="update-eta-reason" className="block text-xs font-semibold text-gray-700 mb-1">
+                  Alasan Perubahan ETA (Opsional / Disarankan)
+                </label>
+                <input
+                  id="update-eta-reason"
+                  type="text"
+                  maxLength={500}
+                  value={catatan}
+                  onChange={(e) => setCatatan(e.target.value)}
+                  placeholder="Contoh: Pengiriman dari gudang Jakarta tertunda 2 hari (resi #...)"
+                  className="w-full p-2.5 border border-gray-300 rounded-lg text-sm"
+                />
+              </div>
+              {etaHistory.length > 0 && (
+                <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-[11px] space-y-1">
+                  <span className="font-bold text-slate-700 block">Riwayat Perubahan ETA ({etaHistory.length}×):</span>
+                  {etaHistory.map((h, i) => (
+                    <div key={i} className="text-slate-600">
+                      • {formatDateShortId(h.prev_eta_part)} → <strong>{formatDateShortId(h.new_eta_part)}</strong>
+                      {h.reason ? ` (${h.reason})` : ''}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {targetStage === 'DIKERJAKAN' && (
             <div className="space-y-3">
               {existingIndent && (
@@ -362,7 +464,7 @@ const RepairStageModal = ({ spk, targetStage, onClose, onSuccess }) => {
                   </p>
                   <p>
                     <strong>Mulai Tunggu:</strong> {formatDateShortId(existingIndent.started_at)} •{' '}
-                    <strong>ETA Awal:</strong> {formatDateShortId(existingIndent.eta_part)}
+                    <strong>ETA:</strong> {formatDateShortId(existingIndent.eta_part)}
                   </p>
                 </div>
               )}
@@ -401,8 +503,13 @@ const RepairStageModal = ({ spk, targetStage, onClose, onSuccess }) => {
 
           {targetStage === 'SIAP_DIAMBIL' && (
             <div className="space-y-3">
-              <div className="bg-teal-50 border-l-4 border-teal-600 text-teal-900 p-3 rounded text-xs leading-relaxed">
-                Menandai <strong>Siap Diambil</strong> langsung menampilkan sinyal ke <strong>Admin Rektorat</strong> dan <strong>Pengemudi</strong> agar kendaraan segera dijemput dari bengkel sebelum proses finalisasi nota / penyelesaian SPK.
+              <div className="bg-teal-50 border-l-4 border-teal-600 text-teal-950 p-3 rounded text-xs leading-relaxed space-y-1.5">
+                <p>
+                  <strong>Kapan fitur ini dipakai?</strong> Khusus bila kendaraan sudah selesai secara fisik dan siap dijemput sopir, <strong>tetapi rincian biaya/nota belum siap diinput sekarang</strong>.
+                </p>
+                <p className="text-teal-900">
+                  Jika rincian biaya &amp; nota sudah siap, Anda <strong>tidak perlu melewati tahap ini</strong> — langsung klik tombol <strong>Selesaikan</strong>. Waktu tunggu penjemputan setelah ditandai <em>Siap Diambil</em> otomatis dipisahkan agar tidak membebani <strong>Active Repair Time</strong> bengkel.
+                </p>
               </div>
               <div>
                 <label htmlFor="pickup-catatan" className="block text-xs font-semibold text-gray-700 mb-1">
@@ -434,7 +541,7 @@ const RepairStageModal = ({ spk, targetStage, onClose, onSuccess }) => {
               type="submit"
               disabled={submitting || uploading}
               className={`cursor-pointer disabled:cursor-not-allowed w-full sm:w-auto px-5 py-2 text-sm rounded-lg text-white font-semibold disabled:opacity-60 ${
-                targetStage === 'MENUNGGU_SPAREPART'
+                targetStage === 'MENUNGGU_SPAREPART' || targetStage === 'UPDATE_ETA'
                   ? 'bg-amber-600 hover:bg-amber-700'
                   : targetStage === 'SIAP_DIAMBIL'
                   ? 'bg-teal-600 hover:bg-teal-700'
@@ -445,6 +552,8 @@ const RepairStageModal = ({ spk, targetStage, onClose, onSuccess }) => {
                 ? 'Menyimpan...'
                 : targetStage === 'MENUNGGU_SPAREPART'
                 ? 'Aktifkan Status Tunggu Part'
+                : targetStage === 'UPDATE_ETA'
+                ? 'Simpan ETA Baru'
                 : targetStage === 'SIAP_DIAMBIL'
                 ? 'Konfirmasi Siap Diambil'
                 : 'Lanjut Pengerjaan'}

@@ -20,6 +20,7 @@ import {
   SEQUENTIAL_TRANSITIONS as SEQUENTIAL_NEXT,
   formatSpkStatus
 } from '../constants/spkStatuses';
+import { parseChangeOrders } from '../constants/repairStages';
 
 const MAX_PHOTO_BYTES = 4 * 1024 * 1024;
 const MAX_NOTA_BYTES = 10 * 1024 * 1024;
@@ -323,8 +324,8 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
         e.preventDefault();
         if (!submitting && !uploadingField) onClose?.();
       }}
-      className={`m-auto p-0 rounded-xl w-[calc(100%-1.5rem)] ${
-        isWideModal ? 'max-w-5xl' : 'max-w-lg'
+      className={`m-auto p-0 rounded-xl w-[calc(100%-1rem)] ${
+        isWideModal ? 'max-w-6xl' : 'max-w-lg'
       } shadow-2xl border border-gray-200 bg-white max-h-[92vh] overflow-y-auto backdrop:bg-black/50 backdrop:backdrop-blur-xs`}
     >
       <div className="p-5 sm:p-6">
@@ -635,6 +636,9 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
                   tanggalMasukBengkel={effectiveMasukDate}
                   tanggalSelesaiBengkel={tanggalSelesaiBengkel}
                   daftarKerusakan={parseSpkJsonArray(spk.daftarKerusakan)}
+                  approvedAdditionalItems={parseChangeOrders(spk)
+                    .filter((co) => co.status === 'APPROVED')
+                    .flatMap((co) => (Array.isArray(co.items) ? co.items : []))}
                   disabled={submitting || Boolean(uploadingField)}
                 />
                 <div>
@@ -854,12 +858,19 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
             </div>
           )}
 
-          <div className="flex flex-col-reverse sm:flex-row justify-between items-center gap-2 pt-3 border-t">
-            <div className="text-xs text-gray-500">
-              {effectiveTarget === 'SELESAI' && billingSummary.grandTotal > 0 && (
+          <div className="sticky bottom-0 z-20 -mx-5 sm:-mx-6 px-5 sm:px-6 py-3 mt-4 bg-white/95 backdrop-blur-xs border-t border-gray-200 shadow-[0_-4px_12px_-6px_rgba(0,0,0,0.08)] flex flex-col-reverse sm:flex-row justify-between items-center gap-2">
+            <div className="text-xs text-gray-600">
+              {effectiveTarget === 'SELESAI' && (
                 <span>
-                  Grand Total tersimpan otomatis:{' '}
-                  <strong className="text-emerald-800 font-mono">Rp {billingSummary.grandTotal.toLocaleString('id-ID')}</strong>
+                  Grand Total:{' '}
+                  <strong className="text-sm text-emerald-800 font-mono">
+                    Rp {billingSummary.grandTotal.toLocaleString('id-ID')}
+                  </strong>
+                  {billingSummary.jumlahItemJasaManual > 0 && (
+                    <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">
+                      {billingSummary.jumlahItemJasaManual} Manual
+                    </span>
+                  )}
                 </span>
               )}
             </div>

@@ -77,7 +77,8 @@ test('runMigrations marks legacy vehicle STNK migration and runs RBAC + workflow
     '20261230163000-add-rekap-historis-to-spk.js',
     '20261230173000-add-repair-stage-indent-queue-to-spk.js',
     '20261230180000-add-change-order-and-chat-meta-to-spk.js',
-    '20261230190000-add-invoice-batches-and-warranty-claims.js'
+    '20261230190000-add-invoice-batches-and-warranty-claims.js',
+    '20261230200000-add-tanggal-rencana-masuk-to-spk.js'
   ]);
   assert.ok(addedSpkCols.includes('created_by'));
   assert.ok(addedSpkCols.includes('foto_kondisi_awal'));
@@ -88,6 +89,7 @@ test('runMigrations marks legacy vehicle STNK migration and runs RBAC + workflow
   assert.ok(addedSpkCols.includes('is_rekap_historis'));
   assert.ok(addedSpkCols.includes('tahap_perbaikan'));
   assert.ok(addedSpkCols.includes('status_antrean'));
+  assert.ok(addedSpkCols.includes('tanggal_rencana_masuk'));
   assert.ok(addedSpkCols.includes('change_orders'));
   assert.ok(addedSpkCols.includes('chat_meta'));
   assert.ok(addedSpkCols.includes('invoice_batch_id'));

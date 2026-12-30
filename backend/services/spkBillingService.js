@@ -54,6 +54,7 @@ const ensureBillingAuditColumns = async () => {
             ['riwayat_tahap_perbaikan', { type: DataTypes.JSON, allowNull: true }],
             ['status_antrean', { type: DataTypes.STRING(30), allowNull: true }],
             ['catatan_antrean', { type: DataTypes.STRING(250), allowNull: true }],
+            ['tanggal_rencana_masuk', { type: DataTypes.DATEONLY, allowNull: true }],
             ['change_orders', { type: DataTypes.JSON, allowNull: true }],
             ['chat_meta', { type: DataTypes.JSON, allowNull: true }],
             ['invoice_batch_id', { type: DataTypes.UUID, allowNull: true }],
@@ -453,10 +454,11 @@ const toIsoDateOnly = (raw) => {
 };
 
 /**
- * Computes the 3 separated SLA metrics:
+ * Computes separated SLA metrics:
  * - totalDowntimeDays: Masuk -> Selesai (or Masuk -> today if still in repair)
  * - partsWaitingDays: sum of MENUNGGU_SPAREPART intervals (rounded whole days)
- * - activeRepairDays: max(0, totalDowntimeDays - partsWaitingDays)
+ * - pickupWaitingDays: sum of SIAP_DIAMBIL intervals (unit ready, waiting driver pickup)
+ * - activeRepairDays: max(0, totalDowntimeDays - partsWaitingDays - pickupWaitingDays)
  */
 const computeSlaMetrics = (spk, referenceDateIso = null) => {
   if (!spk || spk.is_rekap_historis) {
@@ -464,6 +466,7 @@ const computeSlaMetrics = (spk, referenceDateIso = null) => {
       isNonSla: Boolean(spk?.is_rekap_historis),
       totalDowntimeDays: null,
       partsWaitingDays: 0,
+      pickupWaitingDays: 0,
       activeRepairDays: null
     };
   }
@@ -473,16 +476,28 @@ const computeSlaMetrics = (spk, referenceDateIso = null) => {
     : (parseJsonSafe(spk.riwayat_tahap_perbaikan) || []);
 
   let partsWaitingDays = 0;
+  let pickupWaitingDays = 0;
   for (const entry of logs) {
-    if (!entry || entry.tahap !== 'MENUNGGU_SPAREPART') continue;
-    if (typeof entry.durasi_hari === 'number' && Number.isFinite(entry.durasi_hari) && entry.ended_at) {
-      partsWaitingDays += Math.max(0, entry.durasi_hari);
-      continue;
+    if (!entry) continue;
+    if (entry.tahap === 'MENUNGGU_SPAREPART') {
+      if (typeof entry.durasi_hari === 'number' && Number.isFinite(entry.durasi_hari) && entry.ended_at) {
+        partsWaitingDays += Math.max(0, entry.durasi_hari);
+        continue;
+      }
+      const startIso = toIsoDateOnly(entry.started_at);
+      const endIso = toIsoDateOnly(entry.ended_at) || spk.tanggalSelesaiBengkel || refIso;
+      const diff = computeLeadTimeDays(startIso, endIso);
+      if (diff !== null) partsWaitingDays += diff;
+    } else if (entry.tahap === 'SIAP_DIAMBIL') {
+      if (typeof entry.durasi_hari === 'number' && Number.isFinite(entry.durasi_hari) && entry.ended_at) {
+        pickupWaitingDays += Math.max(0, entry.durasi_hari);
+        continue;
+      }
+      const startIso = toIsoDateOnly(entry.started_at);
+      const endIso = toIsoDateOnly(entry.ended_at) || spk.tanggalSelesaiBengkel || refIso;
+      const diff = computeLeadTimeDays(startIso, endIso);
+      if (diff !== null) pickupWaitingDays += diff;
     }
-    const startIso = toIsoDateOnly(entry.started_at);
-    const endIso = toIsoDateOnly(entry.ended_at) || spk.tanggalSelesaiBengkel || refIso;
-    const diff = computeLeadTimeDays(startIso, endIso);
-    if (diff !== null) partsWaitingDays += diff;
   }
 
   const endDateForDowntime = spk.tanggalSelesaiBengkel || (spk.status === 'DALAM_PERBAIKAN' ? refIso : null);
@@ -492,15 +507,18 @@ const computeSlaMetrics = (spk, referenceDateIso = null) => {
       isNonSla: false,
       totalDowntimeDays: null,
       partsWaitingDays,
+      pickupWaitingDays,
       activeRepairDays: null
     };
   }
   const cappedPartsWaiting = Math.min(partsWaitingDays, totalDowntimeDays);
-  const activeRepairDays = Math.max(0, totalDowntimeDays - cappedPartsWaiting);
+  const cappedPickupWaiting = Math.min(pickupWaitingDays, Math.max(0, totalDowntimeDays - cappedPartsWaiting));
+  const activeRepairDays = Math.max(0, totalDowntimeDays - cappedPartsWaiting - cappedPickupWaiting);
   return {
     isNonSla: false,
     totalDowntimeDays,
     partsWaitingDays: cappedPartsWaiting,
+    pickupWaitingDays: cappedPickupWaiting,
     activeRepairDays
   };
 };

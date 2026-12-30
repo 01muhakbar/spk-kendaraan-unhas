@@ -106,28 +106,48 @@ export const getIndentAlertStatus = (spk, todayIso = getLocalTodayISO()) => {
   };
 };
 
-/** Computes the 3 separated SLA metrics matching backend logic. */
+export const addDaysIso = (isoDate, days = 1) => {
+  if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(String(isoDate))) return '';
+  const ts = Date.parse(`${isoDate}T00:00:00Z`);
+  if (Number.isNaN(ts)) return '';
+  return new Date(ts + days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+};
+
+/** Computes the separated SLA metrics matching backend logic (including pickupWaitingDays). */
 export const computeFrontendSlaMetrics = (spk, todayIso = getLocalTodayISO()) => {
   if (!spk || spk.is_rekap_historis) {
     return {
       isNonSla: Boolean(spk?.is_rekap_historis),
       totalDowntimeDays: null,
       partsWaitingDays: 0,
+      pickupWaitingDays: 0,
       activeRepairDays: null
     };
   }
   const logs = parseStageHistory(spk);
   let partsWaitingDays = 0;
+  let pickupWaitingDays = 0;
   for (const entry of logs) {
-    if (entry.tahap !== 'MENUNGGU_SPAREPART') continue;
-    if (typeof entry.durasi_hari === 'number' && Number.isFinite(entry.durasi_hari) && entry.ended_at) {
-      partsWaitingDays += Math.max(0, entry.durasi_hari);
-      continue;
+    if (!entry) continue;
+    if (entry.tahap === 'MENUNGGU_SPAREPART') {
+      if (typeof entry.durasi_hari === 'number' && Number.isFinite(entry.durasi_hari) && entry.ended_at) {
+        partsWaitingDays += Math.max(0, entry.durasi_hari);
+        continue;
+      }
+      const startIso = entry.started_at ? String(entry.started_at).slice(0, 10) : null;
+      const endIso = entry.ended_at ? String(entry.ended_at).slice(0, 10) : (spk.tanggalSelesaiBengkel || todayIso);
+      const diff = computeLeadTimeDays(startIso, endIso);
+      if (diff !== null) partsWaitingDays += diff;
+    } else if (entry.tahap === 'SIAP_DIAMBIL') {
+      if (typeof entry.durasi_hari === 'number' && Number.isFinite(entry.durasi_hari) && entry.ended_at) {
+        pickupWaitingDays += Math.max(0, entry.durasi_hari);
+        continue;
+      }
+      const startIso = entry.started_at ? String(entry.started_at).slice(0, 10) : null;
+      const endIso = entry.ended_at ? String(entry.ended_at).slice(0, 10) : (spk.tanggalSelesaiBengkel || todayIso);
+      const diff = computeLeadTimeDays(startIso, endIso);
+      if (diff !== null) pickupWaitingDays += diff;
     }
-    const startIso = entry.started_at ? String(entry.started_at).slice(0, 10) : null;
-    const endIso = entry.ended_at ? String(entry.ended_at).slice(0, 10) : (spk.tanggalSelesaiBengkel || todayIso);
-    const diff = computeLeadTimeDays(startIso, endIso);
-    if (diff !== null) partsWaitingDays += diff;
   }
 
   const endDate = spk.tanggalSelesaiBengkel || (spk.status === 'DALAM_PERBAIKAN' ? todayIso : null);
@@ -137,15 +157,18 @@ export const computeFrontendSlaMetrics = (spk, todayIso = getLocalTodayISO()) =>
       isNonSla: false,
       totalDowntimeDays: null,
       partsWaitingDays,
+      pickupWaitingDays,
       activeRepairDays: null
     };
   }
   const cappedParts = Math.min(partsWaitingDays, totalDowntimeDays);
+  const cappedPickup = Math.min(pickupWaitingDays, Math.max(0, totalDowntimeDays - cappedParts));
   return {
     isNonSla: false,
     totalDowntimeDays,
     partsWaitingDays: cappedParts,
-    activeRepairDays: Math.max(0, totalDowntimeDays - cappedParts)
+    pickupWaitingDays: cappedPickup,
+    activeRepairDays: Math.max(0, totalDowntimeDays - cappedParts - cappedPickup)
   };
 };
 

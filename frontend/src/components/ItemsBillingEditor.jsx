@@ -27,6 +27,7 @@ const ItemsBillingEditor = ({
   tanggalMasukBengkel = '',
   tanggalSelesaiBengkel = '',
   daftarKerusakan = [],
+  approvedAdditionalItems = [],
   disabled = false,
   maxRows = 100
 }) => {
@@ -38,6 +39,36 @@ const ItemsBillingEditor = ({
   const cleanDriverItems = Array.isArray(daftarKerusakan)
     ? daftarKerusakan.map((item) => (typeof item === 'string' ? item.trim() : '')).filter(Boolean)
     : [];
+
+  const missingApprovedItems = (Array.isArray(approvedAdditionalItems) ? approvedAdditionalItems : []).filter((it) => {
+    const name = String(it?.jenisPekerjaan || '').trim().toLowerCase();
+    if (!name) return false;
+    return !rows.some((r) => String(r?.jenisPekerjaan || '').trim().toLowerCase() === name);
+  });
+
+  const handlePullApprovedItems = () => {
+    if (missingApprovedItems.length === 0) return;
+    const mapped = missingApprovedItems.map((it) => {
+      const sp = Number(it.biayaSparepart) || 0;
+      const js = it.jasaService !== undefined && it.jasaService !== null
+        ? Number(it.jasaService)
+        : (it.biayaJasa !== undefined && it.biayaJasa !== null ? Number(it.biayaJasa) : computeAutoJasa(sp, tarifJasaPersen));
+      return {
+        tanggalBeli: tanggalMasukBengkel || '',
+        jenisPekerjaan: String(it.jenisPekerjaan || '').trim(),
+        satuan: String(it.satuan || 'pcs').trim(),
+        kuantitas: String(it.kuantitas || '1').trim(),
+        biayaSparepart: sp > 0 ? String(sp) : '',
+        jasaService: js > 0 ? String(js) : '',
+        jasaManual: Boolean(it.jasaManual),
+        catatanJasaManual: String(it.catatanJasaManual || '')
+      };
+    });
+    const existingNonEmpty = rows.filter((r) => !isRowEmpty(r));
+    onChangeRows([...existingNonEmpty, ...mapped].slice(0, maxRows));
+    setRestoredNotice(`${mapped.length} item tambahan yang sudah disetujui Admin berhasil ditarik otomatis ke tabel.`);
+    setTimeout(() => setRestoredNotice(''), 5000);
+  };
 
   const summary = computeFrontendBillingSummary(rows, tarifJasaPersen);
 
@@ -202,6 +233,17 @@ const ItemsBillingEditor = ({
           <span className="text-slate-500">(bukan PPN • input Sparepart = total per baris)</span>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
+          {missingApprovedItems.length > 0 && (
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={handlePullApprovedItems}
+              className="cursor-pointer disabled:opacity-50 px-2.5 py-1 text-xs font-semibold rounded-md bg-emerald-50 border border-emerald-300 hover:bg-emerald-100 text-emerald-900"
+              title="Tarik otomatis item tambahan biaya yang telah disetujui Admin"
+            >
+              + Tarik Item Disetujui ({missingApprovedItems.length})
+            </button>
+          )}
           {cleanDriverItems.length > 0 && (
             <button
               type="button"
@@ -331,18 +373,18 @@ const ItemsBillingEditor = ({
         aria-label="Tabel rincian pekerjaan dan biaya perbaikan"
         className="overflow-x-auto border border-gray-200 rounded-lg bg-white max-h-[380px] overflow-y-auto"
       >
-        <table className="w-full min-w-[920px] text-left text-xs border-collapse">
+        <table className="w-full min-w-[820px] text-left text-xs border-collapse">
           <thead className="bg-gray-100 border-b border-gray-200 text-gray-700 sticky top-0 z-10">
             <tr>
               <th scope="col" className="p-2 text-center w-8">No</th>
-              <th scope="col" className="p-2 w-32">Tgl Beli</th>
-              <th scope="col" className="p-2 min-w-[235px]">Keterangan / Item Pekerjaan *</th>
-              <th scope="col" className="p-2 w-16 text-center">Qty</th>
-              <th scope="col" className="p-2 w-24">Satuan</th>
-              <th scope="col" className="p-2 min-w-[148px] text-right">Sparepart (Rp)</th>
-              <th scope="col" className="p-2 min-w-[148px] text-right">Jasa Service ({tarifJasaPersen}%)</th>
-              <th scope="col" className="p-2 min-w-[132px] text-right">Jumlah (Rp)</th>
-              <th scope="col" className="p-2 w-10 text-center">Aksi</th>
+              <th scope="col" className="p-2 w-[116px]">Tgl Beli</th>
+              <th scope="col" className="p-2 min-w-[190px]">Keterangan / Item Pekerjaan *</th>
+              <th scope="col" className="p-2 w-14 text-center">Qty</th>
+              <th scope="col" className="p-2 w-20">Satuan</th>
+              <th scope="col" className="p-2 w-[128px] text-right">Sparepart (Rp)</th>
+              <th scope="col" className="p-2 w-[128px] text-right">Jasa ({tarifJasaPersen}%)</th>
+              <th scope="col" className="p-2 w-[112px] text-right">Jumlah (Rp)</th>
+              <th scope="col" className="p-2 w-9 text-center">Aksi</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
@@ -463,7 +505,7 @@ const ItemsBillingEditor = ({
                       aria-label={`Satuan baris ${idx + 1}`}
                       value={row.satuan}
                       onChange={(e) => handleFieldChange(idx, 'satuan', e.target.value)}
-                      placeholder="pcs / set"
+                      placeholder="pcs"
                       className="w-full p-1.5 border border-gray-300 rounded text-xs bg-white"
                     />
                   </td>

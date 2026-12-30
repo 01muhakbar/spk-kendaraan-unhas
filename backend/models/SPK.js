@@ -102,6 +102,10 @@ const SPK = sequelize.define('SPK', {
     type: DataTypes.STRING(250),
     allowNull: true
   },
+  tanggal_rencana_masuk: {
+    type: DataTypes.DATEONLY,
+    allowNull: true
+  },
   change_orders: {
     type: DataTypes.JSON,
     allowNull: true

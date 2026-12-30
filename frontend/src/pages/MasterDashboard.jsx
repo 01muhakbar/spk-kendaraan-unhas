@@ -173,6 +173,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
   const [bulkArchiving, setBulkArchiving] = useState(false);
   const [vendorNoteSpk, setVendorNoteSpk] = useState(null);
   const [changeOrderSpk, setChangeOrderSpk] = useState(null);
+  const [openProgressMenuId, setOpenProgressMenuId] = useState(null);
   const [invoicePreselectIds, setInvoicePreselectIds] = useState([]);
   const [pekerjaanModalState, setPekerjaanModalState] = useState({ spk: null, tab: 'editor' });
   const [liveConnected, setLiveConnected] = useState(false);
@@ -2067,66 +2068,160 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                         </button>
                       </>
                     )}
-                    {(isAdmin || isVendor) && spk.status === 'DALAM_PERBAIKAN' && (
-                      <>
-                        {spk.tahap_perbaikan === 'MENUNGGU_SPAREPART' ? (
-                          <button
-                            type="button"
-                            onClick={() => setRepairStageModal({ spk, targetStage: 'DIKERJAKAN' })}
-                            className={`bg-blue-600 hover:bg-blue-700 text-white ${btnBase}`}
-                            title="Sparepart sudah tiba — lanjutkan pengerjaan & hentikan timer tunggu part"
-                          >
-                            ▶ Part Tiba
-                          </button>
-                        ) : spk.tahap_perbaikan !== 'SIAP_DIAMBIL' ? (
-                          <>
+                    {(isAdmin || isVendor) && spk.status === 'DALAM_PERBAIKAN' && (() => {
+                      const stage = spk.tahap_perbaikan || 'DIKERJAKAN';
+                      const isIndent = stage === 'MENUNGGU_SPAREPART';
+                      const isReadyPickup = stage === 'SIAP_DIAMBIL';
+                      const menuKey = `${spk.id}-${isMobile ? 'm' : 'd'}`;
+                      const menuOpen = openProgressMenuId === menuKey;
+                      return (
+                        <>
+                          {isIndent ? (
                             <button
                               type="button"
-                              onClick={() => setRepairStageModal({ spk, targetStage: 'MENUNGGU_SPAREPART' })}
-                              className={`bg-yellow-500 hover:bg-yellow-600 text-yellow-950 ${btnBase}`}
-                              title="Tunda pengerjaan karena menunggu suku cadang (Inden)"
+                              onClick={() => {
+                                setOpenProgressMenuId(null);
+                                setRepairStageModal({ spk, targetStage: 'DIKERJAKAN' });
+                              }}
+                              className={`bg-blue-600 hover:bg-blue-700 text-white ${btnBase}`}
+                              title="Sparepart sudah tiba — lanjutkan pengerjaan & hentikan timer tunggu part"
                             >
-                              ⏸ Tunggu Part
+                              ▶ Part Tiba
                             </button>
+                          ) : (
                             <button
                               type="button"
-                              onClick={() => setRepairStageModal({ spk, targetStage: 'SIAP_DIAMBIL' })}
-                              className={`bg-teal-600 hover:bg-teal-700 text-white ${btnBase}`}
-                              title="Tandai kendaraan sudah selesai fisik & siap diambil"
+                              onClick={() => {
+                                setOpenProgressMenuId(null);
+                                setTransitionState({ spk, targetStatus: 'SELESAI' });
+                              }}
+                              className={`bg-emerald-600 hover:bg-emerald-700 text-white ${btnBase}`}
                             >
-                              🚗 Siap Diambil
+                              {isReadyPickup ? 'Input Rincian & Selesaikan' : 'Selesaikan'}
                             </button>
-                          </>
-                        ) : null}
-                        {isVendor && (
-                          <button
-                            type="button"
-                            onClick={() => setChangeOrderSpk(spk)}
-                            className={`bg-orange-100 hover:bg-orange-200 text-orange-900 border border-orange-300 ${btnBase}`}
-                            title="Ajukan persetujuan tambahan pekerjaan/biaya di luar keluhan awal"
-                          >
-                            + Biaya Tambahan
-                          </button>
-                        )}
-                        {isAdmin && hasPendingChangeOrder(spk) && (
-                          <button
-                            type="button"
-                            onClick={() => setChangeOrderSpk(spk)}
-                            className={`bg-orange-600 hover:bg-orange-700 text-white ${btnBase}`}
-                            title="Tinjau dan putuskan pengajuan tambahan biaya bengkel"
-                          >
-                            📝 Tinjau Tambahan
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => setTransitionState({ spk, targetStatus: 'SELESAI' })}
-                          className={`bg-emerald-600 hover:bg-emerald-700 text-white ${btnBase}`}
-                        >
-                          Selesaikan
-                        </button>
-                      </>
-                    )}
+                          )}
+
+                          {isAdmin && hasPendingChangeOrder(spk) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenProgressMenuId(null);
+                                setChangeOrderSpk(spk);
+                              }}
+                              className={`bg-orange-600 hover:bg-orange-700 text-white ${btnBase}`}
+                              title="Tinjau dan putuskan pengajuan tambahan biaya bengkel"
+                            >
+                              📝 Tinjau Tambahan
+                            </button>
+                          )}
+
+                          <div className="relative inline-block">
+                            <button
+                              type="button"
+                              aria-expanded={menuOpen}
+                              aria-haspopup="menu"
+                              onClick={() => setOpenProgressMenuId(menuOpen ? null : menuKey)}
+                              className={`bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 ${btnBase}`}
+                              title="Opsi progres perbaikan tambahan (opsional)"
+                            >
+                              ⋯ {isIndent ? 'Opsi' : 'Update Progres'} ▾
+                            </button>
+                            {menuOpen && (
+                              <>
+                                <div
+                                  className="fixed inset-0 z-30"
+                                  aria-hidden="true"
+                                  onClick={() => setOpenProgressMenuId(null)}
+                                />
+                                <div
+                                  role="menu"
+                                  className="absolute right-0 mt-1 w-52 bg-white rounded-xl shadow-xl border border-gray-200 py-1 z-40 text-left text-xs"
+                                >
+                                  {isIndent ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        role="menuitem"
+                                        onClick={() => {
+                                          setOpenProgressMenuId(null);
+                                          setRepairStageModal({ spk, targetStage: 'UPDATE_ETA' });
+                                        }}
+                                        className="cursor-pointer w-full text-left px-3 py-2 hover:bg-amber-50 text-gray-800 font-medium flex items-center gap-2"
+                                      >
+                                        <span>📅</span> Perbarui ETA Inden
+                                      </button>
+                                      <button
+                                        type="button"
+                                        role="menuitem"
+                                        onClick={() => {
+                                          setOpenProgressMenuId(null);
+                                          setChangeOrderSpk(spk);
+                                        }}
+                                        className="cursor-pointer w-full text-left px-3 py-2 hover:bg-orange-50 text-gray-800 font-medium flex items-center gap-2"
+                                      >
+                                        <span>📝</span> Ajukan Biaya Tambahan
+                                      </button>
+                                      <div className="my-1 border-t border-gray-100" />
+                                      <button
+                                        type="button"
+                                        role="menuitem"
+                                        onClick={() => {
+                                          setOpenProgressMenuId(null);
+                                          setTransitionState({ spk, targetStatus: 'SELESAI' });
+                                        }}
+                                        className="cursor-pointer w-full text-left px-3 py-2 hover:bg-emerald-50 text-emerald-700 font-semibold flex items-center gap-2"
+                                      >
+                                        <span>✅</span> Langsung Selesaikan
+                                      </button>
+                                    </>
+                                  ) : (
+                                    <>
+                                      {!isReadyPickup && (
+                                        <button
+                                          type="button"
+                                          role="menuitem"
+                                          onClick={() => {
+                                            setOpenProgressMenuId(null);
+                                            setRepairStageModal({ spk, targetStage: 'MENUNGGU_SPAREPART' });
+                                          }}
+                                          className="cursor-pointer w-full text-left px-3 py-2 hover:bg-yellow-50 text-gray-800 font-medium flex items-center gap-2"
+                                        >
+                                          <span>⏸</span> Tunda (Tunggu Sparepart)
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        role="menuitem"
+                                        onClick={() => {
+                                          setOpenProgressMenuId(null);
+                                          setChangeOrderSpk(spk);
+                                        }}
+                                        className="cursor-pointer w-full text-left px-3 py-2 hover:bg-orange-50 text-gray-800 font-medium flex items-center gap-2"
+                                      >
+                                        <span>📝</span> Ajukan Biaya Tambahan
+                                      </button>
+                                      {!isReadyPickup && (
+                                        <button
+                                          type="button"
+                                          role="menuitem"
+                                          onClick={() => {
+                                            setOpenProgressMenuId(null);
+                                            setRepairStageModal({ spk, targetStage: 'SIAP_DIAMBIL' });
+                                          }}
+                                          className="cursor-pointer w-full text-left px-3 py-2 hover:bg-teal-50 text-teal-800 font-medium flex items-center gap-2"
+                                        >
+                                          <span>🚗</span> Tandai Siap Diambil
+                                        </button>
+                                      )}
+                                    </>
+                                  )}
+                                </div>
+                              </>
+                            )}
+                          </div>
+                        </>
+                      );
+                    })()}
                     {(isAdmin || isVendor) && isSpkWaitingNota(spk) && (
                       <button
                         type="button"
@@ -2561,10 +2656,13 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                   </div>
 
                   {isVendor && (
-                    <div className="bg-slate-50 border border-slate-200 text-slate-700 rounded-lg px-3.5 py-2.5 mb-4 text-xs flex flex-wrap items-center justify-between gap-2">
-                      <span>
-                        <strong>Alur Kerja Bengkel:</strong> <strong>SPK Terbit</strong> → klik <strong>Mulai Perbaikan</strong> → <strong>Dalam Perbaikan</strong> → klik <strong>Selesaikan</strong> (isi Tgl Selesai, Masa Garansi, Rincian Sparepart + Jasa, &amp; Nota/Nomor Invoice). Jika nota menyusul, status menjadi <strong>Selesai (Menunggu Nota)</strong> — nota <strong>wajib diunggah</strong> melalui tombol <strong>Unggah Nota</strong> sebelum SPK dapat masuk tahap <strong>Arsip (Siap Bayar)</strong>.
-                      </span>
+                    <div className="bg-slate-50 border border-slate-200 text-slate-700 rounded-lg px-3.5 py-2.5 mb-4 text-xs leading-relaxed space-y-1">
+                      <p>
+                        <strong>Alur Wajib Bengkel:</strong> <strong>SPK Terbit</strong> → klik <strong>Mulai Perbaikan</strong> → klik <strong>Selesaikan</strong> (isi Tgl Selesai, Masa Garansi, Rincian Sparepart + Jasa, &amp; Nota/Invoice). Jika nota menyusul, status menjadi <strong>Selesai (Menunggu Nota)</strong> — nota <strong>wajib diunggah</strong> agar SPK bisa masuk <strong>Arsip (Siap Ditagih)</strong>.
+                      </p>
+                      <p className="text-slate-600">
+                        <strong>Opsi Tambahan (Opsional — hanya bila diperlukan):</strong> gunakan <strong>🕒 Antrean</strong> bila unit belum diantar/dijadwalkan, atau menu <strong>⋯ Update Progres</strong> saat pengerjaan untuk <em>Tunda (Tunggu Sparepart)</em>, <em>Ajukan Biaya Tambahan</em>, maupun <em>Tandai Siap Diambil</em> (jika mobil siap dijemput sebelum nota selesai).
+                      </p>
                     </div>
                   )}
 
@@ -2935,6 +3033,9 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                                   {qMeta && (
                                     <span className={`px-2 py-0.5 rounded-full font-semibold border ${qMeta.badgeClass}`}>
                                       {qMeta.label}
+                                      {spk.status_antrean === 'DIJADWALKAN' && spk.tanggal_rencana_masuk
+                                        ? `: ${formatDateShortId(spk.tanggal_rencana_masuk)}`
+                                        : ''}
                                     </span>
                                   )}
                                 </div>
@@ -3271,6 +3372,9 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                                       {qMeta && (
                                         <span className={`px-2 py-0.5 rounded-full font-semibold border whitespace-nowrap ${qMeta.badgeClass}`} title={spk.catatan_antrean || qMeta.label}>
                                           {qMeta.label}
+                                          {spk.status_antrean === 'DIJADWALKAN' && spk.tanggal_rencana_masuk
+                                            ? `: ${formatDateShortId(spk.tanggal_rencana_masuk)}`
+                                            : ''}
                                         </span>
                                       )}
                                     </div>
@@ -5204,6 +5308,8 @@ const MasterDashboard = ({ onSettingsSaved }) => {
             setSpks((prev) => prev.map((item) => (item.id === updatedSpk.id ? updatedSpk : item)));
             const stageLabel = repairStageModal.targetStage === 'MENUNGGU_SPAREPART'
               ? 'Menunggu Sparepart (Inden)'
+              : repairStageModal.targetStage === 'UPDATE_ETA'
+              ? 'ETA Inden Diperbarui'
               : repairStageModal.targetStage === 'SIAP_DIAMBIL'
               ? 'Siap Diambil'
               : 'Lanjut Dikerjakan';

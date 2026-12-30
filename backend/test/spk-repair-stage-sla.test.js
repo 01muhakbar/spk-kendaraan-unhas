@@ -425,6 +425,7 @@ test('CSV export includes separated SLA columns, tahap perbaikan, status fisik, 
   assert.match(csvAll.text, /Tahap Perbaikan/);
   assert.match(csvAll.text, /Total Downtime \(Hari\)/);
   assert.match(csvAll.text, /Durasi Tunggu Part \(Hari\)/);
+  assert.match(csvAll.text, /Durasi Tunggu Jemput \(Hari\)/);
   assert.match(csvAll.text, /Active Repair Time \(Hari\)/);
   assert.match(csvAll.text, /Status Fisik Kendaraan/);
   assert.match(csvAll.text, /ETA Part/);
@@ -432,4 +433,114 @@ test('CSV export includes separated SLA columns, tahap perbaikan, status fisik, 
   assert.match(csvAll.text, /MENGINAP_BENGKEL/);
   assert.match(csvAll.text, /2026-12-18/);
   assert.doesNotMatch(csvAll.text, /426\/RT\/P-Kend\/2026/);
+});
+
+test('UPDATE_ETA preserves started_at & logs eta_history, and SIAP_DIAMBIL pickup wait excludes from Active Repair Time', async () => {
+  // Start indent on 2026-12-02 (initial ETA 2026-12-04)
+  const p1 = await api('/spk/spk-repair/repair-stage', {
+    method: 'PATCH',
+    cookie: vendorCookie,
+    body: {
+      tahap_perbaikan: 'MENUNGGU_SPAREPART',
+      items: ['Sensor ABS'],
+      alasan_inden: 'INDEN_PUSAT',
+      eta_part: '2026-12-04',
+      revised_eta_selesai: '2026-12-05',
+      status_fisik_kendaraan: 'MENGINAP_BENGKEL',
+      tanggal_mulai: '2026-12-02'
+    }
+  });
+  assert.equal(p1.status, 200);
+
+  // Update ETA to 2026-12-06 (reason recorded, started_at preserved!)
+  const upd = await api('/spk/spk-repair/repair-stage', {
+    method: 'PATCH',
+    cookie: vendorCookie,
+    body: {
+      tahap_perbaikan: 'UPDATE_ETA',
+      eta_part: '2026-12-06',
+      revised_eta_selesai: '2026-12-07',
+      catatan: 'Pengiriman tertunda kurir'
+    }
+  });
+  assert.equal(upd.status, 200);
+  assert.equal(upd.body.indent_info.started_at, '2026-12-02');
+  assert.equal(upd.body.indent_info.eta_part, '2026-12-06');
+  assert.equal(upd.body.indent_info.eta_history.length, 1);
+  assert.equal(upd.body.indent_info.eta_history[0].prev_eta_part, '2026-12-04');
+  assert.equal(auditLogs.some((l) => l.aksi === 'UPDATE_INDENT_ETA'), true);
+
+  // Resume on 2026-12-05 (3 days parts waiting)
+  await api('/spk/spk-repair/repair-stage', {
+    method: 'PATCH',
+    cookie: vendorCookie,
+    body: { tahap_perbaikan: 'DIKERJAKAN', tanggal_tiba: '2026-12-05' }
+  });
+
+  // Mark SIAP_DIAMBIL on 2026-12-09 (2 days waiting driver pickup until SELESAI on 2026-12-11)
+  await api('/spk/spk-repair/repair-stage', {
+    method: 'PATCH',
+    cookie: vendorCookie,
+    body: { tahap_perbaikan: 'SIAP_DIAMBIL', tanggal_tiba: '2026-12-09', catatan: 'Siap diambil di bengkel' }
+  });
+
+  // Finish on 2026-12-11 (Masuk 2026-12-01 -> Total = 10d, Tunggu Part = 3d, Tunggu Jemput = 2d => Active Repair = 5d!)
+  const fin = await api('/spk/spk-repair/transition', {
+    method: 'PATCH',
+    cookie: vendorCookie,
+    body: {
+      targetStatus: 'SELESAI',
+      tanggalMasukBengkel: '2026-12-01',
+      tanggalSelesaiBengkel: '2026-12-11',
+      garansiSatuan: 'TANPA_GARANSI',
+      nomor_nota: 'INV-NOMOR-ONLY-001',
+      tanggal_nota: '2026-12-11',
+      tabelPekerjaan: [{ jenisPekerjaan: 'Sensor ABS', satuan: 'pcs', kuantitas: '1', biayaSparepart: 500000 }]
+    }
+  });
+  assert.equal(fin.status, 200);
+  const sla = computeSlaMetrics(fin.body);
+  assert.equal(sla.totalDowntimeDays, 10);
+  assert.equal(sla.partsWaitingDays, 3);
+  assert.equal(sla.pickupWaitingDays, 2);
+  assert.equal(sla.activeRepairDays, 5);
+
+  // Explicit Audit Gate check: nomor_nota filled WITHOUT nota_url still blocks ARSIP (400)
+  const blockedArchive = await api('/spk/spk-repair/transition', {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: { targetStatus: 'ARSIP', konfirmasi_serah_terima: true }
+  });
+  assert.equal(blockedArchive.status, 400);
+  assert.match(blockedArchive.body.error, /Nota Perbaikan wajib diunggah/);
+});
+
+test('DIJADWALKAN queue status requires tanggal_rencana_masuk and Change Order persists foto_temuan_url', async () => {
+  const missingDate = await api('/spk/spk-terbit/queue-status', {
+    method: 'PATCH',
+    cookie: vendorCookie,
+    body: { status_antrean: 'DIJADWALKAN' }
+  });
+  assert.equal(missingDate.status, 400);
+
+  const okQueue = await api('/spk/spk-terbit/queue-status', {
+    method: 'PATCH',
+    cookie: vendorCookie,
+    body: { status_antrean: 'DIJADWALKAN', tanggal_rencana_masuk: '2026-12-31', catatan_antrean: 'Pukul 09.00' }
+  });
+  assert.equal(okQueue.status, 200);
+  assert.equal(okQueue.body.tanggal_rencana_masuk, '2026-12-31');
+
+  // Change order with foto_temuan_url
+  const coRes = await api('/spk/spk-repair/change-orders', {
+    method: 'POST',
+    cookie: vendorCookie,
+    body: {
+      alasan_tambahan: 'Seal transmisi bocor parah',
+      foto_temuan_url: 'https://res.cloudinary.com/demo/image/upload/seal-bocor.jpg',
+      items: [{ jenisPekerjaan: 'Seal transmisi', satuan: 'pcs', kuantitas: '1', biayaSparepart: 300000 }]
+    }
+  });
+  assert.equal(coRes.status, 201);
+  assert.equal(coRes.body.change_orders[0].foto_temuan_url, 'https://res.cloudinary.com/demo/image/upload/seal-bocor.jpg');
 });

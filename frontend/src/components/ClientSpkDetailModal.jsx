@@ -301,6 +301,22 @@ const ClientSpkDetailModal = ({
                   <strong>Alasan:</strong> {formatIndentReason(indentInfo.alasan_inden)} •{' '}
                   <strong>Status Fisik Unit:</strong> <span className="font-semibold">{formatPhysicalStatus(indentInfo.status_fisik_kendaraan)}</span>
                 </p>
+                {indentInfo.status_fisik_kendaraan === 'DIPAKAI_SEMENTARA' && (
+                  <p className="bg-sky-50 border border-sky-200 text-sky-900 rounded px-2 py-1 text-[11px]">
+                    ℹ <strong>Pengingat:</strong> Kendaraan hanya digunakan sementara — <strong>wajib dibawa kembali ke bengkel</strong> begitu sparepart tiba untuk pemasangan final.
+                  </p>
+                )}
+                {Array.isArray(indentInfo.eta_history) && indentInfo.eta_history.length > 0 && (
+                  <div className="bg-white/80 border border-amber-200 rounded px-2 py-1 text-[11px] space-y-0.5">
+                    <span className="font-semibold text-amber-900">Riwayat Revisi ETA ({indentInfo.eta_history.length}×):</span>
+                    {indentInfo.eta_history.map((h, i) => (
+                      <span key={i} className="block text-gray-700">
+                        • {formatDateId(h.prev_eta_part)} → <strong>{formatDateId(h.new_eta_part)}</strong>
+                        {h.reason ? ` (${h.reason})` : ''}
+                      </span>
+                    ))}
+                  </div>
+                )}
                 {indentInfo.catatan && <p><strong>Catatan:</strong> {indentInfo.catatan}</p>}
                 {canViewFinancials && indentInfo.bukti_url && (
                   <p>
@@ -312,18 +328,23 @@ const ClientSpkDetailModal = ({
               </div>
             )}
 
-            {spk.status === 'SPK_TERBIT' && spk.catatan_antrean && (
-              <p className="text-xs text-slate-700 bg-white border border-slate-200 rounded-lg px-3 py-2">
-                <strong>Catatan Antrean:</strong> {spk.catatan_antrean}
-              </p>
+            {spk.status === 'SPK_TERBIT' && (spk.tanggal_rencana_masuk || spk.catatan_antrean) && (
+              <div className="text-xs text-slate-700 bg-white border border-slate-200 rounded-lg px-3 py-2 space-y-0.5">
+                {spk.tanggal_rencana_masuk && (
+                  <p><strong>Jadwal Rencana Masuk Bengkel:</strong> {formatDateId(spk.tanggal_rencana_masuk)}</p>
+                )}
+                {spk.catatan_antrean && (
+                  <p><strong>Catatan Antrean:</strong> {spk.catatan_antrean}</p>
+                )}
+              </div>
             )}
           </div>
           </div>
         )}
 
-        {/* Pemisahan 3 Metrik SLA (Total Downtime vs Durasi Tunggu Part vs Active Repair Time) */}
+        {/* Pemisahan 4 Metrik SLA (Total Downtime, Tunggu Part, Tunggu Jemput, Active Repair Time) */}
         {!spk.is_rekap_historis && (slaMetrics.totalDowntimeDays !== null || indentHistory.length > 0) && (
-          <div className="grid grid-cols-3 gap-2.5 text-xs">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
             <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
               <span className="text-gray-500 block text-[11px]">Total Downtime</span>
               <strong className="text-gray-900 text-sm">
@@ -333,6 +354,10 @@ const ClientSpkDetailModal = ({
             <div className="bg-yellow-50/70 border border-yellow-200 rounded-lg p-2.5">
               <span className="text-yellow-900 block text-[11px]">Durasi Tunggu Part</span>
               <strong className="text-yellow-950 text-sm">{slaMetrics.partsWaitingDays} hari</strong>
+            </div>
+            <div className="bg-teal-50/70 border border-teal-200 rounded-lg p-2.5">
+              <span className="text-teal-900 block text-[11px]">Durasi Tunggu Jemput</span>
+              <strong className="text-teal-950 text-sm">{slaMetrics.pickupWaitingDays || 0} hari</strong>
             </div>
             <div className="bg-blue-50/70 border border-blue-200 rounded-lg p-2.5">
               <span className="text-blue-900 block text-[11px]">Active Repair Time</span>
@@ -415,6 +440,13 @@ const ClientSpkDetailModal = ({
                       )}
                     </div>
                     <p className="text-gray-800"><strong>Temuan:</strong> {co.alasan_tambahan}</p>
+                    {co.foto_temuan_url && (
+                      <p>
+                        <a href={safeResolveMediaUrl(co.foto_temuan_url) || co.foto_temuan_url} target="_blank" rel="noopener noreferrer" className="text-blue-700 hover:underline font-semibold">
+                          📷 Lihat Foto Temuan Kerusakan ↗
+                        </a>
+                      </p>
+                    )}
                     <p className="text-gray-600">
                       <strong>Item:</strong> {(co.items || []).map((i) => i.jenisPekerjaan).join(', ')}
                     </p>
