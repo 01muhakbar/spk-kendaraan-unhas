@@ -16,10 +16,21 @@ const cloudinary = require('cloudinary').v2;
 const { authenticate, authorizeRoles } = require('../../middleware/auth');
 const { getClientIp, logAudit } = require('../../services/auditLogger');
 const { sanitizeCsvCell } = require('../../utils/csvSafe');
-const { generateSpkPDF } = require('../../services/spkPdfGenerator');
+const { generateSpkPDF, generateSpkRincianBiayaPDF } = require('../../services/spkPdfGenerator');
 const { addClient, removeClient, broadcastSpkEvent, broadcastBulkSpkTransitions } = require('../../services/spkEventsHub');
 const { parseNomorSpkParts, sortSpkRecords } = require('../../utils/spkOrder');
 const { allocateSPKNumber, getWitaYear } = require('../../services/spkNumbering');
+const {
+  ISO_DATE_RE,
+  ensureBillingAuditColumns,
+  resolveVendorTarifJasa,
+  normalizeTabelPekerjaan,
+  computeBillingSummary,
+  extractBillingTotals,
+  computeWarranty,
+  computeLeadTimeDays,
+  normalizeNomorNota
+} = require('../../services/spkBillingService');
 
 const toPlainSpk = (record) => (record && typeof record.toJSON === 'function' ? record.toJSON() : record);
 
@@ -36,33 +47,30 @@ const parseJSONArray = (data) => {
   return [];
 };
 
-const normalizeTabelPekerjaan = (rows) => {
-  if (!Array.isArray(rows)) {
-    return { error: 'tabelPekerjaan harus berupa array daftar pekerjaan.' };
-  }
-  const normalized = [];
-  for (const row of rows) {
-    if (!row || typeof row !== 'object') {
-      return { error: 'Format baris Tabel Pekerjaan tidak valid.' };
-    }
-    const jenisPekerjaan = typeof row.jenisPekerjaan === 'string' ? row.jenisPekerjaan.trim() : '';
-    const satuan = row.satuan !== undefined && row.satuan !== null ? String(row.satuan).trim() : '';
-    const kuantitas = row.kuantitas !== undefined && row.kuantitas !== null ? String(row.kuantitas).trim() : '';
-    if (!jenisPekerjaan && !satuan && !kuantitas) {
-      continue;
-    }
-    if (!jenisPekerjaan) {
-      return { error: 'Setiap baris Tabel Pekerjaan wajib memiliki Jenis Pekerjaan & Spesifikasi.' };
-    }
-    normalized.push({ jenisPekerjaan, satuan, kuantitas });
-  }
-  if (normalized.length === 0) {
-    return { error: 'Tabel Pekerjaan wajib berisi minimal 1 item pekerjaan.' };
-  }
-  if (normalized.length > 30) {
-    return { error: 'Tabel Pekerjaan maksimal 30 baris.' };
-  }
-  return { rows: normalized };
+const checkDuplicateNomorNota = async ({ nomorNota, vendorId, excludeSpkId = null, transaction = null }) => {
+  const normalizedTarget = normalizeNomorNota(nomorNota);
+  if (!normalizedTarget || !vendorId) return null;
+  const rows = await SPK.findAll({
+    attributes: ['id', 'nomorSPK', 'nomor_nota', 'vehicleId'],
+    where: {
+      vendorId,
+      nomor_nota: { [Op.ne]: null }
+    },
+    include: [{ model: Vehicle, as: 'vehicle', attributes: ['nomor_polisi'] }],
+    transaction
+  });
+  if (!Array.isArray(rows)) return null;
+  const match = rows.find((row) => {
+    if (excludeSpkId && String(row.id) === String(excludeSpkId)) return false;
+    return normalizeNomorNota(row.nomor_nota) === normalizedTarget;
+  });
+  if (!match) return null;
+  return {
+    id: match.id,
+    nomorSPK: match.nomorSPK || '-',
+    nomorPolisi: match.vehicle?.nomor_polisi || '-',
+    nomor_nota: match.nomor_nota
+  };
 };
 
 const checkSpkReadAccess = (spk, user) => {
@@ -141,7 +149,11 @@ const EDITABLE_FIELDS = [
   'tanggalPersetujuan',
   'tabelPekerjaan',
   'masaGaransi',
+  'garansiNilai',
+  'garansiSatuan',
+  'tanggalBerakhirGaransi',
   'tanggalMasukBengkel',
+  'tanggalSelesaiBengkel',
   'penerimaType',
   'pelaporType',
   'tabelPekerjaanType',
@@ -150,6 +162,8 @@ const EDITABLE_FIELDS = [
   'foto_kondisi_awal',
   'foto_hasil_perbaikan',
   'nota_url',
+  'nomor_nota',
+  'tanggal_nota',
   'rincian_biaya'
 ];
 
@@ -189,21 +203,47 @@ const uploadEvidenceMiddleware = multer({
   }
 }).single('file');
 
-const buildExportRows = (list) => list.map((spk) => ({
-  id: spk.id,
-  nomorSPK: spk.nomorSPK || '-',
-  status: spk.status,
-  tanggalLaporan: spk.tanggalLaporan || '',
-  tanggalPersetujuan: spk.tanggalPersetujuan || '',
-  tanggalMasukBengkel: spk.tanggalMasukBengkel || '',
-  nomorPolisi: spk.vehicle?.nomor_polisi || '-',
-  merekType: spk.vehicle?.merek_type || '-',
-  namaBengkel: spk.vendor?.nama_bengkel || '-',
-  daftarKerusakan: Array.isArray(spk.daftarKerusakan) ? spk.daftarKerusakan.join('; ') : '',
-  masaGaransi: spk.masaGaransi || ''
-}));
+const buildExportRows = (list) => list.map((spk) => {
+  const billing = extractBillingTotals(spk.rincian_biaya, spk.tabelPekerjaan);
+  const leadTimeHari = computeLeadTimeDays(spk.tanggalMasukBengkel, spk.tanggalSelesaiBengkel);
+  const hasNota = Boolean(spk.nota_url && String(spk.nota_url).trim());
+  const statusNota = spk.override_tanpa_nota
+    ? 'ARSIP — Override Tanpa Nota'
+    : hasNota
+    ? 'Nota Lengkap'
+    : spk.status === 'SELESAI'
+    ? 'Menunggu Nota'
+    : '-';
 
-const VENDOR_EXPORT_ALLOWED_STATUSES = new Set(['SPK_TERBIT', 'DALAM_PERBAIKAN', 'SELESAI', 'ARSIP']);
+  return {
+    id: spk.id,
+    nomorSPK: spk.nomorSPK || '-',
+    status: spk.status,
+    statusNota,
+    tanggalLaporan: spk.tanggalLaporan || '',
+    tanggalPersetujuan: spk.tanggalPersetujuan || '',
+    tanggalMasukBengkel: spk.tanggalMasukBengkel || '',
+    tanggalSelesaiBengkel: spk.tanggalSelesaiBengkel || '',
+    leadTimeHari: leadTimeHari !== null ? leadTimeHari : '',
+    nomorPolisi: spk.vehicle?.nomor_polisi || '-',
+    merekType: spk.vehicle?.merek_type || '-',
+    namaBengkel: spk.vendor?.nama_bengkel || '-',
+    nomorNota: spk.nomor_nota || '',
+    tanggalNota: spk.tanggal_nota || '',
+    subtotalSparepart: billing.subtotalSparepart,
+    subtotalJasa: billing.subtotalJasa,
+    grandTotal: billing.grandTotal,
+    jumlahItemJasaManual: billing.jumlahItemJasaManual,
+    daftarKerusakan: Array.isArray(spk.daftarKerusakan) ? spk.daftarKerusakan.join('; ') : '',
+    masaGaransi: spk.masaGaransi || '',
+    tanggalBerakhirGaransi: spk.tanggalBerakhirGaransi || '',
+    overrideReason: spk.override_reason || '',
+    overrideBy: spk.override_by || '',
+    overrideAt: spk.override_at ? new Date(spk.override_at).toISOString() : ''
+  };
+});
+
+const VENDOR_EXPORT_ALLOWED_STATUSES = new Set(['SPK_TERBIT', 'DALAM_PERBAIKAN', 'SELESAI', 'ARSIP', 'MENUNGGU_NOTA']);
 
 const buildScopedExportWhere = (req) => {
   const where = {};
@@ -215,13 +255,22 @@ const buildScopedExportWhere = (req) => {
       throw err;
     }
     where.vendorId = req.user.bengkel_id;
-    if (requestedStatus) {
+    if (requestedStatus === 'MENUNGGU_NOTA') {
+      where.status = 'SELESAI';
+      where[Op.or] = [{ nota_url: null }, { nota_url: '' }];
+    } else if (requestedStatus) {
       where.status = VENDOR_EXPORT_ALLOWED_STATUSES.has(requestedStatus)
         ? requestedStatus
         : '__VENDOR_FORBIDDEN_STATUS__';
     } else {
       where.status = { [Op.notIn]: ['PENGAJUAN', 'DITOLAK'] };
     }
+  } else if (requestedStatus === 'MENUNGGU_NOTA') {
+    where.status = 'SELESAI';
+    where[Op.or] = [{ nota_url: null }, { nota_url: '' }];
+  } else if (requestedStatus === 'OVERRIDE_TANPA_NOTA') {
+    where.status = 'ARSIP';
+    where.override_tanpa_nota = true;
   } else if (requestedStatus) {
     where.status = requestedStatus;
   }
@@ -230,6 +279,10 @@ const buildScopedExportWhere = (req) => {
 
 // Semua endpoint SPK wajib terautentikasi
 router.use(authenticate);
+router.use(async (_req, _res, next) => {
+  await ensureBillingAuditColumns();
+  next();
+});
 
 // POST /api/v1/spk/upload-evidence?type=kondisi_awal|hasil_perbaikan|nota
 router.post('/upload-evidence', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), (req, res, next) => {
@@ -294,14 +347,20 @@ router.get('/export/csv', authorizeRoles('ADMIN', 'VENDOR'), async (req, res) =>
 
     const rows = buildExportRows(sortSpkRecords(list));
     const headers = [
-      'ID', 'Nomor SPK', 'Status', 'Tanggal Laporan', 'Tanggal Persetujuan',
-      'Tanggal Masuk Bengkel', 'No. Polisi', 'Merek/Type', 'Bengkel', 'Daftar Kerusakan', 'Masa Garansi'
+      'ID', 'Nomor SPK', 'Status', 'Status Nota', 'Tanggal Laporan', 'Tanggal Persetujuan',
+      'Tanggal Masuk Bengkel', 'Tanggal Selesai Bengkel', 'Lead Time (Hari)', 'No. Polisi',
+      'Merek/Type', 'Bengkel', 'Nomor Nota', 'Tanggal Nota', 'Subtotal Sparepart (Rp)',
+      'Subtotal Jasa Service (Rp)', 'Grand Total (Rp)', 'Item Jasa Manual', 'Daftar Kerusakan',
+      'Masa Garansi', 'Berakhir Garansi', 'Alasan Override Tanpa Nota', 'Override Oleh (ID)', 'Override Pada'
     ];
     const csvLines = [
       headers.map(sanitizeCsvCell).join(','),
       ...rows.map((r) => [
-        r.id, r.nomorSPK, r.status, r.tanggalLaporan, r.tanggalPersetujuan,
-        r.tanggalMasukBengkel, r.nomorPolisi, r.merekType, r.namaBengkel, r.daftarKerusakan, r.masaGaransi
+        r.id, r.nomorSPK, r.status, r.statusNota, r.tanggalLaporan, r.tanggalPersetujuan,
+        r.tanggalMasukBengkel, r.tanggalSelesaiBengkel, r.leadTimeHari, r.nomorPolisi,
+        r.merekType, r.namaBengkel, r.nomorNota, r.tanggalNota, r.subtotalSparepart,
+        r.subtotalJasa, r.grandTotal, r.jumlahItemJasaManual, r.daftarKerusakan,
+        r.masaGaransi, r.tanggalBerakhirGaransi, r.overrideReason, r.overrideBy, r.overrideAt
       ].map(sanitizeCsvCell).join(','))
     ];
 
@@ -367,6 +426,51 @@ router.get('/events', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), (req, res) =>
   req.on('close', () => {
     removeClient(clientId);
   });
+});
+
+// GET /api/v1/spk/active-warranty/:vehicleId — Cek garansi aktif sebelumnya untuk kendaraan (Cost Avoidance)
+router.get('/active-warranty/:vehicleId', authorizeRoles('ADMIN', 'CLIENT'), async (req, res) => {
+  try {
+    const vehicleId = String(req.params.vehicleId || '').trim();
+    if (!vehicleId) return res.json([]);
+    if (req.user.role === 'CLIENT' && String(req.user.kendaraan_id || '') !== vehicleId) {
+      return res.status(403).json({
+        message: 'Akses ditolak: Anda hanya dapat melihat garansi kendaraan dinas milik Anda.',
+        error: 'Akses ditolak: Anda hanya dapat melihat garansi kendaraan dinas milik Anda.'
+      });
+    }
+
+    const today = todayISO();
+    const list = await SPK.findAll({
+      where: {
+        vehicleId,
+        status: { [Op.in]: ['SELESAI', 'ARSIP'] },
+        tanggalBerakhirGaransi: { [Op.gte]: today }
+      },
+      include: SPK_INCLUDES,
+      order: [['tanggalBerakhirGaransi', 'DESC']]
+    });
+
+    const formatted = list.map((item) => {
+      const pek = parseJSONArray(item.tabelPekerjaan)
+        .map((r) => (typeof r?.jenisPekerjaan === 'string' ? r.jenisPekerjaan.trim() : ''))
+        .filter(Boolean);
+      return {
+        id: item.id,
+        nomorSPK: item.nomorSPK || '-',
+        status: item.status,
+        vendorName: item.vendor?.nama_bengkel || '-',
+        tanggalSelesaiBengkel: item.tanggalSelesaiBengkel || null,
+        masaGaransi: item.masaGaransi || null,
+        tanggalBerakhirGaransi: item.tanggalBerakhirGaransi || null,
+        items: pek.length > 0 ? pek : parseJSONArray(item.daftarKerusakan).filter(Boolean)
+      };
+    });
+
+    return res.json(formatted);
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
 });
 
 // GET next SPK number berbasis Tanggal Laporan & konfigurasi penomoran (khusus ADMIN)
@@ -492,6 +596,175 @@ router.get('/:id/download-pdf', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), asy
   } catch (error) {
     console.error('Gagal generate PDF SPK:', error);
     return res.status(500).json({ error: 'Gagal membuat PDF SPK: ' + error.message });
+  }
+});
+
+// GET /api/v1/spk/:id/download-rincian-pdf — Unduh Lampiran Rincian Biaya (Lembar 5B) untuk Keuangan & SPI
+router.get('/:id/download-rincian-pdf', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), async (req, res) => {
+  try {
+    const spk = await SPK.findByPk(req.params.id, { include: SPK_INCLUDES });
+    if (!spk) return res.status(404).json({ error: 'SPK tidak ditemukan' });
+
+    const accessError = checkSpkReadAccess(spk, req.user);
+    if (accessError) {
+      return res.status(403).json({ message: accessError, error: accessError });
+    }
+    if (['VENDOR', 'CLIENT'].includes(req.user.role) && ['PENGAJUAN', 'DITOLAK'].includes(spk.status)) {
+      return res.status(403).json({
+        message: 'Unduhan ditolak: Lampiran rincian biaya hanya dapat diunduh setelah SPK terbit.',
+        error: 'Unduhan ditolak: Lampiran rincian biaya hanya dapat diunduh setelah SPK terbit.'
+      });
+    }
+
+    const [pejabat, settingsRows] = await Promise.all([
+      Signatory.findAll(),
+      SystemSetting.findAll()
+    ]);
+
+    const kopSettings = {};
+    let logoUrl = null;
+    settingsRows.forEach((s) => {
+      if (s.setting_key === 'LOGO_KOP_SURAT') logoUrl = s.setting_value;
+      else if (!s.setting_key.startsWith('LEMBAR')) kopSettings[s.setting_key] = s.setting_value;
+    });
+
+    const pdfBuffer = await generateSpkRincianBiayaPDF({
+      spk,
+      pejabat,
+      kopSettings,
+      logoUrl
+    });
+
+    await logAudit({
+      userId: req.user.id,
+      aksi: 'DOWNLOAD_RINCIAN_5B_PDF',
+      entitas: 'SPK',
+      entitasId: spk.id,
+      detailPerubahan: { status: spk.status, nomorSPK: spk.nomorSPK || null },
+      ipAddress: getClientIp(req)
+    });
+
+    const safeNomor = (spk.nomorSPK || spk.id).replace(/[^a-zA-Z0-9_-]/g, '-');
+    const safePlat = (spk.vehicle?.nomor_polisi || 'UNHAS').replace(/\s+/g, '-');
+    const filename = `Lampiran5B_Biaya_${safeNomor}_${safePlat}.pdf`;
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Length', pdfBuffer.length);
+    return res.status(200).send(pdfBuffer);
+  } catch (error) {
+    console.error('Gagal generate PDF Lampiran 5B:', error);
+    return res.status(500).json({ error: 'Gagal membuat PDF Lampiran Rincian Biaya: ' + error.message });
+  }
+});
+
+// PATCH /api/v1/spk/:id/nota — Unggah Nota Susulan + Anti Double Billing Nomor Nota (VENDOR & ADMIN)
+router.patch('/:id/nota', authorizeRoles('ADMIN', 'VENDOR'), async (req, res) => {
+  try {
+    const { nota_url, nomor_nota, tanggal_nota, confirmDuplicateNota } = req.body || {};
+
+    const result = await sequelize.transaction(async (transaction) => {
+      const spk = await SPK.findByPk(req.params.id, {
+        include: SPK_INCLUDES,
+        transaction
+      });
+      if (!spk) return { status: 404, body: { error: 'SPK tidak ditemukan.' } };
+
+      if (spk.status === 'ARSIP') {
+        return {
+          status: 403,
+          body: { message: 'Data SPK sudah berstatus ARSIP dan terkunci permanen.', error: 'Data SPK sudah berstatus ARSIP dan terkunci permanen.' }
+        };
+      }
+
+      if (req.user.role === 'VENDOR') {
+        if (spk.vendorId !== req.user.bengkel_id) {
+          return {
+            status: 403,
+            body: { message: 'Akses ditolak: Anda bukan bengkel yang ditugaskan pada SPK ini.', error: 'Akses ditolak: Anda bukan bengkel yang ditugaskan pada SPK ini.' }
+          };
+        }
+        if (!['DALAM_PERBAIKAN', 'SELESAI'].includes(spk.status)) {
+          return {
+            status: 400,
+            body: { error: `Unggah nota hanya diperbolehkan saat status DALAM_PERBAIKAN atau SELESAI (status saat ini: ${spk.status}).` }
+          };
+        }
+      }
+
+      const trimmedUrl = typeof nota_url === 'string' ? nota_url.trim() : '';
+      if (!trimmedUrl || !isValidSafeUrl(trimmedUrl)) {
+        return { status: 400, body: { error: 'Dokumen / foto nota perbaikan yang valid wajib diunggah.' } };
+      }
+
+      const trimmedNomor = typeof nomor_nota === 'string' ? nomor_nota.trim().slice(0, 100) : '';
+      const trimmedTanggal = typeof tanggal_nota === 'string' ? tanggal_nota.trim() : '';
+      if (trimmedTanggal && !ISO_DATE_RE.test(trimmedTanggal)) {
+        return { status: 400, body: { error: 'Format Tanggal Nota harus YYYY-MM-DD.' } };
+      }
+
+      let duplicateConfirmed = false;
+      if (trimmedNomor && spk.vendorId) {
+        const dup = await checkDuplicateNomorNota({
+          nomorNota: trimmedNomor,
+          vendorId: spk.vendorId,
+          excludeSpkId: spk.id,
+          transaction
+        });
+        if (dup) {
+          if (req.user.role !== 'ADMIN' || confirmDuplicateNota !== true) {
+            return {
+              status: 409,
+              body: {
+                error: `Nomor Nota "${trimmedNomor}" sudah pernah digunakan pada SPK ${dup.nomorSPK} (${dup.nomorPolisi}) untuk bengkel yang sama. Periksa kembali untuk mencegah penagihan ganda (double billing).`,
+                duplicateSpk: dup,
+                requiresConfirmation: req.user.role === 'ADMIN'
+              }
+            };
+          }
+          duplicateConfirmed = true;
+        }
+      }
+
+      await spk.update({
+        nota_url: trimmedUrl,
+        nomor_nota: trimmedNomor || spk.nomor_nota || null,
+        tanggal_nota: trimmedTanggal || spk.tanggal_nota || null,
+        override_tanpa_nota: false,
+        updated_by: req.user.id
+      }, { transaction });
+
+      await logAudit({
+        userId: req.user.id,
+        aksi: 'UPLOAD_NOTA_SUSULAN',
+        entitas: 'SPK',
+        entitasId: spk.id,
+        detailPerubahan: {
+          status: spk.status,
+          nomorSPK: spk.nomorSPK || null,
+          nomor_nota: trimmedNomor || null,
+          tanggal_nota: trimmedTanggal || null,
+          duplicate_nota_confirmed: duplicateConfirmed
+        },
+        ipAddress: getClientIp(req),
+        transaction
+      });
+
+      const reloaded = await spk.reload({ include: SPK_INCLUDES, transaction });
+      return { status: 200, body: reloaded };
+    });
+
+    if (result.status === 200) {
+      broadcastSpkEvent({
+        type: 'UPDATED',
+        spk: toPlainSpk(result.body),
+        actorName: req.user.nama_lengkap,
+        actorRole: req.user.role
+      });
+    }
+    return res.status(result.status).json(result.body);
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
   }
 });
 
@@ -762,7 +1035,11 @@ router.patch('/:id/tabel-pekerjaan', authorizeRoles('ADMIN', 'VENDOR'), async (r
         }
       }
 
-      const { error: normError, rows: normalizedRows } = normalizeTabelPekerjaan(tabelPekerjaan);
+      const tarifJasaPersen = resolveVendorTarifJasa(spk.vendor);
+      const { error: normError, rows: normalizedRows } = normalizeTabelPekerjaan(tabelPekerjaan, {
+        tarifJasaPersen,
+        maxRows: 100
+      });
       if (normError) {
         return { status: 400, body: { error: normError } };
       }
@@ -776,12 +1053,23 @@ router.patch('/:id/tabel-pekerjaan', authorizeRoles('ADMIN', 'VENDOR'), async (r
       }
 
       const sebelum = parseJSONArray(spk.tabelPekerjaan);
+      const existingBilling = extractBillingTotals(spk.rincian_biaya, sebelum);
+      const { hasCostData, summary: billingSummary } = computeBillingSummary(normalizedRows, {
+        tarifJasaPersen,
+        ringkasan: existingBilling.ringkasan,
+        existingPajak: existingBilling.pajak
+      });
 
-      await spk.update({
+      const updateFields = {
         tabelPekerjaan: normalizedRows,
         tabelPekerjaanType: 'Otomatis',
         updated_by: req.user.id
-      }, { transaction });
+      };
+      if (hasCostData) {
+        updateFields.rincian_biaya = billingSummary;
+      }
+
+      await spk.update(updateFields, { transaction });
 
       await logAudit({
         userId: req.user.id,
@@ -1281,9 +1569,15 @@ const CLIENT_RESTRICTED_PUT_FIELDS = new Set([
   'vendorId',
   'tanggalPersetujuan',
   'tanggalMasukBengkel',
+  'tanggalSelesaiBengkel',
   'masaGaransi',
+  'garansiNilai',
+  'garansiSatuan',
+  'tanggalBerakhirGaransi',
   'foto_hasil_perbaikan',
   'nota_url',
+  'nomor_nota',
+  'tanggal_nota',
   'rincian_biaya'
 ]);
 
@@ -1476,11 +1770,18 @@ const applySpkTransition = async ({
     catatan_admin,
     tanggalPersetujuan,
     tanggalMasukBengkel,
+    tanggalSelesaiBengkel,
     rincian_biaya,
+    ringkasan_biaya,
     nota_url,
+    nomor_nota,
+    tanggal_nota,
+    confirmDuplicateNota,
     foto_hasil_perbaikan,
     tabelPekerjaan,
     masaGaransi,
+    garansiNilai,
+    garansiSatuan,
     konfirmasi_serah_terima,
     isManualEdit,
     nomorUrutInput
@@ -1585,9 +1886,29 @@ const applySpkTransition = async ({
     if (user.role === 'VENDOR' && spk.vendorId !== user.bengkel_id) {
       return { status: 403, body: { message: 'Akses ditolak: Anda bukan bengkel yang ditugaskan pada SPK ini.', error: 'Akses ditolak: Anda bukan bengkel yang ditugaskan pada SPK ini.' } };
     }
-    if (tanggalMasukBengkel && !/^\d{4}-\d{2}-\d{2}$/.test(String(tanggalMasukBengkel).trim())) {
+    if (tanggalMasukBengkel && !ISO_DATE_RE.test(String(tanggalMasukBengkel).trim())) {
       return { status: 400, body: { error: 'Format Tanggal Masuk Bengkel harus YYYY-MM-DD.' } };
     }
+    const effectiveMasuk = (tanggalMasukBengkel && String(tanggalMasukBengkel).trim()) || spk.tanggalMasukBengkel || todayISO();
+
+    let resolvedSelesai = spk.tanggalSelesaiBengkel || null;
+    if (tanggalSelesaiBengkel !== undefined && tanggalSelesaiBengkel !== null && String(tanggalSelesaiBengkel).trim() !== '') {
+      const trimmedSelesai = String(tanggalSelesaiBengkel).trim();
+      if (!ISO_DATE_RE.test(trimmedSelesai)) {
+        return { status: 400, body: { error: 'Format Tanggal Selesai Perbaikan harus YYYY-MM-DD.' } };
+      }
+      if (trimmedSelesai < effectiveMasuk) {
+        return {
+          status: 400,
+          body: { error: `Tanggal Selesai Perbaikan (${trimmedSelesai}) tidak boleh lebih awal dari Tanggal Masuk Bengkel (${effectiveMasuk}).` }
+        };
+      }
+      resolvedSelesai = trimmedSelesai;
+    } else if (!resolvedSelesai) {
+      const today = todayISO();
+      resolvedSelesai = effectiveMasuk > today ? effectiveMasuk : today;
+    }
+
     if (foto_hasil_perbaikan !== undefined && foto_hasil_perbaikan !== null && String(foto_hasil_perbaikan).trim() !== '') {
       if (!isValidSafeUrl(String(foto_hasil_perbaikan))) {
         return { status: 400, body: { error: 'URL foto hasil perbaikan tidak valid.' } };
@@ -1598,6 +1919,36 @@ const applySpkTransition = async ({
         return { status: 400, body: { error: 'URL dokumen nota perbaikan tidak valid.' } };
       }
     }
+
+    const trimmedNomorNota = typeof nomor_nota === 'string' ? nomor_nota.trim().slice(0, 100) : '';
+    const trimmedTanggalNota = typeof tanggal_nota === 'string' ? tanggal_nota.trim() : '';
+    if (trimmedTanggalNota && !ISO_DATE_RE.test(trimmedTanggalNota)) {
+      return { status: 400, body: { error: 'Format Tanggal Nota harus YYYY-MM-DD.' } };
+    }
+
+    const effectiveVendorId = updates.vendorId || spk.vendorId;
+    if (trimmedNomorNota && effectiveVendorId) {
+      const dupNota = await checkDuplicateNomorNota({
+        nomorNota: trimmedNomorNota,
+        vendorId: effectiveVendorId,
+        excludeSpkId: spk.id,
+        transaction
+      });
+      if (dupNota) {
+        if (!isAdmin || confirmDuplicateNota !== true) {
+          return {
+            status: 409,
+            body: {
+              error: `Nomor Nota "${trimmedNomorNota}" sudah pernah digunakan pada SPK ${dupNota.nomorSPK} (${dupNota.nomorPolisi}) untuk bengkel yang sama. Periksa kembali untuk mencegah penagihan ganda (double billing).`,
+              duplicateSpk: dupNota,
+              requiresConfirmation: isAdmin
+            }
+          };
+        }
+        updates._duplicateNotaConfirmed = true;
+      }
+    }
+
     if (rincian_biaya !== undefined && rincian_biaya !== null) {
       if (Array.isArray(rincian_biaya)) {
         for (const item of rincian_biaya) {
@@ -1610,27 +1961,20 @@ const applySpkTransition = async ({
         }
       }
     }
-    const finalFotoHasil = foto_hasil_perbaikan || spk.foto_hasil_perbaikan;
-    const finalNota = nota_url || spk.nota_url;
-    const finalBiaya = rincian_biaya !== undefined ? rincian_biaya : spk.rincian_biaya;
-    const hasBiaya = finalBiaya && (Array.isArray(finalBiaya) ? finalBiaya.length > 0 : Object.keys(finalBiaya).length > 0);
-    const hasAdminOverrideNote = isAdmin && trimmedAdminNote !== '';
 
-    if (!hasAdminOverrideNote) {
-      if ((!finalNota || String(finalNota).trim() === '') && !hasBiaya) {
-        return { status: 400, body: { error: isAdmin ? 'Isi rincian biaya/nota atau lengkapi catatan penyelesaian Admin.' : 'Rincian biaya atau foto/dokumen nota perbaikan wajib diisi.' } };
-      }
+    // Resolve vendor tariff (snapshot rate into rincian_biaya)
+    let activeVendor = spk.vendor || null;
+    if (updates.vendorId && (!activeVendor || String(activeVendor.id) !== String(updates.vendorId))) {
+      activeVendor = await VendorMaster.findByPk(updates.vendorId, { transaction });
     }
+    const tarifJasaPersen = resolveVendorTarifJasa(activeVendor);
 
-    if (finalFotoHasil && String(finalFotoHasil).trim() !== '') {
-      updates.foto_hasil_perbaikan = String(finalFotoHasil).trim();
-    }
-    if (finalNota && String(finalNota).trim() !== '') {
-      updates.nota_url = String(finalNota).trim();
-    }
-    if (finalBiaya !== undefined) updates.rincian_biaya = finalBiaya;
+    let computedFromTabel = null;
     if (tabelPekerjaan !== undefined) {
-      const { error: pekError, rows: normalizedRows } = normalizeTabelPekerjaan(tabelPekerjaan);
+      const { error: pekError, rows: normalizedRows } = normalizeTabelPekerjaan(tabelPekerjaan, {
+        tarifJasaPersen,
+        maxRows: 100
+      });
       if (pekError) {
         return { status: 400, body: { error: pekError } };
       }
@@ -1640,24 +1984,105 @@ const applySpkTransition = async ({
       }
       updates.tabelPekerjaan = normalizedRows;
       updates.tabelPekerjaanType = 'Otomatis';
+
+      const prevBilling = extractBillingTotals(spk.rincian_biaya, prevRows);
+      const calc = computeBillingSummary(normalizedRows, {
+        tarifJasaPersen,
+        ringkasan: ringkasan_biaya !== undefined ? ringkasan_biaya : prevBilling.ringkasan,
+        existingPajak: prevBilling.pajak
+      });
+      if (calc.hasCostData) {
+        computedFromTabel = calc.summary;
+      }
     }
-    if (masaGaransi !== undefined) {
-      updates.masaGaransi = typeof masaGaransi === 'string' ? masaGaransi.trim().slice(0, 100) : masaGaransi;
+
+    const finalFotoHasil = foto_hasil_perbaikan || spk.foto_hasil_perbaikan;
+    const finalNota = nota_url || spk.nota_url;
+    const finalBiaya = computedFromTabel !== null
+      ? computedFromTabel
+      : (rincian_biaya !== undefined ? rincian_biaya : spk.rincian_biaya);
+    const hasBiaya = Boolean(
+      finalBiaya && (
+        Array.isArray(finalBiaya)
+          ? finalBiaya.length > 0
+          : (typeof finalBiaya === 'object' && (Number(finalBiaya.grandTotal) > 0 || Object.keys(finalBiaya).length > 0))
+      )
+    );
+    const hasAdminOverrideNote = isAdmin && trimmedAdminNote !== '';
+
+    if (!hasAdminOverrideNote) {
+      if ((!finalNota || String(finalNota).trim() === '') && !hasBiaya) {
+        return { status: 400, body: { error: isAdmin ? 'Isi rincian biaya/nota atau lengkapi catatan penyelesaian Admin.' : 'Rincian biaya pekerjaan atau dokumen nota perbaikan wajib diisi.' } };
+      }
     }
-    if (!spk.tanggalMasukBengkel) {
-      updates.tanggalMasukBengkel = (tanggalMasukBengkel && String(tanggalMasukBengkel).trim()) || todayISO();
+
+    if (finalFotoHasil && String(finalFotoHasil).trim() !== '') {
+      updates.foto_hasil_perbaikan = String(finalFotoHasil).trim();
     }
+    if (finalNota && String(finalNota).trim() !== '') {
+      updates.nota_url = String(finalNota).trim();
+    }
+    if (trimmedNomorNota) updates.nomor_nota = trimmedNomorNota;
+    if (trimmedTanggalNota) updates.tanggal_nota = trimmedTanggalNota;
+    if (finalBiaya !== undefined) updates.rincian_biaya = finalBiaya;
+
+    const warrantyResult = computeWarranty({
+      garansiNilai,
+      garansiSatuan,
+      masaGaransi,
+      tanggalSelesaiBengkel: resolvedSelesai
+    });
+    if (warrantyResult.error) {
+      return { status: 400, body: { error: warrantyResult.error } };
+    }
+    if (warrantyResult.masaGaransi !== undefined) updates.masaGaransi = warrantyResult.masaGaransi;
+    if (warrantyResult.garansiNilai !== undefined) updates.garansiNilai = warrantyResult.garansiNilai;
+    if (warrantyResult.garansiSatuan !== undefined) updates.garansiSatuan = warrantyResult.garansiSatuan;
+    if (warrantyResult.tanggalBerakhirGaransi !== undefined) updates.tanggalBerakhirGaransi = warrantyResult.tanggalBerakhirGaransi;
+
+    if (!spk.tanggalMasukBengkel || tanggalMasukBengkel) {
+      updates.tanggalMasukBengkel = effectiveMasuk;
+    }
+    updates.tanggalSelesaiBengkel = resolvedSelesai;
   } else if (targetStatus === 'ARSIP') {
     if (konfirmasi_serah_terima !== true && !allowAdminFullOverride) {
       return { status: 400, body: { error: 'Konfirmasi serah terima sopir/pengguna wajib dicentang sebelum mengarsipkan SPK.' } };
     }
+    const finalNotaForArchive = (nota_url && String(nota_url).trim()) || (spk.nota_url && String(spk.nota_url).trim()) || '';
+    if (!finalNotaForArchive) {
+      if (!allowAdminFullOverride) {
+        return {
+          status: 400,
+          body: {
+            error: 'Dokumen Nota Perbaikan wajib diunggah terlebih dahulu sebelum SPK dapat masuk ke Arsip (siap bayar). Unggah nota susulan terlebih dahulu atau gunakan jalur Admin Full Override dengan alasan audit.'
+          }
+        };
+      }
+      if (!trimmedAdminNote) {
+        return {
+          status: 400,
+          body: { error: 'Alasan audit wajib diisi pada Catatan Admin untuk mengarsipkan SPK tanpa dokumen nota.' }
+        };
+      }
+      updates.override_tanpa_nota = true;
+      updates.override_reason = trimmedAdminNote;
+      updates.override_by = user.id;
+      updates.override_at = new Date();
+    } else {
+      updates.override_tanpa_nota = false;
+    }
     if (!spk.tanggalMasukBengkel) {
       updates.tanggalMasukBengkel = tanggalMasukBengkel || todayISO();
+    }
+    if (!spk.tanggalSelesaiBengkel) {
+      updates.tanggalSelesaiBengkel = tanggalSelesaiBengkel || spk.tanggalMasukBengkel || todayISO();
     }
   }
 
   const pekerjaanChangedPayload = updates._pekerjaanChangedPayload || null;
+  const duplicateNotaConfirmed = Boolean(updates._duplicateNotaConfirmed);
   delete updates._pekerjaanChangedPayload;
+  delete updates._duplicateNotaConfirmed;
 
   await spk.update(updates, { transaction });
 
@@ -1697,6 +2122,8 @@ const applySpkTransition = async ({
       alasan_penolakan: updates.alasan_penolakan || null,
       executed_by_admin: isAdmin && (isNonLinearOverride || ['START_REPAIR', 'FINISH_REPAIR'].includes(auditAction)),
       admin_full_override: Boolean(allowAdminFullOverride),
+      override_tanpa_nota: Boolean(updates.override_tanpa_nota),
+      duplicate_nota_confirmed: duplicateNotaConfirmed,
       catatan_admin: trimmedAdminNote || null,
       ...(extraAuditDetail || {})
     },

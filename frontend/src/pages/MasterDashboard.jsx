@@ -13,11 +13,13 @@ import BulkStatusModal from '../components/BulkStatusModal';
 import VendorNoteModal from '../components/VendorNoteModal';
 import ClientSpkDetailModal from '../components/ClientSpkDetailModal';
 import TabelPekerjaanModal from '../components/TabelPekerjaanModal';
+import UploadNotaModal from '../components/UploadNotaModal';
 import AuditLogPanel from '../components/AuditLogPanel';
 import Pagination from '../components/Pagination';
 import { ROWS_PER_PAGE, paginateItems } from '../utils/pagination';
 import { sortSpks } from '../utils/spkSort';
 import { formatSpkStatus } from '../constants/spkStatuses';
+import { getSpkNotaAuditState, isSpkWaitingNota, resolveVendorRate } from '../utils/tabelPekerjaan';
 import {
   STNK_JENIS_KENDARAAN_OPTIONS,
   STNK_MODEL_KENDARAAN_OPTIONS,
@@ -321,7 +323,9 @@ const MasterDashboard = ({ onSettingsSaved }) => {
   };
   const [vehicleForm, setVehicleForm] = useState(initialVehicleForm);
   const [signatoryForm, setSignatoryForm] = useState({ nama_lengkap: '', nip_nik: '', jabatan: '', kategori_peran: 'TEKNISI' });
-  const [vendorForm, setVendorForm] = useState({ nama_bengkel: '', alamat_kontak: '' });
+  const [vendorForm, setVendorForm] = useState({ nama_bengkel: '', alamat_kontak: '', tarif_jasa_persen: '10' });
+  const [uploadNotaSpk, setUploadNotaSpk] = useState(null);
+  const [downloadingRincianId, setDownloadingRincianId] = useState(null);
 
   const fileInputRef = useRef(null);
   const vehicleFileInputRef = useRef(null);
@@ -800,7 +804,10 @@ const MasterDashboard = ({ onSettingsSaved }) => {
     } else if (type === 'vendor') {
       setVendorForm({
         nama_bengkel: data?.nama_bengkel || '',
-        alamat_kontak: data?.alamat_kontak || ''
+        alamat_kontak: data?.alamat_kontak || '',
+        tarif_jasa_persen: data?.tarif_jasa_persen !== undefined && data?.tarif_jasa_persen !== null
+          ? String(Number(data.tarif_jasa_persen))
+          : '10'
       });
       setShowVendorModal(true);
     }
@@ -1013,6 +1020,29 @@ const MasterDashboard = ({ onSettingsSaved }) => {
       setErrorMsg(`Gagal mengunduh PDF: ${errMsg}`);
     } finally {
       setDownloadingSpkId(null);
+    }
+  };
+
+  const handleDownloadRincianPdf = async (spk) => {
+    if (!spk || downloadingRincianId === spk.id) return;
+    setDownloadingRincianId(spk.id);
+    try {
+      setErrorMsg('');
+      const response = await axios.get(`${API}/spk/${spk.id}/download-rincian-pdf`, { responseType: 'blob' });
+      const blobUrl = window.URL.createObjectURL(new Blob([response.data], { type: 'application/pdf' }));
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      const safeNum = (spk.nomorSPK || spk.id).replace(/[^a-zA-Z0-9_-]/g, '-');
+      link.download = `Lampiran5B_Biaya_${safeNum}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(blobUrl);
+    } catch (err) {
+      const errMsg = await getBlobErrorMessage(err);
+      setErrorMsg(`Gagal mengunduh Lampiran Biaya 5B: ${errMsg}`);
+    } finally {
+      setDownloadingRincianId(null);
     }
   };
 
@@ -1355,9 +1385,15 @@ const MasterDashboard = ({ onSettingsSaved }) => {
   const handleSaveVendor = async (e) => {
     e.preventDefault();
     if (vendorSaveLock.current) return;
+    const parsedTarif = vendorForm.tarif_jasa_persen === '' ? 10 : Number(vendorForm.tarif_jasa_persen);
+    if (!Number.isFinite(parsedTarif) || parsedTarif < 0 || parsedTarif > 100) {
+      setErrorMsg('Tarif Jasa Service bengkel harus berupa angka antara 0% hingga 100%.');
+      return;
+    }
     const payload = {
       nama_bengkel: (vendorForm.nama_bengkel || '').trim(),
-      alamat_kontak: (vendorForm.alamat_kontak || '').trim()
+      alamat_kontak: (vendorForm.alamat_kontak || '').trim(),
+      tarif_jasa_persen: Math.round(parsedTarif * 100) / 100
     };
     if (payload.nama_bengkel.length < 2) {
       setErrorMsg('Nama bengkel/vendor minimal 2 karakter.');
@@ -1674,6 +1710,9 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                   </span>
                   <p className="font-extrabold text-base text-gray-900 truncate mt-0.5">
                     {user.bengkel.nama_bengkel}
+                    <span className="ml-2 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-full">
+                      Tarif Jasa: {resolveVendorRate(user.bengkel)}%
+                    </span>
                   </p>
                 </div>
               </div>
@@ -1684,6 +1723,11 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                 <span className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
                   Dikerjakan: {spks.filter((s) => s.status === 'DALAM_PERBAIKAN').length}
                 </span>
+                {spks.some((s) => isSpkWaitingNota(s)) && (
+                  <span className="px-2.5 py-1 rounded-full bg-orange-50 text-orange-800 border border-orange-300 font-semibold">
+                    Menunggu Nota: {spks.filter((s) => isSpkWaitingNota(s)).length}
+                  </span>
+                )}
                 <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
                   Selesai &amp; Arsip: {spks.filter((s) => ['SELESAI', 'ARSIP'].includes(s.status)).length}
                 </span>
@@ -1756,26 +1800,35 @@ const MasterDashboard = ({ onSettingsSaved }) => {
             {activeTab === 'spk' && (() => {
               const statusCounts = spks.reduce((acc, s) => {
                 if (s.status) acc[s.status] = (acc[s.status] || 0) + 1;
+                if (isSpkWaitingNota(s)) acc.MENUNGGU_NOTA = (acc.MENUNGGU_NOTA || 0) + 1;
+                if (s.status === 'ARSIP' && s.override_tanpa_nota) acc.OVERRIDE_TANPA_NOTA = (acc.OVERRIDE_TANPA_NOTA || 0) + 1;
                 return acc;
               }, {});
               const orderedStatuses = isVendor
                 ? ['SPK_TERBIT', 'DALAM_PERBAIKAN', 'SELESAI', 'ARSIP']
                 : ['PENGAJUAN', 'SPK_TERBIT', 'DALAM_PERBAIKAN', 'SELESAI', 'ARSIP', 'DITOLAK'];
 
-              // Memfilter SPK berdasarkan kata kunci luas (No. SPK, Plat, Bengkel, Merek, Sopir, Tanggal) & Status
+              // Memfilter SPK berdasarkan kata kunci luas (No. SPK, Plat, Bengkel, Merek, Sopir, No. Nota, Tanggal) & Status
               const filteredSpks = sortSpks(
                 spks.filter(spk => {
                   const keywordLower = searchKeyword.trim().toLowerCase();
                   const matchesKeyword = !keywordLower || [
                     spk.nomorSPK,
                     spk.tanggalLaporan,
+                    spk.nomor_nota,
                     spk.vehicle?.nomor_polisi,
                     spk.vehicle?.merek_type,
                     spk.vehicle?.nama_sopir,
                     spk.vendor?.nama_bengkel
                   ].some((val) => val && String(val).toLowerCase().includes(keywordLower));
 
-                  const matchesStatus = filterStatus ? spk.status === filterStatus : true;
+                  const matchesStatus = !filterStatus
+                    ? true
+                    : filterStatus === 'MENUNGGU_NOTA'
+                    ? isSpkWaitingNota(spk)
+                    : filterStatus === 'OVERRIDE_TANPA_NOTA'
+                    ? (spk.status === 'ARSIP' && Boolean(spk.override_tanpa_nota))
+                    : spk.status === filterStatus;
 
                   return matchesKeyword && matchesStatus;
                 }),
@@ -1832,7 +1885,17 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                         Selesaikan
                       </button>
                     )}
-                    {isAdmin && spk.status === 'SELESAI' && (
+                    {(isAdmin || isVendor) && isSpkWaitingNota(spk) && (
+                      <button
+                        type="button"
+                        onClick={() => setUploadNotaSpk(spk)}
+                        className={`bg-amber-500 hover:bg-amber-600 text-white ${btnBase}`}
+                        title="Unggah nota & nomor invoice susulan agar siap diarsipkan"
+                      >
+                        📄 Unggah Nota
+                      </button>
+                    )}
+                    {isAdmin && spk.status === 'SELESAI' && !isSpkWaitingNota(spk) && (
                       <button
                         type="button"
                         onClick={() => setTransitionState({ spk, targetStatus: 'ARSIP', adminFullMode: false })}
@@ -1994,6 +2057,40 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                           </button>
                         );
                       })}
+                      {(statusCounts.MENUNGGU_NOTA || 0) > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFilterStatus(filterStatus === 'MENUNGGU_NOTA' ? '' : 'MENUNGGU_NOTA');
+                            setSpkPage(1);
+                            setSelectedSpkIds([]);
+                          }}
+                          className={`cursor-pointer px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors ${
+                            filterStatus === 'MENUNGGU_NOTA'
+                              ? 'bg-amber-600 text-white border-amber-600 shadow-2xs'
+                              : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
+                          }`}
+                        >
+                          Menunggu Nota ({statusCounts.MENUNGGU_NOTA})
+                        </button>
+                      )}
+                      {isAdmin && (statusCounts.OVERRIDE_TANPA_NOTA || 0) > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFilterStatus(filterStatus === 'OVERRIDE_TANPA_NOTA' ? '' : 'OVERRIDE_TANPA_NOTA');
+                            setSpkPage(1);
+                            setSelectedSpkIds([]);
+                          }}
+                          className={`cursor-pointer px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors ${
+                            filterStatus === 'OVERRIDE_TANPA_NOTA'
+                              ? 'bg-red-700 text-white border-red-700 shadow-2xs'
+                              : 'bg-red-50 hover:bg-red-100 text-red-800 border-red-300'
+                          }`}
+                        >
+                          Override Tanpa Nota ({statusCounts.OVERRIDE_TANPA_NOTA})
+                        </button>
+                      )}
                     </div>
 
                     {/* Baris Filter & Urutkan */}
@@ -2047,6 +2144,8 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                         {orderedStatuses.map(status => (
                           <option key={status} value={status}>{formatSpkStatus(status)}</option>
                         ))}
+                        <option value="MENUNGGU_NOTA">Selesai (Menunggu Nota)</option>
+                        {isAdmin && <option value="OVERRIDE_TANPA_NOTA">Arsip — Override Tanpa Nota</option>}
                       </select>
                       <select
                         aria-label="Urutkan Riwayat SPK"
@@ -2067,7 +2166,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                   {isVendor && (
                     <div className="bg-slate-50 border border-slate-200 text-slate-700 rounded-lg px-3.5 py-2.5 mb-4 text-xs flex flex-wrap items-center justify-between gap-2">
                       <span>
-                        <strong>Alur Kerja Bengkel:</strong> <strong>SPK Terbit</strong> → klik <strong>Mulai Perbaikan</strong> → <strong>Dalam Perbaikan</strong> → klik <strong>Selesaikan</strong> (isi Nota/Biaya, Foto bersifat opsional). Gunakan tombol <strong>Catatan</strong> untuk mencatat kendala atau estimasi tambahan tanpa mengubah status.
+                        <strong>Alur Kerja Bengkel:</strong> <strong>SPK Terbit</strong> → klik <strong>Mulai Perbaikan</strong> → <strong>Dalam Perbaikan</strong> → klik <strong>Selesaikan</strong> (isi Tgl Selesai, Rincian Sparepart + Jasa, &amp; Nota/Nomor Invoice). Jika nota menyusul, status menjadi <strong>Selesai (Menunggu Nota)</strong> dan dapat dilengkapi melalui tombol <strong>Unggah Nota</strong>.
                       </span>
                     </div>
                   )}
@@ -2224,9 +2323,21 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                                   </div>
                                 </div>
                               </label>
-                              <span className={`px-2 py-0.5 text-[11px] rounded-full font-bold border whitespace-nowrap shrink-0 ${SPK_STATUS_BADGE[spk.status] || 'bg-gray-100 text-gray-800 border-gray-300'}`}>
-                                {formatSpkStatus(spk.status)}
-                              </span>
+                              {(() => {
+                                const notaAudit = getSpkNotaAuditState(spk);
+                                if (notaAudit.key !== 'NONE') {
+                                  return (
+                                    <span className={`px-2 py-0.5 text-[11px] rounded-full font-bold border whitespace-nowrap shrink-0 ${notaAudit.badgeClass}`}>
+                                      {notaAudit.label}
+                                    </span>
+                                  );
+                                }
+                                return (
+                                  <span className={`px-2 py-0.5 text-[11px] rounded-full font-bold border whitespace-nowrap shrink-0 ${SPK_STATUS_BADGE[spk.status] || 'bg-gray-100 text-gray-800 border-gray-300'}`}>
+                                    {formatSpkStatus(spk.status)}
+                                  </span>
+                                );
+                              })()}
                             </div>
 
                             <div className="grid grid-cols-2 gap-2 py-2.5 text-xs">
@@ -2412,9 +2523,21 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                             </td>
                             <td className="p-3 text-center">
                               <div className="flex flex-col items-center gap-1.5">
-                                <span className={`px-2.5 py-0.5 text-xs rounded-full font-bold border ${SPK_STATUS_BADGE[spk.status] || 'bg-gray-100 text-gray-800 border-gray-300'}`}>
-                                  {formatSpkStatus(spk.status)}
-                                </span>
+                                {(() => {
+                                  const notaAudit = getSpkNotaAuditState(spk);
+                                  if (notaAudit.key !== 'NONE') {
+                                    return (
+                                      <span className={`px-2.5 py-0.5 text-xs rounded-full font-bold border whitespace-nowrap ${notaAudit.badgeClass}`}>
+                                        {notaAudit.label}
+                                      </span>
+                                    );
+                                  }
+                                  return (
+                                    <span className={`px-2.5 py-0.5 text-xs rounded-full font-bold border whitespace-nowrap ${SPK_STATUS_BADGE[spk.status] || 'bg-gray-100 text-gray-800 border-gray-300'}`}>
+                                      {formatSpkStatus(spk.status)}
+                                    </span>
+                                  );
+                                })()}
                                 {spk.status === 'DITOLAK' && spk.alasan_penolakan && (
                                   <button
                                     type="button"
@@ -3406,6 +3529,9 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                           </div>
                           <div className="text-xs text-gray-600 whitespace-pre-line leading-relaxed">{v.alamat_kontak || '-'}</div>
                           <div className="flex flex-wrap gap-1.5 pt-1">
+                            <span className="px-2 py-0.5 rounded-full text-[11px] font-bold border bg-emerald-50 text-emerald-800 border-emerald-200">
+                              Jasa Service: {resolveVendorRate(v)}%
+                            </span>
                             <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${spkCount > 0 ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-gray-50 text-gray-500 border-gray-200'}`}>
                               {spkCount} SPK
                             </span>
@@ -3444,6 +3570,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                       <tr>
                         <th scope="col" className="p-3 whitespace-nowrap">Nama Bengkel</th>
                         <th scope="col" className="p-3 whitespace-nowrap">Alamat &amp; Kontak</th>
+                        <th scope="col" className="p-3 whitespace-nowrap text-center">Tarif Jasa</th>
                         <th scope="col" className="p-3 whitespace-nowrap">Keterkaitan</th>
                         <th scope="col" className="p-3 text-center whitespace-nowrap">Aksi</th>
                       </tr>
@@ -3451,7 +3578,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                     <tbody>
                       {filteredVendors.length === 0 ? (
                         <tr>
-                          <td colSpan={4} className="p-8 text-center text-gray-500">
+                          <td colSpan={5} className="p-8 text-center text-gray-500">
                             {hasVendorFilter ? (
                               <div className="space-y-2">
                                 <p className="font-medium text-gray-700">Tidak ada bengkel yang sesuai dengan pencarian.</p>
@@ -3477,6 +3604,11 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                             <tr key={v.id} className="border-b hover:bg-gray-50">
                               <td className="p-3 font-bold text-gray-900 align-top whitespace-nowrap">{v.nama_bengkel}</td>
                               <td className="p-3 text-gray-700 whitespace-pre-line align-top">{v.alamat_kontak || '-'}</td>
+                              <td className="p-3 text-center align-top whitespace-nowrap">
+                                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                  {resolveVendorRate(v)}%
+                                </span>
+                              </td>
                               <td className="p-3 align-top whitespace-nowrap">
                                 <div className="flex flex-wrap gap-1.5">
                                   <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold border ${spkCount > 0 ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-gray-50 text-gray-500 border-gray-200'}`}>
@@ -4214,13 +4346,34 @@ const MasterDashboard = ({ onSettingsSaved }) => {
             spk={activeDetailSpk}
             canEdit={canEditDetailSpk}
             canDownloadPdf={canDownloadDetailPdf}
+            canUploadNota={(isAdmin || isVendor) && isSpkWaitingNota(activeDetailSpk)}
             downloadingPdf={downloadingSpkId === activeDetailSpk.id}
+            downloadingRincianPdf={downloadingRincianId === activeDetailSpk.id}
             onDownloadPdf={handleDownloadProtectedPdf}
+            onDownloadRincianPdf={handleDownloadRincianPdf}
+            onUploadNota={(targetSpk) => {
+              setDetailSpkId(null);
+              setUploadNotaSpk(targetSpk);
+            }}
             onOpenVendorNotes={(targetSpk) => setVendorNoteSpk(targetSpk)}
             onClose={() => setDetailSpkId(null)}
           />
         );
       })()}
+
+      {/* Modal Unggah Nota Susulan (Anti Double Billing) */}
+      {uploadNotaSpk && (
+        <UploadNotaModal
+          spk={spks.find((item) => item.id === uploadNotaSpk.id) || uploadNotaSpk}
+          onClose={() => setUploadNotaSpk(null)}
+          onSuccess={(updatedSpk) => {
+            setSpks((prev) => prev.map((item) => (item.id === updatedSpk.id ? updatedSpk : item)));
+            setUploadNotaSpk(null);
+            setSuccessMsg(`Dokumen Nota untuk ${updatedSpk.nomorSPK || 'SPK'} berhasil disimpan. SPK kini siap diarsipkan.`);
+            setTimeout(() => setSuccessMsg(''), 5000);
+          }}
+        />
+      )}
 
       {/* Modal Catatan Kendala & Estimasi Bengkel */}
       {vendorNoteSpk && (
@@ -5458,6 +5611,30 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                   value={vendorForm.alamat_kontak}
                   onChange={e => setVendorForm({ ...vendorForm, alamat_kontak: e.target.value })}
                 ></textarea>
+              </div>
+              <div>
+                <label htmlFor="vendor-tarif-jasa" className="block text-xs font-semibold mb-1 text-gray-700">
+                  Tarif Jasa Service Default (%) <span className="text-red-500">*</span>
+                </label>
+                <p id="vendor-tarif-hint" className="text-[11px] text-gray-500 mb-1">
+                  Persentase jasa service otomatis dari nilai sparepart (bukan PPN). Default 10% (PT. Inovasi Benua Maritim).
+                </p>
+                <div className="relative">
+                  <input
+                    id="vendor-tarif-jasa"
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.5"
+                    required
+                    disabled={savingVendor}
+                    aria-describedby="vendor-tarif-hint"
+                    className={`${inputClass} mb-0 pr-10`}
+                    value={vendorForm.tarif_jasa_persen}
+                    onChange={e => setVendorForm({ ...vendorForm, tarif_jasa_persen: e.target.value })}
+                  />
+                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-500">%</span>
+                </div>
               </div>
               <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 pt-3 border-t">
                 <button

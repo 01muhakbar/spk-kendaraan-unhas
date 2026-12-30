@@ -2,6 +2,15 @@ import { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { formatSpkStatus } from '../constants/spkStatuses';
 import { resolveLogoUrl } from '../settings';
+import {
+  computeIndicativeUnitPrice,
+  computeLeadTimeDays,
+  exportSpkItemsToCsv,
+  extractSpkBillingTotals,
+  formatLeadTimeLabel,
+  getSpkNotaAuditState,
+  parseSpkJsonArray
+} from '../utils/tabelPekerjaan';
 
 const PROGRESS_STEPS = [
   { key: 'PENGAJUAN', label: 'Pengajuan' },
@@ -18,19 +27,6 @@ const STATUS_BADGE = {
   SELESAI: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   ARSIP: 'bg-purple-50 text-purple-700 border-purple-200',
   DITOLAK: 'bg-red-50 text-red-700 border-red-200'
-};
-
-const parseArrayField = (value) => {
-  if (Array.isArray(value)) return value;
-  if (typeof value === 'string') {
-    try {
-      const parsed = JSON.parse(value);
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
-    }
-  }
-  return [];
 };
 
 const safeResolveMediaUrl = (raw) => {
@@ -52,13 +48,17 @@ const formatDateId = (iso) => {
   return `${Number(match[3])} ${months[Number(match[2])] || match[2]} ${match[1]}`;
 };
 
-/** Native <dialog> read-only modal displaying full SPK progress, damage list, evidence photos, costs, and rejection reason. */
+/** Native <dialog> read-only modal displaying full SPK progress, itemized billing, SLA, warranty, nota audit, and evidence photos. */
 const ClientSpkDetailModal = ({
   spk,
   canEdit = false,
   canDownloadPdf = false,
+  canUploadNota = false,
   downloadingPdf = false,
+  downloadingRincianPdf = false,
   onDownloadPdf,
+  onDownloadRincianPdf,
+  onUploadNota,
   onOpenVendorNotes,
   onClose
 }) => {
@@ -77,11 +77,14 @@ const ClientSpkDetailModal = ({
 
   if (!spk) return null;
 
-  const kerusakanList = parseArrayField(spk.daftarKerusakan)
+  const kerusakanList = parseSpkJsonArray(spk.daftarKerusakan)
     .map((item) => (typeof item === 'string' ? item.trim() : ''))
     .filter(Boolean);
-  const biayaList = parseArrayField(spk.rincian_biaya).filter((item) => item && typeof item === 'object');
-  const totalBiaya = biayaList.reduce((sum, item) => sum + (Number(item.biaya) || 0), 0);
+  const tabelPekerjaan = parseSpkJsonArray(spk.tabelPekerjaan).filter((r) => r && typeof r === 'object');
+  const billing = extractSpkBillingTotals(spk);
+  const hasItemizedCostRows = tabelPekerjaan.some((r) => (Number(r.biayaSparepart) || 0) > 0 || (Number(r.jasaService) || 0) > 0);
+  const leadTimeDays = computeLeadTimeDays(spk.tanggalMasukBengkel, spk.tanggalSelesaiBengkel);
+  const notaAudit = getSpkNotaAuditState(spk);
 
   const fotoAwalUrl = safeResolveMediaUrl(spk.foto_kondisi_awal);
   const fotoHasilUrl = safeResolveMediaUrl(spk.foto_hasil_perbaikan);
@@ -89,6 +92,20 @@ const ClientSpkDetailModal = ({
 
   const activeStepIdx = PROGRESS_STEPS.findIndex((step) => step.key === spk.status);
   const isRejected = spk.status === 'DITOLAK';
+
+  const handleExportItemsCsv = () => {
+    const csv = exportSpkItemsToCsv(spk);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    const safeNum = (spk.nomorSPK || spk.id).replace(/[^a-zA-Z0-9_-]/g, '-');
+    link.download = `Rincian_Item_${safeNum}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <dialog
@@ -98,7 +115,7 @@ const ClientSpkDetailModal = ({
         e.preventDefault();
         onClose?.();
       }}
-      className="m-auto p-0 rounded-xl w-[calc(100%-2rem)] max-w-2xl shadow-2xl border border-gray-200 bg-white max-h-[90vh] overflow-y-auto backdrop:bg-black/50 backdrop:backdrop-blur-xs"
+      className="m-auto p-0 rounded-xl w-[calc(100%-1.5rem)] max-w-3xl shadow-2xl border border-gray-200 bg-white max-h-[92vh] overflow-y-auto backdrop:bg-black/50 backdrop:backdrop-blur-xs"
     >
       <div className="p-5 sm:p-6 space-y-5">
         {/* Header */}
@@ -110,10 +127,12 @@ const ClientSpkDetailModal = ({
               </h1>
               <span
                 className={`px-2.5 py-0.5 text-xs rounded-full font-bold border ${
-                  STATUS_BADGE[spk.status] || 'bg-gray-100 text-gray-800 border-gray-300'
+                  notaAudit.key !== 'NONE'
+                    ? notaAudit.badgeClass
+                    : (STATUS_BADGE[spk.status] || 'bg-gray-100 text-gray-800 border-gray-300')
                 }`}
               >
-                {formatSpkStatus(spk.status)}
+                {notaAudit.key !== 'NONE' ? notaAudit.label : formatSpkStatus(spk.status)}
               </span>
             </div>
             <p className="text-xs text-gray-500 mt-1">
@@ -131,6 +150,18 @@ const ClientSpkDetailModal = ({
             ✕
           </button>
         </div>
+
+        {/* Penanda Audit Khusus: ARSIP Override Tanpa Nota */}
+        {spk.override_tanpa_nota && (
+          <div role="alert" className="bg-red-50 border-l-4 border-red-600 rounded-lg p-3.5 text-xs text-red-900 space-y-1">
+            <p className="font-bold">⚠️ Audit Flag: ARSIP — Override Tanpa Nota</p>
+            <p><strong>Alasan Override:</strong> {spk.override_reason || '-'}</p>
+            <p className="text-red-700">
+              Dicatat pada: {spk.override_at ? new Date(spk.override_at).toLocaleString('id-ID') : '—'}
+              {spk.override_by ? ` • Admin ID: ${spk.override_by}` : ''}
+            </p>
+          </div>
+        )}
 
         {/* Progres Alur / Alasan Penolakan */}
         {isRejected ? (
@@ -176,8 +207,8 @@ const ClientSpkDetailModal = ({
           </div>
         )}
 
-        {/* Ringkasan Tanggal & Garansi */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+        {/* Ringkasan Tanggal, SLA, Nota & Garansi */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
           <div className="bg-white border border-gray-200 rounded-lg p-2.5">
             <span className="text-gray-500 block text-[11px]">Tanggal Laporan</span>
             <strong className="text-gray-900">{formatDateId(spk.tanggalLaporan)}</strong>
@@ -187,12 +218,25 @@ const ClientSpkDetailModal = ({
             <strong className="text-gray-900">{formatDateId(spk.tanggalPersetujuan)}</strong>
           </div>
           <div className="bg-white border border-gray-200 rounded-lg p-2.5">
-            <span className="text-gray-500 block text-[11px]">Masuk Bengkel</span>
-            <strong className="text-gray-900">{formatDateId(spk.tanggalMasukBengkel)}</strong>
+            <span className="text-gray-500 block text-[11px]">Masuk / Selesai Bengkel</span>
+            <strong className="text-gray-900 block">
+              {formatDateId(spk.tanggalMasukBengkel)} → {formatDateId(spk.tanggalSelesaiBengkel)}
+            </strong>
+            {leadTimeDays !== null && (
+              <span className="text-[11px] text-blue-700 font-semibold">SLA: {formatLeadTimeLabel(leadTimeDays)}</span>
+            )}
           </div>
           <div className="bg-white border border-gray-200 rounded-lg p-2.5">
             <span className="text-gray-500 block text-[11px]">Masa Garansi</span>
             <strong className="text-gray-900">{spk.masaGaransi || '—'}</strong>
+          </div>
+          <div className="bg-white border border-gray-200 rounded-lg p-2.5">
+            <span className="text-gray-500 block text-[11px]">Nomor Nota / Invoice</span>
+            <strong className="text-gray-900 font-mono break-all">{spk.nomor_nota || '—'}</strong>
+          </div>
+          <div className="bg-white border border-gray-200 rounded-lg p-2.5">
+            <span className="text-gray-500 block text-[11px]">Tanggal Nota</span>
+            <strong className="text-gray-900">{formatDateId(spk.tanggal_nota)}</strong>
           </div>
         </div>
 
@@ -214,28 +258,120 @@ const ClientSpkDetailModal = ({
           )}
         </div>
 
-        {/* Rincian Biaya Perbaikan (jika sudah ada) */}
-        {biayaList.length > 0 && (
-          <div>
-            <h2 className="text-xs font-bold uppercase tracking-wider text-gray-500 mb-2">
-              Rincian Biaya Perbaikan
-            </h2>
-            <div className="border border-gray-200 rounded-lg overflow-hidden text-sm">
-              <div className="divide-y divide-gray-100">
-                {biayaList.map((item, idx) => (
-                  <div key={idx} className="flex justify-between items-center gap-3 px-3 py-2 bg-white">
-                    <span className="text-gray-700">{item.keterangan || `Biaya #${idx + 1}`}</span>
-                    <span className="font-semibold text-gray-900 whitespace-nowrap">
-                      Rp {(Number(item.biaya) || 0).toLocaleString('id-ID')}
-                    </span>
-                  </div>
-                ))}
-              </div>
-              <div className="flex justify-between items-center px-3 py-2 bg-emerald-50 border-t border-emerald-200 font-bold text-emerald-900">
-                <span>Total Biaya</span>
-                <span>Rp {totalBiaya.toLocaleString('id-ID')}</span>
-              </div>
+        {/* Rincian Pekerjaan & Biaya Realisasi (Itemized dengan Harga Satuan Indikatif & Audit Jasa Manual) */}
+        {(hasItemizedCostRows || billing.grandTotal > 0) && (
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-gray-500">
+                Rincian Biaya Perbaikan
+                {billing.jumlahItemJasaManual > 0 && (
+                  <span className="ml-2 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-bold normal-case">
+                    {billing.jumlahItemJasaManual} Item Jasa Manual
+                  </span>
+                )}
+              </h2>
+              {tabelPekerjaan.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleExportItemsCsv}
+                  className="cursor-pointer px-2.5 py-1 rounded-md text-xs font-semibold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200"
+                >
+                  📊 Export Item CSV
+                </button>
+              )}
             </div>
+
+            {hasItemizedCostRows ? (
+              <div
+                tabIndex={0}
+                role="region"
+                aria-label="Rincian biaya perbaikan per item"
+                className="overflow-x-auto border border-gray-200 rounded-lg"
+              >
+                <table className="w-full min-w-[600px] text-left text-xs">
+                  <thead className="bg-gray-100 border-b border-gray-200 text-gray-700">
+                    <tr>
+                      <th scope="col" className="p-2 text-center w-8">No</th>
+                      <th scope="col" className="p-2 whitespace-nowrap">Tgl Beli</th>
+                      <th scope="col" className="p-2">Keterangan / Item</th>
+                      <th scope="col" className="p-2 text-center">Qty</th>
+                      <th scope="col" className="p-2 text-right whitespace-nowrap">Sparepart (Rp)</th>
+                      <th scope="col" className="p-2 text-right whitespace-nowrap">Jasa ({billing.tarifJasaPersen}%)</th>
+                      <th scope="col" className="p-2 text-right whitespace-nowrap">Jumlah (Rp)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100 bg-white">
+                    {tabelPekerjaan.map((row, idx) => {
+                      const sp = Number(row.biayaSparepart) || 0;
+                      const js = Number(row.jasaService) || 0;
+                      const unitIndicative = computeIndicativeUnitPrice(sp, row.kuantitas);
+                      return (
+                        <tr key={idx}>
+                          <td className="p-2 text-center text-gray-500">{idx + 1}</td>
+                          <td className="p-2 whitespace-nowrap text-gray-600">{formatDateId(row.tanggalBeli)}</td>
+                          <td className="p-2 text-gray-900">
+                            <div className="font-medium">{row.jenisPekerjaan}</div>
+                            {unitIndicative !== null && (
+                              <div className="text-[10px] text-slate-500" title="Harga satuan indikatif (Sparepart ÷ Qty)">
+                                Indikatif: @ Rp {unitIndicative.toLocaleString('id-ID')}{row.satuan ? ` / ${row.satuan}` : ''}
+                              </div>
+                            )}
+                          </td>
+                          <td className="p-2 text-center whitespace-nowrap text-gray-700">
+                            {[row.kuantitas, row.satuan].filter(Boolean).join(' ') || '—'}
+                          </td>
+                          <td className="p-2 text-right font-mono text-gray-800 whitespace-nowrap">
+                            {sp.toLocaleString('id-ID')}
+                          </td>
+                          <td className="p-2 text-right font-mono text-gray-800 whitespace-nowrap">
+                            <span>{js.toLocaleString('id-ID')}</span>
+                            {row.jasaManual && (
+                              <span className="ml-1 inline-flex px-1 py-0.2 rounded bg-amber-100 text-amber-800 border border-amber-300 text-[9px] font-sans font-bold">
+                                Manual
+                              </span>
+                            )}
+                          </td>
+                          <td className="p-2 text-right font-mono font-bold text-gray-900 whitespace-nowrap">
+                            {(sp + js).toLocaleString('id-ID')}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  <tfoot className="bg-emerald-50 border-t-2 border-emerald-200 font-bold text-emerald-900">
+                    <tr>
+                      <td colSpan={4} className="p-2 text-right">GRAND TOTAL</td>
+                      <td className="p-2 text-right font-mono whitespace-nowrap">
+                        Rp {billing.subtotalSparepart.toLocaleString('id-ID')}
+                      </td>
+                      <td className="p-2 text-right font-mono whitespace-nowrap">
+                        Rp {billing.subtotalJasa.toLocaleString('id-ID')}
+                      </td>
+                      <td className="p-2 text-right font-mono text-sm whitespace-nowrap">
+                        Rp {billing.grandTotal.toLocaleString('id-ID')}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            ) : (
+              <div className="border border-gray-200 rounded-lg overflow-hidden text-sm">
+                <div className="divide-y divide-gray-100">
+                  {billing.legacyItems.map((item, idx) => (
+                    <div key={idx} className="flex justify-between items-center gap-3 px-3 py-2 bg-white">
+                      <span className="text-gray-700">{item.keterangan || `Biaya #${idx + 1}`}</span>
+                      <span className="font-semibold text-gray-900 whitespace-nowrap">
+                        Rp {(Number(item.biaya) || 0).toLocaleString('id-ID')}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <div className="flex justify-between items-center px-3 py-2 bg-emerald-50 border-t border-emerald-200 font-bold text-emerald-900">
+                  <span>Total Biaya</span>
+                  <span>Rp {billing.grandTotal.toLocaleString('id-ID')}</span>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -284,7 +420,9 @@ const ClientSpkDetailModal = ({
               )}
               {notaUrl && (
                 <div className="border border-gray-200 rounded-lg p-2.5 bg-gray-50 flex flex-col gap-2">
-                  <span className="text-[11px] font-semibold text-gray-700">Dokumen / Nota Bengkel</span>
+                  <span className="text-[11px] font-semibold text-gray-700">
+                    Dokumen / Nota Bengkel{spk.nomor_nota ? ` (${spk.nomor_nota})` : ''}
+                  </span>
                   {isPdfUrl(notaUrl) ? (
                     <div className="w-full h-28 rounded border border-gray-200 bg-white flex flex-col items-center justify-center text-gray-500 text-xs">
                       <span className="text-2xl mb-1">📄</span>
@@ -314,6 +452,15 @@ const ClientSpkDetailModal = ({
         {/* Footer Actions */}
         <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2 pt-3 border-t border-gray-200">
           <div className="flex flex-wrap gap-2">
+            {canUploadNota && onUploadNota && (
+              <button
+                type="button"
+                onClick={() => onUploadNota(spk)}
+                className="cursor-pointer inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-amber-500 hover:bg-amber-600 text-white"
+              >
+                📄 Unggah Nota Susulan
+              </button>
+            )}
             {canEdit && (
               <Link
                 to={`/edit-spk/${spk.id}`}
@@ -339,7 +486,17 @@ const ClientSpkDetailModal = ({
                     onClick={() => onDownloadPdf(spk)}
                     className="cursor-pointer disabled:cursor-not-allowed inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-purple-50 hover:bg-purple-100 text-purple-700 border border-purple-200 disabled:opacity-50"
                   >
-                    {downloadingPdf ? '⏳ Mengunduh...' : '⬇️ Unduh PDF Resmi'}
+                    {downloadingPdf ? '⏳ Mengunduh...' : '⬇️ PDF 5 Lembar'}
+                  </button>
+                )}
+                {onDownloadRincianPdf && (
+                  <button
+                    type="button"
+                    disabled={downloadingRincianPdf}
+                    onClick={() => onDownloadRincianPdf(spk)}
+                    className="cursor-pointer disabled:cursor-not-allowed inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 disabled:opacity-50"
+                  >
+                    {downloadingRincianPdf ? '⏳ Mengunduh...' : '📑 Lampiran Biaya 5B (PDF)'}
                   </button>
                 )}
                 {onOpenVendorNotes && (

@@ -600,13 +600,24 @@ test('ADMIN Full Status Control supports stage jumping, rollback, reopen DITOLAK
   assert.equal(auditLogs.at(-1).aksi, 'ADMIN_STATUS_OVERRIDE');
   assert.equal(auditLogs.at(-1).detail_perubahan.admin_full_override, true);
 
-  // ADMIN archives, then verifies normal transition still returns 403 without adminOverride
-  const archived = await api(`/spk/${spkId}/transition`, {
+  // ADMIN cannot archive normally without nota_url (Hard Audit Gate), must use adminOverride with reason
+  assert.equal((await api(`/spk/${spkId}/transition`, {
     method: 'PATCH',
     cookie: adminCookie,
     body: { targetStatus: 'ARSIP', konfirmasi_serah_terima: true }
+  })).status, 400);
+
+  const archived = await api(`/spk/${spkId}/transition`, {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: {
+      targetStatus: 'ARSIP',
+      adminOverride: true,
+      catatan_admin: 'Arsip darurat override audit tanpa nota fisik'
+    }
   });
   assert.equal(archived.status, 200);
+  assert.equal(archived.body.override_tanpa_nota, true);
 
   assert.equal((await api(`/spk/${spkId}/transition`, {
     method: 'PATCH',
@@ -945,7 +956,13 @@ test('VENDOR can adjust Lembar 5 tabelPekerjaan with reason while keeping daftar
   assert.equal(adminCorrection.status, 200);
   assert.equal((await api(`/spk/${spkId}/pekerjaan-history`, { cookie: adminCookie })).body.length, 2);
 
-  // Once ARSIP, locked for ADMIN too (403)
+  // Upload nota susulan before archiving, then once ARSIP, locked for ADMIN too (403)
+  assert.equal((await api(`/spk/${spkId}/nota`, {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: { nota_url: 'https://img.test/nota-tabel-pekerjaan.pdf', nomor_nota: 'INV-TP-001', tanggal_nota: '2026-12-30' }
+  })).status, 200);
+
   assert.equal((await api(`/spk/${spkId}/transition`, {
     method: 'PATCH',
     cookie: adminCookie,

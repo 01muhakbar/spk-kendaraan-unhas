@@ -1,6 +1,12 @@
 require('./pdfkitFontResolver');
 const PDFDocument = require('pdfkit');
 const { getLogoBuffer } = require('./samsatPdfGenerator');
+const {
+  extractBillingTotals,
+  computeLeadTimeDays,
+  formatDateShortId,
+  resolveVendorTarifJasa
+} = require('./spkBillingService');
 
 const HARI_ID = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 const BULAN_ID = [
@@ -79,10 +85,24 @@ const parseJSONArray = (data) => {
 
 const replaceVars = (text, spk) => {
   if (!text) return text;
+  const effectiveSerahTerima = spk.tanggalSelesaiBengkel || spk.tanggalMasukBengkel;
   return String(text)
     .replace(/\{\{tanggal_laporan\}\}/g, formatDate(spk.tanggalLaporan))
     .replace(/\{\{tanggal_masuk_bengkel\}\}/g, formatDate(spk.tanggalMasukBengkel))
-    .replace(/\{\{tanggal_masuk_terbilang\}\}/g, formatTanggalTerbilang(spk.tanggalMasukBengkel));
+    .replace(/\{\{tanggal_masuk_terbilang\}\}/g, formatTanggalTerbilang(spk.tanggalMasukBengkel))
+    .replace(/\{\{tanggal_selesai_bengkel\}\}/g, formatDate(effectiveSerahTerima))
+    .replace(/\{\{tanggal_selesai_terbilang\}\}/g, formatTanggalTerbilang(effectiveSerahTerima));
+};
+
+const formatRupiah = (amount) => {
+  const num = Math.round(Number(amount) || 0);
+  return `Rp ${num.toLocaleString('id-ID')}`;
+};
+
+const parseNumericQty = (rawQty) => {
+  if (rawQty === undefined || rawQty === null || rawQty === '') return null;
+  const num = Number(String(rawQty).replace(',', '.').replace(/[^\d.]/g, ''));
+  return Number.isFinite(num) && num > 0 ? num : null;
 };
 
 const drawKopSurat = (doc, { logoBuffer, kopSettings = {}, leftMargin = 50, rightMargin = 545 }) => {
@@ -417,40 +437,129 @@ const generateSpkPDF = async ({
         left, y, { width: contentWidth, align: 'center' }
       );
 
+      const effectiveDateL5 = spk.tanggalSelesaiBengkel || spk.tanggalMasukBengkel;
+      const leadTimeDays = computeLeadTimeDays(spk.tanggalMasukBengkel, spk.tanggalSelesaiBengkel);
+      const leadTimeLabel = leadTimeDays === null
+        ? ''
+        : (leadTimeDays === 0 ? ' (Selesai di hari yang sama)' : ` (Durasi: ${leadTimeDays} hari)`);
+
       doc.font('Times-Roman').fontSize(10).text(
-        replaceVars(lembarSettings.LEMBAR5_PENGANTAR, spk) || `Pada hari ini, ${formatHariTanggal(spk.tanggalMasukBengkel)} atau ${formatTanggalTerbilang(spk.tanggalMasukBengkel)}, telah diserahterimakan kendaraan dinas sebagai berikut:`,
+        replaceVars(lembarSettings.LEMBAR5_PENGANTAR, spk) || `Pada hari ini, ${formatHariTanggal(effectiveDateL5)} atau ${formatTanggalTerbilang(effectiveDateL5)}, telah diserahterimakan kendaraan dinas sebagai berikut:`,
         left, doc.y + 12, { width: contentWidth, align: 'justify' }
       );
 
-      y = drawKeyValueTable(doc, [
+      const l5MetaRows = [
         ['Nomor Polisi (DD)', (kendaraan.nomor_polisi || '-').toUpperCase(), true],
         ['Jenis Kendaraan', capitalizeEachWord(kendaraan.jenis_kendaraan) || '-'],
         ['Merek / Type', capitalizeEachWord(kendaraan.merek_type) || '-'],
         ['Masuk Tanggal', formatDate(spk.tanggalMasukBengkel)],
+        ['Selesai Tanggal', spk.tanggalSelesaiBengkel ? `${formatDate(spk.tanggalSelesaiBengkel)}${leadTimeLabel}` : '—'],
         ['Garansi Perbaikan', spk.masaGaransi || '—', true]
-      ], { x: left + 15, y: doc.y + 10, labelWidth: 125, fontSize: 10 });
+      ];
+      y = drawKeyValueTable(doc, l5MetaRows, { x: left + 15, y: doc.y + 10, labelWidth: 125, fontSize: 10 });
 
-      doc.font('Times-Bold').fontSize(10).text('Tabel Pekerjaan:', left, y + 8);
+      doc.font('Times-Bold').fontSize(10).text('Tabel Pekerjaan:', left, y + 6);
       y = doc.y + 4;
-      const pekW = [30, 295, 85, 85]; // 495
-      drawTableCell(doc, 'No.', left, y, pekW[0], 22, { align: 'center', bold: true, fill: '#f3f4f6' });
-      drawTableCell(doc, 'Jenis Pekerjaan & Spesifikasi', left + pekW[0], y, pekW[1], 22, { bold: true, fill: '#f3f4f6' });
-      drawTableCell(doc, 'Satuan', left + pekW[0] + pekW[1], y, pekW[2], 22, { align: 'center', bold: true, fill: '#f3f4f6' });
-      drawTableCell(doc, 'Kuantitas', left + pekW[0] + pekW[1] + pekW[2], y, pekW[3], 22, { align: 'center', bold: true, fill: '#f3f4f6' });
-      y += 22;
 
       const pekRows = spk.tabelPekerjaanType === 'Manual'
         ? Array.from({ length: 8 }, () => ({ jenisPekerjaan: '', satuan: '', kuantitas: '' }))
         : (tabelPekerjaan.length > 0 ? tabelPekerjaan : Array.from({ length: 4 }, () => ({ jenisPekerjaan: '', satuan: '', kuantitas: '' })));
+      const hasAnyTanggalBeli = spk.tabelPekerjaanType !== 'Manual' && pekRows.some((r) => Boolean(r?.tanggalBeli));
+
+      const drawL5Header = (startY) => {
+        if (hasAnyTanggalBeli) {
+          const w = [26, 66, 253, 75, 75]; // 495
+          drawTableCell(doc, 'No.', left, startY, w[0], 22, { align: 'center', bold: true, fill: '#f3f4f6' });
+          drawTableCell(doc, 'Tgl Beli', left + w[0], startY, w[1], 22, { align: 'center', bold: true, fill: '#f3f4f6' });
+          drawTableCell(doc, 'Jenis Pekerjaan & Spesifikasi', left + w[0] + w[1], startY, w[2], 22, { bold: true, fill: '#f3f4f6' });
+          drawTableCell(doc, 'Satuan', left + w[0] + w[1] + w[2], startY, w[3], 22, { align: 'center', bold: true, fill: '#f3f4f6' });
+          drawTableCell(doc, 'Kuantitas', left + w[0] + w[1] + w[2] + w[3], startY, w[4], 22, { align: 'center', bold: true, fill: '#f3f4f6' });
+          return { nextY: startY + 22, widths: w };
+        }
+        const w = [30, 295, 85, 85]; // 495
+        drawTableCell(doc, 'No.', left, startY, w[0], 22, { align: 'center', bold: true, fill: '#f3f4f6' });
+        drawTableCell(doc, 'Jenis Pekerjaan & Spesifikasi', left + w[0], startY, w[1], 22, { bold: true, fill: '#f3f4f6' });
+        drawTableCell(doc, 'Satuan', left + w[0] + w[1], startY, w[2], 22, { align: 'center', bold: true, fill: '#f3f4f6' });
+        drawTableCell(doc, 'Kuantitas', left + w[0] + w[1] + w[2], startY, w[3], 22, { align: 'center', bold: true, fill: '#f3f4f6' });
+        return { nextY: startY + 22, widths: w };
+      };
+
+      let l5Table = drawL5Header(y);
+      y = l5Table.nextY;
 
       pekRows.forEach((row, idx) => {
-        const rowH = 20;
-        drawTableCell(doc, String(idx + 1), left, y, pekW[0], rowH, { align: 'center' });
-        drawTableCell(doc, row.jenisPekerjaan || '', left + pekW[0], y, pekW[1], rowH);
-        drawTableCell(doc, row.satuan || '', left + pekW[0] + pekW[1], y, pekW[2], rowH, { align: 'center' });
-        drawTableCell(doc, row.kuantitas != null ? String(row.kuantitas) : '', left + pekW[0] + pekW[1] + pekW[2], y, pekW[3], rowH, { align: 'center' });
+        const textW = hasAnyTanggalBeli ? l5Table.widths[2] - 8 : l5Table.widths[1] - 8;
+        doc.font('Times-Roman').fontSize(9);
+        const textH = doc.heightOfString(row.jenisPekerjaan || '', { width: textW });
+        const rowH = Math.max(20, Math.ceil(textH) + 8);
+        if (y + rowH > 740) {
+          doc.addPage();
+          y = 44;
+          l5Table = drawL5Header(y);
+          y = l5Table.nextY;
+        }
+        const w = l5Table.widths;
+        if (hasAnyTanggalBeli) {
+          drawTableCell(doc, String(idx + 1), left, y, w[0], rowH, { align: 'center' });
+          drawTableCell(doc, row.tanggalBeli ? formatDateShortId(row.tanggalBeli) : '—', left + w[0], y, w[1], rowH, { align: 'center', fontSize: 8.5 });
+          drawTableCell(doc, row.jenisPekerjaan || '', left + w[0] + w[1], y, w[2], rowH);
+          drawTableCell(doc, row.satuan || '', left + w[0] + w[1] + w[2], y, w[3], rowH, { align: 'center' });
+          drawTableCell(doc, row.kuantitas != null ? String(row.kuantitas) : '', left + w[0] + w[1] + w[2] + w[3], y, w[4], rowH, { align: 'center' });
+        } else {
+          drawTableCell(doc, String(idx + 1), left, y, w[0], rowH, { align: 'center' });
+          drawTableCell(doc, row.jenisPekerjaan || '', left + w[0], y, w[1], rowH);
+          drawTableCell(doc, row.satuan || '', left + w[0] + w[1], y, w[2], rowH, { align: 'center' });
+          drawTableCell(doc, row.kuantitas != null ? String(row.kuantitas) : '', left + w[0] + w[1] + w[2], y, w[3], rowH, { align: 'center' });
+        }
         y += rowH;
       });
+
+      const billing = extractBillingTotals(spk.rincian_biaya, tabelPekerjaan);
+      if (billing.grandTotal > 0 || spk.nomor_nota) {
+        if (y + 68 > 750) {
+          doc.addPage();
+          y = 44;
+        }
+        y += 8;
+        const boxH = billing.isStructured ? 54 : 36;
+        doc.save();
+        doc.rect(left, y, contentWidth, boxH).fill('#f8fafc').stroke('#94a3b8');
+        doc.restore();
+        doc.font('Times-Bold').fontSize(9).fillColor('#000000')
+          .text('Ringkasan Biaya Perbaikan:', left + 8, y + 6);
+        if (spk.nomor_nota) {
+          doc.font('Times-Roman').fontSize(8.5).text(
+            `No. Nota: ${spk.nomor_nota}${spk.tanggal_nota ? ` (${formatDate(spk.tanggal_nota)})` : ''}`,
+            left + 210, y + 6, { width: contentWidth - 218, align: 'right' }
+          );
+        }
+        if (billing.isStructured) {
+          doc.font('Times-Roman').fontSize(8.5).text(
+            `Subtotal Sparepart: ${formatRupiah(billing.subtotalSparepart)}   |   Jasa Service (${billing.tarifJasaPersen}%): ${formatRupiah(billing.subtotalJasa)}`,
+            left + 8, y + 20, { width: contentWidth - 16 }
+          );
+          doc.font('Times-Bold').fontSize(9.5).text(
+            `Grand Total: ${formatRupiah(billing.grandTotal)}`,
+            left + 8, y + 34, { width: contentWidth - 16 }
+          );
+          doc.font('Times-Italic').fontSize(7.5).fillColor('#475569').text(
+            'Rincian biaya per item tersedia pada Lampiran Rincian Biaya (Lembar 5B).',
+            left + 210, y + 36, { width: contentWidth - 218, align: 'right' }
+          );
+        } else {
+          doc.font('Times-Bold').fontSize(9.5).text(
+            `Total Biaya Perbaikan: ${formatRupiah(billing.grandTotal)}`,
+            left + 8, y + 20, { width: contentWidth - 16 }
+          );
+        }
+        doc.fillColor('#000000');
+        y += boxH;
+      }
+
+      if (y + 185 > 800) {
+        doc.addPage();
+        y = 44;
+      }
 
       y += 12;
       doc.moveTo(left, y).lineTo(right, y).stroke('#9ca3af');
@@ -492,6 +601,194 @@ const generateSpkPDF = async ({
   });
 };
 
+/**
+ * Menghasilkan Buffer PDF Lampiran Rincian Biaya Perbaikan (Lembar 5B) untuk Bagian Keuangan & SPI.
+ */
+const generateSpkRincianBiayaPDF = async ({
+  spk = {},
+  pejabat = [],
+  kopSettings = {},
+  logoUrl = null
+}) => {
+  const logoBuffer = await getLogoBuffer(logoUrl);
+  const kendaraan = spk.vehicle || {};
+  const vendor = spk.vendor || {};
+  const kepalaSubdit = pejabat.find((p) => p.kategori_peran === 'KASUBDIT');
+  const tabelPekerjaan = parseJSONArray(spk.tabelPekerjaan);
+  const billing = extractBillingTotals(spk.rincian_biaya, tabelPekerjaan);
+  const tarifPersen = billing.isStructured ? billing.tarifJasaPersen : resolveVendorTarifJasa(vendor);
+  const leadTimeDays = computeLeadTimeDays(spk.tanggalMasukBengkel, spk.tanggalSelesaiBengkel);
+
+  return new Promise((resolve, reject) => {
+    try {
+      const doc = new PDFDocument({
+        size: 'A4',
+        margins: { top: 36, bottom: 36, left: 50, right: 50 },
+        info: {
+          Title: `Lampiran_5B_${(spk.nomorSPK || 'SPK').replace(/\//g, '-')}_${(kendaraan.nomor_polisi || 'UNHAS').replace(/\s+/g, '-')}`,
+          Author: 'Universitas Hasanuddin'
+        }
+      });
+
+      const buffers = [];
+      doc.on('data', buffers.push.bind(buffers));
+      doc.on('end', () => resolve(Buffer.concat(buffers)));
+      doc.on('error', reject);
+
+      const left = 50;
+      const right = 545;
+      const contentWidth = right - left;
+
+      let y = drawKopSurat(doc, { logoBuffer, kopSettings, leftMargin: left, rightMargin: right });
+      doc.font('Times-Bold').fontSize(11).text(
+        'LAMPIRAN RINCIAN BIAYA PERBAIKAN KENDARAAN DINAS (LEMBAR 5B)',
+        left, y, { width: contentWidth, align: 'center' }
+      );
+      doc.font('Times-Roman').fontSize(9.5).text(
+        `Nomor SPK: ${spk.nomorSPK || '—'}`,
+        left, doc.y + 2, { width: contentWidth, align: 'center' }
+      );
+
+      const statusNotaLabel = spk.nota_url
+        ? 'Nota Lengkap'
+        : (spk.override_tanpa_nota ? 'ARSIP — Override Tanpa Nota' : 'Menunggu Nota');
+
+      y = drawKeyValueTable(doc, [
+        ['Nomor Polisi / Merek', `${(kendaraan.nomor_polisi || '-').toUpperCase()} — ${capitalizeEachWord(kendaraan.merek_type) || '-'}`, true],
+        ['Unit Kerja / Sopir', `${kendaraan.unit_kerja || '-'} / ${capitalizeEachWord(kendaraan.nama_sopir) || '-'}`],
+        ['Bengkel Rekanan', `${vendor.nama_bengkel || '-'} (Tarif Jasa Service: ${tarifPersen}%)`, true],
+        ['Masuk / Selesai Bengkel', `${formatDate(spk.tanggalMasukBengkel)} s.d. ${formatDate(spk.tanggalSelesaiBengkel)}${leadTimeDays !== null ? ` (${leadTimeDays === 0 ? 'Hari yang sama' : `${leadTimeDays} hari`})` : ''}`],
+        ['Nomor / Tanggal Nota', `${spk.nomor_nota || '—'} / ${formatDate(spk.tanggal_nota)}  [${statusNotaLabel}]`],
+        ['Garansi Perbaikan', spk.masaGaransi || '—']
+      ], { x: left, y: doc.y + 10, labelWidth: 130, fontSize: 9.5 });
+
+      y += 8;
+      // Columns summing to 495
+      const colW = [22, 54, 152, 47, 74, 70, 76];
+      const drawHeader5B = (startY) => {
+        let cx = left;
+        const headers = [
+          ['No.', 'center'],
+          ['Tgl Beli', 'center'],
+          ['Keterangan / Item Pekerjaan', 'left'],
+          ['Qty', 'center'],
+          ['Sparepart (Rp)', 'right'],
+          [`Jasa (${tarifPersen}%)`, 'right'],
+          ['Jumlah (Rp)', 'right']
+        ];
+        headers.forEach(([label, align], i) => {
+          drawTableCell(doc, label, cx, startY, colW[i], 24, { align, bold: true, fontSize: 8, fill: '#f3f4f6' });
+          cx += colW[i];
+        });
+        return startY + 24;
+      };
+
+      y = drawHeader5B(y);
+
+      const rowsToRender = tabelPekerjaan.length > 0
+        ? tabelPekerjaan
+        : (billing.legacyItems.length > 0
+            ? billing.legacyItems.map((it) => ({
+                jenisPekerjaan: it.keterangan || 'Total Perbaikan',
+                satuan: '',
+                kuantitas: '1',
+                biayaSparepart: Number(it.biaya) || 0,
+                jasaService: 0,
+                jasaManual: true
+              }))
+            : []);
+
+      let sumSparepart = 0;
+      let sumJasa = 0;
+
+      rowsToRender.forEach((row, idx) => {
+        const sp = Number(row.biayaSparepart) || 0;
+        const js = Number(row.jasaService) || 0;
+        const jumlah = sp + js;
+        sumSparepart += sp;
+        sumJasa += js;
+
+        const qtyNum = parseNumericQty(row.kuantitas);
+        const unitIndicative = (qtyNum && sp > 0) ? Math.round(sp / qtyNum) : null;
+        const itemText = unitIndicative
+          ? `${row.jenisPekerjaan || ''}\n(@ ${formatRupiah(unitIndicative)}${row.satuan ? ` / ${row.satuan}` : ''})`
+          : (row.jenisPekerjaan || '');
+        const qtyText = [row.kuantitas, row.satuan].filter(Boolean).join(' ') || '—';
+        const jasaText = row.jasaManual ? `${js.toLocaleString('id-ID')}\n[Manual]` : js.toLocaleString('id-ID');
+
+        doc.font('Times-Roman').fontSize(8);
+        const hItem = doc.heightOfString(itemText, { width: colW[2] - 8 });
+        const hJasa = doc.heightOfString(jasaText, { width: colW[5] - 8 });
+        const rowH = Math.max(22, Math.ceil(Math.max(hItem, hJasa)) + 8);
+
+        if (y + rowH > 745) {
+          doc.addPage();
+          y = 44;
+          y = drawHeader5B(y);
+        }
+
+        let cx = left;
+        drawTableCell(doc, String(idx + 1), cx, y, colW[0], rowH, { align: 'center', fontSize: 8 }); cx += colW[0];
+        drawTableCell(doc, row.tanggalBeli ? formatDateShortId(row.tanggalBeli) : '—', cx, y, colW[1], rowH, { align: 'center', fontSize: 7.5 }); cx += colW[1];
+        drawTableCell(doc, itemText, cx, y, colW[2], rowH, { fontSize: 8 }); cx += colW[2];
+        drawTableCell(doc, qtyText, cx, y, colW[3], rowH, { align: 'center', fontSize: 8 }); cx += colW[3];
+        drawTableCell(doc, sp.toLocaleString('id-ID'), cx, y, colW[4], rowH, { align: 'right', fontSize: 8 }); cx += colW[4];
+        drawTableCell(doc, jasaText, cx, y, colW[5], rowH, { align: 'right', fontSize: 7.5 }); cx += colW[5];
+        drawTableCell(doc, jumlah.toLocaleString('id-ID'), cx, y, colW[6], rowH, { align: 'right', bold: true, fontSize: 8 });
+        y += rowH;
+      });
+
+      const finalSparepart = billing.isStructured ? billing.subtotalSparepart : sumSparepart;
+      const finalJasa = billing.isStructured ? billing.subtotalJasa : sumJasa;
+      const finalGrand = billing.grandTotal || (finalSparepart + finalJasa);
+
+      if (y + 150 > 790) {
+        doc.addPage();
+        y = 44;
+      }
+
+      const labelColSpanW = colW[0] + colW[1] + colW[2] + colW[3];
+      drawTableCell(doc, 'TOTAL RINCIAN BIAYA', left, y, labelColSpanW, 24, { align: 'right', bold: true, fontSize: 8.5, fill: '#e2e8f0' });
+      drawTableCell(doc, finalSparepart.toLocaleString('id-ID'), left + labelColSpanW, y, colW[4], 24, { align: 'right', bold: true, fontSize: 8.5, fill: '#e2e8f0' });
+      drawTableCell(doc, finalJasa.toLocaleString('id-ID'), left + labelColSpanW + colW[4], y, colW[5], 24, { align: 'right', bold: true, fontSize: 8.5, fill: '#e2e8f0' });
+      drawTableCell(doc, formatRupiah(finalGrand), left + labelColSpanW + colW[4] + colW[5], y, colW[6], 24, { align: 'right', bold: true, fontSize: 8.5, fill: '#dcfce7' });
+      y += 30;
+
+      if (billing.jumlahItemJasaManual > 0) {
+        doc.font('Times-Italic').fontSize(8.5).fillColor('#92400e').text(
+          `Catatan Audit: Terdapat ${billing.jumlahItemJasaManual} item dengan tarif Jasa Service disesuaikan secara manual (ditandai [Manual]).`,
+          left, y, { width: contentWidth }
+        );
+        y = doc.y + 4;
+      }
+      if (spk.override_tanpa_nota) {
+        doc.font('Times-Bold').fontSize(8.5).fillColor('#991b1b').text(
+          `PERHATIAN AUDIT: SPK ini diarsipkan melalui jalur Admin Full Override tanpa nota fisik. Alasan: ${spk.override_reason || '-'}`,
+          left, y, { width: contentWidth }
+        );
+        y = doc.y + 6;
+      }
+      doc.fillColor('#000000');
+
+      const halfW = contentWidth / 2;
+      const sigY = y + 14;
+      doc.font('Times-Roman').fontSize(9.5).text('Diserahkan / Ditagihkan oleh,', left, sigY, { width: halfW, align: 'center' });
+      doc.font('Times-Bold').text(vendor.nama_bengkel || 'Pihak Bengkel Rekanan', left, sigY + 12, { width: halfW, align: 'center' });
+      doc.font('Times-Roman').text('(.........................................)', left, sigY + 56, { width: halfW, align: 'center' });
+
+      doc.font('Times-Roman').fontSize(9.5).text('Diverifikasi / Mengetahui,', left + halfW, sigY, { width: halfW, align: 'center' });
+      doc.text('Kepala Subdit. Kerumahtanggaan dan Keprotokolan,', left + halfW, sigY + 12, { width: halfW, align: 'center' });
+      doc.font('Times-Bold').text(kepalaSubdit?.nama_lengkap || 'Baharuddin, S.S., M. Si.', left + halfW, sigY + 56, { width: halfW, align: 'center' });
+      doc.font('Times-Roman').text(`NIP. ${kepalaSubdit?.nip_nik || '197512172014091003'}`, left + halfW, sigY + 68, { width: halfW, align: 'center' });
+
+      doc.end();
+    } catch (err) {
+      reject(err);
+    }
+  });
+};
+
 module.exports = {
-  generateSpkPDF
+  generateSpkPDF,
+  generateSpkRincianBiayaPDF
 };

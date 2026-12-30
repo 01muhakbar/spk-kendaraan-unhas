@@ -7,6 +7,7 @@ const SPK = require('../../models/SPK');
 const User = require('../../models/User');
 const { authenticate, authorizeRoles } = require('../../middleware/auth');
 const { getClientIp, logAuditSafe } = require('../../services/auditLogger');
+const { ensureBillingAuditColumns } = require('../../services/spkBillingService');
 const {
   addVendorEventsClient,
   removeVendorEventsClient,
@@ -26,7 +27,16 @@ const vendorSchema = z.object({
     .string()
     .trim()
     .min(5, 'Alamat & kontak minimal 5 karakter')
-    .max(500, 'Alamat & kontak maksimal 500 karakter')
+    .max(500, 'Alamat & kontak maksimal 500 karakter'),
+  tarif_jasa_persen: z
+    .preprocess(
+      (v) => (v === undefined || v === null || v === '' ? 10 : Number(v)),
+      z.number({ invalid_type_error: 'Tarif jasa bengkel harus berupa angka.' })
+        .min(0, 'Tarif jasa bengkel minimal 0%')
+        .max(100, 'Tarif jasa bengkel maksimal 100%')
+    )
+    .optional()
+    .default(10)
 });
 
 const sortVendors = (list) => [...list].sort((a, b) => {
@@ -96,6 +106,10 @@ const attachVendorUsageCounts = async (vendors) => {
 };
 
 router.use(authenticate);
+router.use(async (_req, _res, next) => {
+  await ensureBillingAuditColumns();
+  next();
+});
 
 // GET /api/v1/vendors/events — SSE realtime Master Bengkel (khusus ADMIN)
 router.get('/events', authorizeRoles('ADMIN'), (req, res) => {
@@ -157,7 +171,8 @@ router.post('/', authorizeRoles('ADMIN'), async (req, res) => {
       entitasId: newVendor.id,
       detailPerubahan: {
         nama_bengkel: newVendor.nama_bengkel,
-        alamat_kontak: newVendor.alamat_kontak
+        alamat_kontak: newVendor.alamat_kontak,
+        tarif_jasa_persen: Number(newVendor.tarif_jasa_persen ?? 10)
       },
       ipAddress: getClientIp(req)
     });
@@ -197,7 +212,8 @@ router.put('/:id', authorizeRoles('ADMIN'), async (req, res) => {
 
     const beforeSnapshot = {
       nama_bengkel: vendor.nama_bengkel,
-      alamat_kontak: vendor.alamat_kontak || ''
+      alamat_kontak: vendor.alamat_kontak || '',
+      tarif_jasa_persen: Number(vendor.tarif_jasa_persen ?? 10)
     };
 
     await vendor.update(parsed.data);
@@ -212,10 +228,12 @@ router.put('/:id', authorizeRoles('ADMIN'), async (req, res) => {
       detailPerubahan: {
         nama_bengkel: responsePayload.nama_bengkel,
         alamat_kontak: responsePayload.alamat_kontak,
+        tarif_jasa_persen: Number(responsePayload.tarif_jasa_persen ?? 10),
         sebelum: beforeSnapshot,
         sesudah: {
           nama_bengkel: responsePayload.nama_bengkel,
-          alamat_kontak: responsePayload.alamat_kontak || ''
+          alamat_kontak: responsePayload.alamat_kontak || '',
+          tarif_jasa_persen: Number(responsePayload.tarif_jasa_persen ?? 10)
         }
       },
       ipAddress: getClientIp(req)

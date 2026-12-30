@@ -14,6 +14,11 @@ const VendorMaster = sequelize.define('VendorMaster', {
   alamat_kontak: {
     type: DataTypes.TEXT,
     allowNull: true
+  },
+  tarif_jasa_persen: {
+    type: DataTypes.DECIMAL(5, 2),
+    allowNull: false,
+    defaultValue: 10.00
   }
 }, {
   tableName: 'master_vendors',

@@ -4,6 +4,7 @@ import axios from 'axios';
 import Select from 'react-select';
 import { useAuth } from '../context/AuthContext';
 import { formatStatusOperasional } from '../constants/vehicleStandards';
+import { formatDateShortId } from '../utils/tabelPekerjaan';
 
 const API_BASE = import.meta.env.VITE_API_BASE || (import.meta.env.PROD ? '' : 'http://localhost:5000');
 const API = import.meta.env.VITE_API_URL || `${API_BASE}/api/v1`;
@@ -151,6 +152,7 @@ const CreateSPK = () => {
   const navigate = useNavigate();
 
   const [kendaraans, setKendaraans] = useState([]);
+  const [activeWarranties, setActiveWarranties] = useState([]);
   const [loadingVehicles, setLoadingVehicles] = useState(true);
   const [vehicleLiveConnected, setVehicleLiveConnected] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -248,6 +250,26 @@ const CreateSPK = () => {
   const isSelectedVehicleNonOperational = Boolean(
     selectedKendaraan?.status_operasional && selectedKendaraan.status_operasional !== 'AKTIF'
   );
+
+  // Cek garansi aktif pada SPK sebelumnya untuk kendaraan yang dipilih (Cost Avoidance)
+  useEffect(() => {
+    const vehicleId = String(formData.kendaraanId || '').trim();
+    if (!vehicleId) {
+      setActiveWarranties([]);
+      return undefined;
+    }
+    let active = true;
+    const loadWarranties = async () => {
+      try {
+        const { data } = await axios.get(`${API}/spk/active-warranty/${encodeURIComponent(vehicleId)}`);
+        if (active) setActiveWarranties(Array.isArray(data) ? data : []);
+      } catch {
+        if (active) setActiveWarranties([]);
+      }
+    };
+    loadWarranties();
+    return () => { active = false; };
+  }, [formData.kendaraanId]);
 
   const vehicleOptions = kendaraans.map(k => ({
     value: String(k.id),
@@ -562,6 +584,42 @@ const CreateSPK = () => {
           <p className="mt-0.5">
             Kendaraan dinas ini sedang berstatus <strong>{formatStatusOperasional(selectedKendaraan.status_operasional)}</strong> di Master Kendaraan, sehingga tidak dapat diajukan SPK perbaikan baru. Hubungi Admin Rektorat apabila status operasional perlu diperbarui.
           </p>
+        </div>
+      )}
+
+      {activeWarranties.length > 0 && (
+        <div role="status" className="bg-emerald-50 border-l-4 border-emerald-600 p-4 mb-6 text-xs sm:text-sm text-emerald-950 rounded-r shadow-sm space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="font-bold text-emerald-900">
+              🛡️ Pengingat Garansi Masih Aktif ({activeWarranties.length} Riwayat SPK)
+            </p>
+            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300">
+              Cek sebelum terbitkan biaya baru
+            </span>
+          </div>
+          <p className="text-xs text-emerald-800">
+            Kendaraan ini masih berada dalam masa garansi perbaikan sebelumnya. Pastikan kerusakan yang dilaporkan bukan komponen yang sama agar dapat diklaim garansi ke bengkel rekanan:
+          </p>
+          <div className="space-y-2">
+            {activeWarranties.slice(0, 3).map((w) => (
+              <div key={w.id} className="bg-white/90 border border-emerald-200 rounded-lg p-2.5 text-xs space-y-1">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="font-bold text-gray-900">
+                    {w.nomorSPK} • {w.vendorName}
+                  </span>
+                  <span className="font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
+                    Berlaku s.d. {formatDateShortId(w.tanggalBerakhirGaransi)}
+                  </span>
+                </div>
+                {Array.isArray(w.items) && w.items.length > 0 && (
+                  <p className="text-gray-700">
+                    <span className="font-semibold">Item dikerjakan sebelumnya:</span>{' '}
+                    {w.items.slice(0, 6).join(', ')}{w.items.length > 6 ? ` (+${w.items.length - 6} item lainnya)` : ''}
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
         </div>
       )}
 

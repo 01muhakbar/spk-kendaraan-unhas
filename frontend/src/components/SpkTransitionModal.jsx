@@ -1,7 +1,17 @@
 import { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import { API, useAuth } from '../context/AuthContext';
-import { buildEditableTabelPekerjaan, parseSpkJsonArray } from '../utils/tabelPekerjaan';
+import {
+  buildEditableTabelPekerjaan,
+  computeFrontendBillingSummary,
+  computeLeadTimeDays,
+  computeWarrantyPreview,
+  extractSpkBillingTotals,
+  formatLeadTimeLabel,
+  parseWarrantyFromSpk,
+  resolveVendorRate
+} from '../utils/tabelPekerjaan';
+import ItemsBillingEditor from './ItemsBillingEditor';
 import {
   ALL_SPK_STATUS_OPTIONS as ALL_STATUS_OPTIONS,
   STATUS_REQUIRES_VENDOR,
@@ -23,17 +33,6 @@ const getLocalTodayISO = () => {
 
 const isPdfUrl = (url) => Boolean(url && /\.pdf(\?|$)/i.test(url));
 
-const extractInitialCost = (rincianBiaya) => {
-  const items = parseSpkJsonArray(rincianBiaya).filter((item) => item && typeof item === 'object');
-  if (items.length === 0) return { total: '', keterangan: '' };
-  const total = items.reduce((sum, item) => sum + (Number(item.biaya) || 0), 0);
-  const firstDesc = items.find((item) => typeof item.keterangan === 'string' && item.keterangan.trim())?.keterangan || '';
-  return {
-    total: total > 0 ? String(total) : '',
-    keterangan: firstDesc
-  };
-};
-
 /** Native <dialog> modal handling standard role transitions as well as Admin Full Status Override. */
 const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors = [], onClose, onSuccess }) => {
   const { user } = useAuth();
@@ -41,8 +40,9 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
   const isFullControl = isAdmin && adminFullMode;
   const dialogRef = useRef(null);
 
-  const initialCost = extractInitialCost(spk?.rincian_biaya);
   const todayLocal = getLocalTodayISO();
+  const initialBilling = extractSpkBillingTotals(spk);
+  const initialWarranty = parseWarrantyFromSpk(spk);
 
   const [selectedStatus, setSelectedStatus] = useState(targetStatus || spk?.status || 'PENGAJUAN');
   const [vendorId, setVendorId] = useState(spk?.vendorId || '');
@@ -50,18 +50,31 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
   const [alasanPenolakan, setAlasanPenolakan] = useState(spk?.alasan_penolakan || '');
   const [catatanAdmin, setCatatanAdmin] = useState('');
   const [tanggalMasukBengkel, setTanggalMasukBengkel] = useState(spk?.tanggalMasukBengkel || todayLocal);
-  const [masaGaransi, setMasaGaransi] = useState(spk?.masaGaransi || '');
+  const [tanggalSelesaiBengkel, setTanggalSelesaiBengkel] = useState(
+    spk?.tanggalSelesaiBengkel || (spk?.tanggalMasukBengkel && spk.tanggalMasukBengkel > todayLocal ? spk.tanggalMasukBengkel : todayLocal)
+  );
+  const [garansiSatuan, setGaransiSatuan] = useState(initialWarranty.satuan || '');
+  const [garansiNilai, setGaransiNilai] = useState(initialWarranty.nilai || '');
   const [fotoHasil, setFotoHasil] = useState(spk?.foto_hasil_perbaikan || '');
   const [notaUrl, setNotaUrl] = useState(spk?.nota_url || '');
-  const [totalBiaya, setTotalBiaya] = useState(initialCost.total);
-  const [keteranganBiaya, setKeteranganBiaya] = useState(initialCost.keterangan);
+  const [nomorNota, setNomorNota] = useState(spk?.nomor_nota || '');
+  const [tanggalNota, setTanggalNota] = useState(spk?.tanggal_nota || spk?.tanggalSelesaiBengkel || todayLocal);
+  const [keteranganBiaya, setKeteranganBiaya] = useState(initialBilling.ringkasan || '');
   const [konfirmasiSerahTerima, setKonfirmasiSerahTerima] = useState(false);
-  const [pekerjaanRows, setPekerjaanRows] = useState(() => buildEditableTabelPekerjaan(spk));
-  const [editPekerjaanOpen, setEditPekerjaanOpen] = useState(false);
+
+  const activeVendorObj = vendors.find((v) => String(v.id) === String(vendorId)) || spk?.vendor;
+  const tarifJasaPersen = resolveVendorRate(activeVendorObj);
+
+  const [pekerjaanRows, setPekerjaanRows] = useState(() => buildEditableTabelPekerjaan(spk, {
+    defaultTanggalBeli: spk?.tanggalMasukBengkel || '',
+    tarifJasaPersen
+  }));
 
   const [uploadingField, setUploadingField] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [duplicateInfo, setDuplicateInfo] = useState(null);
+  const [confirmDuplicateNota, setConfirmDuplicateNota] = useState(false);
   const [nextNumberPreview, setNextNumberPreview] = useState(null);
   const [loadingNextNumber, setLoadingNextNumber] = useState(false);
 
@@ -114,6 +127,13 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
 
   if (!spk || !targetStatus) return null;
 
+  const billingSummary = computeFrontendBillingSummary(pekerjaanRows, tarifJasaPersen);
+  const effectiveMasukDate = spk.tanggalMasukBengkel || tanggalMasukBengkel;
+  const leadTimeDays = computeLeadTimeDays(effectiveMasukDate, tanggalSelesaiBengkel);
+  const warrantyPreview = computeWarrantyPreview(garansiNilai, garansiSatuan, tanggalSelesaiBengkel);
+  const hasNotaForArchive = Boolean((notaUrl && notaUrl.trim()) || (spk.nota_url && spk.nota_url.trim()));
+  const archiveWithoutNota = effectiveTarget === 'ARSIP' && !hasNotaForArchive;
+
   const uploadEvidence = async (event, type, setter) => {
     const file = event.target.files?.[0];
     if (!file) return;
@@ -156,6 +176,25 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
       setError(`Status SPK sudah berada pada ${formatSpkStatus(spk.status)}. Pilih status tujuan yang berbeda.`);
       return;
     }
+
+    if (effectiveTarget === 'SELESAI') {
+      if (!tanggalSelesaiBengkel) {
+        setError('Tanggal Selesai Perbaikan wajib diisi.');
+        return;
+      }
+      if (effectiveMasukDate && tanggalSelesaiBengkel < effectiveMasukDate) {
+        setError(`Tanggal Selesai Perbaikan (${tanggalSelesaiBengkel}) tidak boleh lebih awal dari Tanggal Masuk Bengkel (${effectiveMasukDate}).`);
+        return;
+      }
+      if (garansiSatuan && garansiSatuan !== 'TANPA_GARANSI') {
+        const gNum = Number(garansiNilai);
+        if (!Number.isInteger(gNum) || gNum < 1) {
+          setError('Masukkan angka masa garansi yang valid (minimal 1), atau pilih Tanpa Garansi.');
+          return;
+        }
+      }
+    }
+
     setError('');
     setSubmitting(true);
     try {
@@ -174,21 +213,27 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
       } else if (effectiveTarget === 'DALAM_PERBAIKAN') {
         payload.tanggalMasukBengkel = tanggalMasukBengkel;
       } else if (effectiveTarget === 'SELESAI') {
+        payload.tanggalMasukBengkel = effectiveMasukDate;
+        payload.tanggalSelesaiBengkel = tanggalSelesaiBengkel;
         if (fotoHasil && fotoHasil.trim()) payload.foto_hasil_perbaikan = fotoHasil.trim();
         if (notaUrl && notaUrl.trim()) payload.nota_url = notaUrl.trim();
-        payload.masaGaransi = masaGaransi.trim();
-        if (totalBiaya !== '') {
-          const parsedTotal = Number(totalBiaya);
-          if (!Number.isFinite(parsedTotal) || parsedTotal < 0) {
-            setError('Total biaya perbaikan harus berupa angka >= 0.');
-            setSubmitting(false);
-            return;
-          }
-          payload.rincian_biaya = [{ keterangan: keteranganBiaya.trim() || 'Total Perbaikan', biaya: parsedTotal }];
+        if (nomorNota.trim()) payload.nomor_nota = nomorNota.trim();
+        if (tanggalNota) payload.tanggal_nota = tanggalNota;
+        if (isAdmin && confirmDuplicateNota) payload.confirmDuplicateNota = true;
+        if (garansiSatuan) {
+          payload.garansiSatuan = garansiSatuan;
+          if (garansiSatuan !== 'TANPA_GARANSI') payload.garansiNilai = Number(garansiNilai);
         }
-        if (editPekerjaanOpen) {
-          payload.tabelPekerjaan = pekerjaanRows;
-        }
+        payload.ringkasan_biaya = keteranganBiaya.trim();
+        payload.tabelPekerjaan = pekerjaanRows.map((r) => ({
+          tanggalBeli: r.tanggalBeli || undefined,
+          jenisPekerjaan: r.jenisPekerjaan,
+          satuan: r.satuan,
+          kuantitas: r.kuantitas,
+          biayaSparepart: r.biayaSparepart === '' ? 0 : Number(r.biayaSparepart),
+          jasaService: r.jasaService === '' ? undefined : Number(r.jasaService),
+          jasaManual: Boolean(r.jasaManual)
+        }));
       } else if (effectiveTarget === 'ARSIP') {
         payload.konfirmasi_serah_terima = isFullControl ? true : konfirmasiSerahTerima;
       }
@@ -200,11 +245,17 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
       const { data } = await axios.patch(`${API}/spk/${spk.id}/transition`, payload);
       onSuccess?.(data);
     } catch (err) {
-      setError(err?.response?.data?.error || err?.response?.data?.message || 'Transisi status gagal.');
+      const resData = err?.response?.data || {};
+      if (err?.response?.status === 409 && resData.duplicateSpk) {
+        setDuplicateInfo(resData);
+      }
+      setError(resData.error || resData.message || 'Transisi status gagal.');
     } finally {
       setSubmitting(false);
     }
   };
+
+  const isWideModal = effectiveTarget === 'SELESAI';
 
   return (
     <dialog
@@ -214,7 +265,9 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
         e.preventDefault();
         if (!submitting && !uploadingField) onClose?.();
       }}
-      className="m-auto p-0 rounded-xl w-[calc(100%-2rem)] max-w-lg shadow-2xl border border-gray-200 bg-white max-h-[90vh] overflow-y-auto backdrop:bg-black/50 backdrop:backdrop-blur-xs"
+      className={`m-auto p-0 rounded-xl w-[calc(100%-1.5rem)] ${
+        isWideModal ? 'max-w-5xl' : 'max-w-lg'
+      } shadow-2xl border border-gray-200 bg-white max-h-[92vh] overflow-y-auto backdrop:bg-black/50 backdrop:backdrop-blur-xs`}
     >
       <div className="p-5 sm:p-6">
         <div className="flex justify-between items-start gap-2 pb-3 border-b mb-4">
@@ -238,13 +291,14 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
 
         <p className="text-xs text-gray-500 mb-4 leading-relaxed">
           No. SPK: <strong className="text-gray-800">{spk.nomorSPK || 'Menunggu Terbit'}</strong> • Kendaraan:{' '}
-          <strong className="text-gray-800">{spk.vehicle?.nomor_polisi || '-'}</strong> • Status saat ini:{' '}
+          <strong className="text-gray-800">{spk.vehicle?.nomor_polisi || '-'}</strong> • Bengkel:{' '}
+          <strong className="text-gray-800">{activeVendorObj?.nama_bengkel || '-'}</strong> • Status saat ini:{' '}
           <strong className="text-gray-800">{formatSpkStatus(spk.status)}</strong>
         </p>
 
         {isFullControl ? (
           <div className="bg-slate-50 border-l-4 border-slate-700 text-slate-800 p-3 rounded text-xs mb-4 leading-relaxed">
-            <strong>Mode Admin Full Status Control:</strong> Admin dapat mengubah ke status mana pun (maju, loncat tahap, revisi mundur, atau buka kembali arsip/ditolak). Semua perubahan dicatat ke Audit Log dan tersinkron real-time.
+            <strong>Mode Admin Full Status Control:</strong> Admin dapat mengubah ke status mana pun (maju, loncat tahap, revisi mundur, atau buka kembali arsip/ditolak). Jika mengarsipkan tanpa nota fisik, SPK akan ditandai khusus sebagai <strong>ARSIP — Override Tanpa Nota</strong>.
           </div>
         ) : (
           isAdmin && ['DALAM_PERBAIKAN', 'SELESAI'].includes(effectiveTarget) && (
@@ -255,8 +309,21 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
         )}
 
         {error && (
-          <div role="alert" className="bg-red-50 border-l-4 border-red-500 text-red-700 p-3 rounded text-sm mb-4">
-            {error}
+          <div role="alert" className="bg-red-50 border-l-4 border-red-500 text-red-700 p-3 rounded text-xs sm:text-sm mb-4 space-y-2">
+            <p>{error}</p>
+            {isAdmin && duplicateInfo?.requiresConfirmation && (
+              <label className="flex items-start gap-2 pt-1 text-red-900 font-semibold cursor-pointer text-xs">
+                <input
+                  type="checkbox"
+                  checked={confirmDuplicateNota}
+                  onChange={(e) => setConfirmDuplicateNota(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span>
+                  Konfirmasi Admin: Nomor Nota ini adalah <strong>Invoice Kolektif Lintas Kendaraan</strong> yang sah (catat di Audit Log).
+                </span>
+              </label>
+            )}
           </div>
         )}
 
@@ -300,7 +367,9 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
                 >
                   <option value="">-- Pilih Bengkel --</option>
                   {vendors.map((v) => (
-                    <option key={v.id} value={v.id}>{v.nama_bengkel}</option>
+                    <option key={v.id} value={v.id}>
+                      {v.nama_bengkel} (Jasa {Number(v.tarif_jasa_persen ?? 10)}%)
+                    </option>
                   ))}
                 </select>
               </div>
@@ -379,237 +448,287 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
                 className="w-full p-2.5 border border-gray-300 rounded-lg text-sm"
               />
               <p className="text-[11px] text-gray-500 mt-1">
-                Tanggal ini akan otomatis tercetak pada Lembar 5 (Tanda Terima Pekerjaan).
+                Mendukung tanggal lampau (backdate) untuk data historis. Otomatis tercetak pada Lembar 5.
               </p>
             </div>
           )}
 
           {effectiveTarget === 'SELESAI' && (
-            <>
-              <div>
-                <label htmlFor="transition-foto-hasil" className="block text-xs font-semibold text-gray-700 mb-1">
-                  Foto Hasil Perbaikan (JPG/PNG/WEBP, maks 4 MB) <span className="font-normal text-gray-500">(Opsional)</span>
-                </label>
-                <input
-                  id="transition-foto-hasil"
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  disabled={Boolean(uploadingField) || submitting}
-                  onChange={(e) => uploadEvidence(e, 'hasil_perbaikan', setFotoHasil)}
-                  className="block w-full text-xs text-gray-600 file:cursor-pointer file:mr-2.5 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
-                />
-                {uploadingField === 'hasil_perbaikan' && <p className="text-xs text-blue-600 mt-1 animate-pulse">Mengunggah foto ke cloud...</p>}
-                {fotoHasil && (
-                  <div className="mt-2 flex items-center gap-3 bg-gray-50 border border-gray-200 rounded-lg p-2">
-                    <img src={fotoHasil} alt="Pratinjau foto hasil perbaikan" className="w-14 h-14 object-cover rounded border border-gray-300 shrink-0" />
-                    <div className="min-w-0 flex-1 text-xs space-y-1">
-                      <p className="font-semibold text-emerald-700">✓ Foto tersimpan di cloud</p>
-                      <div className="flex flex-wrap gap-3">
-                        <a href={fotoHasil} target="_blank" rel="noopener noreferrer" className="text-blue-700 hover:underline font-medium">
-                          Buka Penuh ↗
-                        </a>
-                        <button type="button" onClick={() => setFotoHasil('')} className="cursor-pointer text-red-600 hover:underline font-medium">
-                          Hapus
-                        </button>
-                      </div>
-                    </div>
+            <div className="space-y-4">
+              {/* Blok 1: Jadwal Perbaikan & Garansi Terstruktur */}
+              <fieldset className="border border-gray-200 rounded-xl p-3.5 bg-slate-50/50 space-y-3">
+                <legend className="px-2 text-xs font-bold text-slate-700">
+                  1. Jadwal Penyelesaian, SLA &amp; Garansi Terstruktur
+                </legend>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label htmlFor="transition-selesai-tgl-masuk" className="block text-xs font-semibold text-gray-700 mb-1">
+                      Tanggal Masuk Bengkel *
+                    </label>
+                    <input
+                      id="transition-selesai-tgl-masuk"
+                      type="date"
+                      required
+                      value={effectiveMasukDate}
+                      onChange={(e) => setTanggalMasukBengkel(e.target.value)}
+                      className="w-full p-2 border border-gray-300 rounded-lg text-sm bg-white"
+                    />
                   </div>
-                )}
-              </div>
-
-              <div>
-                <label htmlFor="transition-nota-file" className="block text-xs font-semibold text-gray-700 mb-1">
-                  Dokumen / Foto Nota Perbaikan (JPG/PNG/WEBP/PDF, maks 4 MB){' '}
-                  <span className="font-normal text-gray-500">
-                    {isAdmin ? '(Opsional jika ada Total Biaya atau Catatan Admin)' : '(Wajib jika Total Biaya kosong)'}
-                  </span>
-                </label>
-                <input
-                  id="transition-nota-file"
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,application/pdf"
-                  disabled={Boolean(uploadingField) || submitting}
-                  onChange={(e) => uploadEvidence(e, 'nota', setNotaUrl)}
-                  className="block w-full text-xs text-gray-600 file:cursor-pointer file:mr-2.5 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
-                />
-                {uploadingField === 'nota' && <p className="text-xs text-blue-600 mt-1 animate-pulse">Mengunggah dokumen nota ke cloud...</p>}
-                {notaUrl && (
-                  <div className="mt-2 flex items-center gap-3 bg-gray-50 border border-gray-200 rounded-lg p-2">
-                    {isPdfUrl(notaUrl) ? (
-                      <div className="w-14 h-14 rounded border border-gray-300 bg-white flex items-center justify-center text-xl shrink-0" aria-hidden="true">
-                        📄
-                      </div>
-                    ) : (
-                      <img src={notaUrl} alt="Pratinjau dokumen nota perbaikan" className="w-14 h-14 object-cover rounded border border-gray-300 shrink-0" />
-                    )}
-                    <div className="min-w-0 flex-1 text-xs space-y-1">
-                      <p className="font-semibold text-emerald-700">✓ Dokumen nota tersimpan di cloud</p>
-                      <div className="flex flex-wrap gap-3">
-                        <a href={notaUrl} target="_blank" rel="noopener noreferrer" className="text-blue-700 hover:underline font-medium">
-                          Buka Nota ↗
-                        </a>
-                        <button type="button" onClick={() => setNotaUrl('')} className="cursor-pointer text-red-600 hover:underline font-medium">
-                          Hapus
-                        </button>
-                      </div>
-                    </div>
+                  <div>
+                    <label htmlFor="transition-tgl-selesai" className="block text-xs font-semibold text-gray-700 mb-1">
+                      Tanggal Selesai Perbaikan *
+                    </label>
+                    <input
+                      id="transition-tgl-selesai"
+                      type="date"
+                      required
+                      min={effectiveMasukDate || undefined}
+                      value={tanggalSelesaiBengkel}
+                      onChange={(e) => setTanggalSelesaiBengkel(e.target.value)}
+                      className="w-full p-2 border border-gray-300 rounded-lg text-sm bg-white"
+                    />
+                    <p className="text-[11px] text-slate-600 mt-1">
+                      Lead Time / SLA: <strong className="text-blue-800">{formatLeadTimeLabel(leadTimeDays)}</strong>
+                    </p>
                   </div>
-                )}
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="transition-total-biaya" className="block text-xs font-semibold text-gray-700 mb-1">
-                    Total Biaya (Rp)
-                  </label>
-                  <input
-                    id="transition-total-biaya"
-                    type="number"
-                    min="0"
-                    value={totalBiaya}
-                    onChange={(e) => setTotalBiaya(e.target.value)}
-                    placeholder="Contoh: 500000"
-                    className="w-full p-2 border border-gray-300 rounded-lg text-sm"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="transition-masa-garansi" className="block text-xs font-semibold text-gray-700 mb-1">
-                    Masa Garansi
-                  </label>
-                  <input
-                    id="transition-masa-garansi"
-                    type="text"
-                    maxLength={100}
-                    value={masaGaransi}
-                    onChange={(e) => setMasaGaransi(e.target.value)}
-                    placeholder="Contoh: 3 Bulan"
-                    className="w-full p-2 border border-gray-300 rounded-lg text-sm"
-                  />
-                </div>
-              </div>
-              <div>
-                <label htmlFor="transition-ket-biaya" className="block text-xs font-semibold text-gray-700 mb-1">
-                  Ringkasan Pekerjaan / Biaya
-                </label>
-                <input
-                  id="transition-ket-biaya"
-                  type="text"
-                  maxLength={250}
-                  value={keteranganBiaya}
-                  onChange={(e) => setKeteranganBiaya(e.target.value)}
-                  placeholder="Contoh: Penggantian oli dan kampas rem"
-                  className="w-full p-2 border border-gray-300 rounded-lg text-sm"
-                />
-                {!isAdmin && (
-                  <p className="text-[11px] text-gray-500 mt-1">
-                    Tips: Mengisi Total Biaya (Rp) tetap valid menyelesaikan SPK meskipun nota belum diunggah.
-                  </p>
-                )}
-              </div>
-
-              <div className="border border-gray-200 rounded-lg p-3 bg-gray-50">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-gray-700">
-                    Tabel Pekerjaan Realisasi — Lembar 5 ({pekerjaanRows.length} item)
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setEditPekerjaanOpen((prev) => !prev)}
-                    className="cursor-pointer text-xs font-semibold text-blue-700 hover:underline"
-                  >
-                    {editPekerjaanOpen ? 'Tutup Editor' : '✏️ Sesuaikan Daftar Pekerjaan'}
-                  </button>
-                </div>
-                {editPekerjaanOpen && (
-                  <div className="mt-3 space-y-2">
-                    {pekerjaanRows.map((row, idx) => (
-                      <div key={idx} className="grid grid-cols-12 gap-1.5 items-center">
+                  <div>
+                    <label htmlFor="transition-garansi-satuan" className="block text-xs font-semibold text-gray-700 mb-1">
+                      Masa Garansi
+                    </label>
+                    <div className="flex gap-1.5">
+                      {garansiSatuan !== 'TANPA_GARANSI' && (
                         <input
+                          id="transition-garansi-nilai"
                           type="text"
-                          maxLength={250}
-                          aria-label={`Jenis pekerjaan baris ${idx + 1}`}
-                          value={row.jenisPekerjaan}
-                          onChange={(e) => setPekerjaanRows((prev) => prev.map((r, i) => (i === idx ? { ...r, jenisPekerjaan: e.target.value } : r)))}
-                          placeholder="Jenis Pekerjaan *"
-                          className="col-span-6 p-1.5 border border-gray-300 rounded text-xs bg-white"
+                          inputMode="numeric"
+                          aria-label="Angka durasi garansi"
+                          value={garansiNilai}
+                          onChange={(e) => setGaransiNilai(e.target.value.replace(/[^\d]/g, ''))}
+                          placeholder="3"
+                          className="w-16 p-2 border border-gray-300 rounded-lg text-sm bg-white text-center"
                         />
-                        <input
-                          type="text"
-                          maxLength={50}
-                          aria-label={`Satuan baris ${idx + 1}`}
-                          value={row.satuan}
-                          onChange={(e) => setPekerjaanRows((prev) => prev.map((r, i) => (i === idx ? { ...r, satuan: e.target.value } : r)))}
-                          placeholder="Satuan"
-                          className="col-span-3 p-1.5 border border-gray-300 rounded text-xs bg-white"
-                        />
-                        <input
-                          type="text"
-                          maxLength={30}
-                          aria-label={`Kuantitas baris ${idx + 1}`}
-                          value={row.kuantitas}
-                          onChange={(e) => setPekerjaanRows((prev) => prev.map((r, i) => (i === idx ? { ...r, kuantitas: e.target.value } : r)))}
-                          placeholder="Qty"
-                          className="col-span-2 p-1.5 border border-gray-300 rounded text-xs bg-white text-center"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => pekerjaanRows.length > 1 && setPekerjaanRows((prev) => prev.filter((_, i) => i !== idx))}
-                          disabled={pekerjaanRows.length <= 1}
-                          className="cursor-pointer col-span-1 text-red-500 text-xs font-bold disabled:opacity-30"
-                          title="Hapus baris"
-                          aria-label={`Hapus baris pekerjaan ${idx + 1}`}
-                        >
-                          ✕
-                        </button>
-                      </div>
-                    ))}
-                    {pekerjaanRows.length < 30 && (
-                      <button
-                        type="button"
-                        onClick={() => setPekerjaanRows((prev) => [...prev, { jenisPekerjaan: '', satuan: '', kuantitas: '' }])}
-                        className="cursor-pointer text-xs text-blue-600 font-semibold hover:underline"
+                      )}
+                      <select
+                        id="transition-garansi-satuan"
+                        value={garansiSatuan}
+                        onChange={(e) => {
+                          const next = e.target.value;
+                          setGaransiSatuan(next);
+                          if (next === 'TANPA_GARANSI') setGaransiNilai('');
+                          else if (!garansiNilai && next) setGaransiNilai('3');
+                        }}
+                        className="flex-1 p-2 border border-gray-300 rounded-lg text-sm bg-white"
                       >
-                        + Tambah Pekerjaan
-                      </button>
+                        <option value="">-- Pilih --</option>
+                        <option value="BULAN">Bulan</option>
+                        <option value="HARI">Hari</option>
+                        <option value="TAHUN">Tahun</option>
+                        <option value="TANPA_GARANSI">Tanpa Garansi</option>
+                      </select>
+                    </div>
+                    {warrantyPreview.label && (
+                      <p className="text-[11px] text-emerald-700 font-medium mt-1">
+                        ✓ {warrantyPreview.label}
+                      </p>
                     )}
                   </div>
-                )}
-              </div>
-            </>
+                </div>
+              </fieldset>
+
+              {/* Blok 2: Rincian Pekerjaan & Kalkulator Sparepart + Jasa Dinamis */}
+              <fieldset className="border border-gray-200 rounded-xl p-3.5 bg-white space-y-3">
+                <legend className="px-2 text-xs font-bold text-slate-700">
+                  2. Tabel Pekerjaan Realisasi &amp; Rincian Biaya (Lembar 5 &amp; 5B)
+                </legend>
+                <ItemsBillingEditor
+                  rows={pekerjaanRows}
+                  onChangeRows={setPekerjaanRows}
+                  tarifJasaPersen={tarifJasaPersen}
+                  tanggalMasukBengkel={effectiveMasukDate}
+                  tanggalSelesaiBengkel={tanggalSelesaiBengkel}
+                  disabled={submitting || Boolean(uploadingField)}
+                />
+                <div>
+                  <label htmlFor="transition-ket-biaya" className="block text-xs font-semibold text-gray-700 mb-1">
+                    Ringkasan / Catatan Pekerjaan (Opsional)
+                  </label>
+                  <input
+                    id="transition-ket-biaya"
+                    type="text"
+                    maxLength={250}
+                    value={keteranganBiaya}
+                    onChange={(e) => setKeteranganBiaya(e.target.value)}
+                    placeholder="Contoh: Penggantian sparepart & service berkala sesuai rincian"
+                    className="w-full p-2 border border-gray-300 rounded-lg text-sm"
+                  />
+                </div>
+              </fieldset>
+
+              {/* Blok 3: Bukti Nota (Anti Double Billing) & Foto Hasil */}
+              <fieldset className="border border-gray-200 rounded-xl p-3.5 bg-slate-50/50 space-y-3">
+                <legend className="px-2 text-xs font-bold text-slate-700">
+                  3. Dokumen Nota / Invoice (Audit Keuangan) &amp; Foto Hasil
+                </legend>
+
+                <div className={`rounded-lg p-2.5 text-xs border ${
+                  notaUrl
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    : 'bg-amber-50 border-amber-200 text-amber-900'
+                }`}>
+                  {notaUrl ? (
+                    <><strong>Status Audit: Selesai (Siap Arsip).</strong> Dokumen nota sudah terunggah dan siap diverifikasi ke Arsip.</>
+                  ) : (
+                    <><strong>Catatan Tata Kelola:</strong> Jika nota fisik belum terbit sekarang, Anda tetap dapat menyimpan dengan status <strong>Selesai (Menunggu Nota)</strong> (kuning) dan melengkapi nota lewat tombol <strong>Unggah Nota Susulan</strong> sebelum SPK bisa diarsipkan/dibayar.</>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="transition-nomor-nota" className="block text-xs font-semibold text-gray-700 mb-1">
+                      Nomor Nota / Invoice Bengkel {notaUrl ? '*' : '(Diisi jika nota ada)'}
+                    </label>
+                    <input
+                      id="transition-nomor-nota"
+                      type="text"
+                      maxLength={100}
+                      value={nomorNota}
+                      onChange={(e) => {
+                        setNomorNota(e.target.value);
+                        setDuplicateInfo(null);
+                        setConfirmDuplicateNota(false);
+                      }}
+                      placeholder="Contoh: INV/IBM/2026/0145"
+                      className="w-full p-2 border border-gray-300 rounded-lg text-sm bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="transition-tanggal-nota" className="block text-xs font-semibold text-gray-700 mb-1">
+                      Tanggal Nota
+                    </label>
+                    <input
+                      id="transition-tanggal-nota"
+                      type="date"
+                      value={tanggalNota}
+                      onChange={(e) => setTanggalNota(e.target.value)}
+                      className="w-full p-2 border border-gray-300 rounded-lg text-sm bg-white"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="transition-nota-file" className="block text-xs font-semibold text-gray-700 mb-1">
+                      Dokumen / Foto Nota Perbaikan (JPG/PNG/WEBP/PDF, maks 4 MB)
+                    </label>
+                    <input
+                      id="transition-nota-file"
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,application/pdf"
+                      disabled={Boolean(uploadingField) || submitting}
+                      onChange={(e) => uploadEvidence(e, 'nota', setNotaUrl)}
+                      className="block w-full text-xs text-gray-600 file:cursor-pointer file:mr-2.5 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
+                    />
+                    {uploadingField === 'nota' && <p className="text-xs text-blue-600 mt-1 animate-pulse">Mengunggah dokumen nota ke cloud...</p>}
+                    {notaUrl && (
+                      <div className="mt-2 flex items-center gap-3 bg-white border border-gray-200 rounded-lg p-2">
+                        {isPdfUrl(notaUrl) ? (
+                          <div className="w-12 h-12 rounded border border-gray-300 bg-gray-50 flex items-center justify-center text-xl shrink-0" aria-hidden="true">📄</div>
+                        ) : (
+                          <img src={notaUrl} alt="Pratinjau dokumen nota perbaikan" className="w-12 h-12 object-cover rounded border border-gray-300 shrink-0" />
+                        )}
+                        <div className="min-w-0 flex-1 text-xs space-y-0.5">
+                          <p className="font-semibold text-emerald-700">✓ Nota tersimpan</p>
+                          <div className="flex flex-wrap gap-3">
+                            <a href={notaUrl} target="_blank" rel="noopener noreferrer" className="text-blue-700 hover:underline font-medium">Buka ↗</a>
+                            <button type="button" onClick={() => setNotaUrl('')} className="cursor-pointer text-red-600 hover:underline font-medium">Hapus</button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <label htmlFor="transition-foto-hasil" className="block text-xs font-semibold text-gray-700 mb-1">
+                      Foto Hasil Perbaikan (JPG/PNG/WEBP, maks 4 MB) <span className="font-normal text-gray-500">(Opsional)</span>
+                    </label>
+                    <input
+                      id="transition-foto-hasil"
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      disabled={Boolean(uploadingField) || submitting}
+                      onChange={(e) => uploadEvidence(e, 'hasil_perbaikan', setFotoHasil)}
+                      className="block w-full text-xs text-gray-600 file:cursor-pointer file:mr-2.5 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
+                    />
+                    {uploadingField === 'hasil_perbaikan' && <p className="text-xs text-blue-600 mt-1 animate-pulse">Mengunggah foto ke cloud...</p>}
+                    {fotoHasil && (
+                      <div className="mt-2 flex items-center gap-3 bg-white border border-gray-200 rounded-lg p-2">
+                        <img src={fotoHasil} alt="Pratinjau foto hasil perbaikan" className="w-12 h-12 object-cover rounded border border-gray-300 shrink-0" />
+                        <div className="min-w-0 flex-1 text-xs space-y-0.5">
+                          <p className="font-semibold text-emerald-700">✓ Foto tersimpan</p>
+                          <div className="flex flex-wrap gap-3">
+                            <a href={fotoHasil} target="_blank" rel="noopener noreferrer" className="text-blue-700 hover:underline font-medium">Buka ↗</a>
+                            <button type="button" onClick={() => setFotoHasil('')} className="cursor-pointer text-red-600 hover:underline font-medium">Hapus</button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </fieldset>
+            </div>
           )}
 
-          {effectiveTarget === 'ARSIP' && !isFullControl && (
-            <label className="flex items-start gap-2.5 p-3 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-900 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={konfirmasiSerahTerima}
-                onChange={(e) => setKonfirmasiSerahTerima(e.target.checked)}
-                className="mt-1 w-4 h-4"
-              />
-              <span>
-                Saya mengonfirmasi bahwa kendaraan telah diserahterimakan ke sopir/pengguna dan data SPK ini siap dikunci permanen sebagai <strong>Arsip</strong>.
-              </span>
-            </label>
+          {effectiveTarget === 'ARSIP' && (
+            <>
+              {archiveWithoutNota && (
+                <div role="alert" className="bg-red-50 border-l-4 border-red-600 text-red-900 p-3 rounded text-xs leading-relaxed">
+                  {isFullControl ? (
+                    <>
+                      <strong>Perhatian Audit (Override Tanpa Nota):</strong> SPK ini belum memiliki dokumen Nota Perbaikan. Jika tetap diarsipkan lewat Full Control, status akan ditandai khusus sebagai <strong>ARSIP — Override Tanpa Nota</strong> dan alasan wajib diisi di bawah.
+                    </>
+                  ) : (
+                    <>
+                      <strong>Arsip Diblokir (Menunggu Nota):</strong> Dokumen Nota Perbaikan belum diunggah. Harap unggah nota terlebih dahulu melalui tombol <strong>Unggah Nota Susulan</strong> sebelum mengarsipkan SPK.
+                    </>
+                  )}
+                </div>
+              )}
+              {!isFullControl && (
+                <label className="flex items-start gap-2.5 p-3 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-900 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={konfirmasiSerahTerima}
+                    onChange={(e) => setKonfirmasiSerahTerima(e.target.checked)}
+                    className="mt-1 w-4 h-4"
+                  />
+                  <span>
+                    Saya mengonfirmasi bahwa kendaraan telah diserahterimakan ke sopir/pengguna, dokumen nota sudah sesuai, dan data SPK ini siap dikunci permanen sebagai <strong>Arsip</strong>.
+                  </span>
+                </label>
+              )}
+            </>
           )}
 
           {isAdmin && (isFullControl || ['DALAM_PERBAIKAN', 'SELESAI'].includes(effectiveTarget)) && (
             <div>
               <label htmlFor="transition-catatan-admin" className="block text-xs font-semibold text-gray-700 mb-1">
-                {isNonLinear && effectiveTarget !== 'DITOLAK'
+                {(isNonLinear && effectiveTarget !== 'DITOLAK') || (isFullControl && archiveWithoutNota)
                   ? 'Catatan / Alasan Override Admin *'
                   : effectiveTarget === 'SELESAI'
-                  ? 'Catatan Penyelesaian Admin (Wajib jika nota dan total biaya belum diisi)'
+                  ? 'Catatan Penyelesaian Admin (Wajib jika nota dan rincian biaya masih kosong)'
                   : 'Catatan Admin (Opsional)'}
               </label>
               <input
                 id="transition-catatan-admin"
                 type="text"
                 maxLength={500}
-                required={Boolean(isNonLinear && effectiveTarget !== 'DITOLAK')}
+                required={Boolean((isNonLinear && effectiveTarget !== 'DITOLAK') || (isFullControl && archiveWithoutNota))}
                 value={catatanAdmin}
                 onChange={(e) => setCatatanAdmin(e.target.value)}
                 placeholder={
-                  isNonLinear
+                  archiveWithoutNota
+                    ? 'Contoh: Arsip darurat — nota fisik disimpan manual oleh Bendahara'
+                    : isNonLinear
                     ? 'Contoh: Koreksi status atau penyesuaian alur administrasi'
                     : 'Contoh: Dikonfirmasi / diterima bagian RT'
                 }
@@ -618,22 +737,41 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
             </div>
           )}
 
-          <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-3 border-t">
-            <button
-              type="button"
-              disabled={submitting || Boolean(uploadingField)}
-              onClick={onClose}
-              className="cursor-pointer disabled:opacity-50 w-full sm:w-auto px-4 py-2.5 sm:py-2 text-sm rounded-lg bg-gray-100 hover:bg-gray-200 font-medium text-gray-700"
-            >
-              Batal
-            </button>
-            <button
-              type="submit"
-              disabled={submitting || Boolean(uploadingField) || effectiveTarget === spk.status}
-              className="cursor-pointer disabled:cursor-not-allowed w-full sm:w-auto px-5 py-2.5 sm:py-2 text-sm rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-semibold disabled:opacity-60"
-            >
-              {submitting ? 'Memproses...' : 'Simpan Status'}
-            </button>
+          <div className="flex flex-col-reverse sm:flex-row justify-between items-center gap-2 pt-3 border-t">
+            <div className="text-xs text-gray-500">
+              {effectiveTarget === 'SELESAI' && billingSummary.grandTotal > 0 && (
+                <span>
+                  Grand Total tersimpan otomatis:{' '}
+                  <strong className="text-emerald-800 font-mono">Rp {billingSummary.grandTotal.toLocaleString('id-ID')}</strong>
+                </span>
+              )}
+            </div>
+            <div className="flex flex-col-reverse sm:flex-row gap-2 w-full sm:w-auto">
+              <button
+                type="button"
+                disabled={submitting || Boolean(uploadingField)}
+                onClick={onClose}
+                className="cursor-pointer disabled:opacity-50 w-full sm:w-auto px-4 py-2.5 sm:py-2 text-sm rounded-lg bg-gray-100 hover:bg-gray-200 font-medium text-gray-700"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={
+                  submitting ||
+                  Boolean(uploadingField) ||
+                  effectiveTarget === spk.status ||
+                  (!isFullControl && archiveWithoutNota)
+                }
+                className="cursor-pointer disabled:cursor-not-allowed w-full sm:w-auto px-5 py-2.5 sm:py-2 text-sm rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-semibold disabled:opacity-60"
+              >
+                {submitting
+                  ? 'Memproses...'
+                  : effectiveTarget === 'SELESAI' && !notaUrl
+                  ? 'Simpan (Menunggu Nota)'
+                  : 'Simpan Status'}
+              </button>
+            </div>
           </div>
         </form>
       </div>

@@ -72,11 +72,15 @@ test('runMigrations marks legacy vehicle STNK migration and runs RBAC + workflow
     '20261201120000-ensure-vehicle-legalitas-columns.js',
     '20261201130000-ensure-riwayat-legalitas-table.js',
     '20261202100000-add-rincian-biaya-to-legalitas.js',
-    '20261230100000-add-asset-management-fields-to-vehicles.js'
+    '20261230100000-add-asset-management-fields-to-vehicles.js',
+    '20261230150000-add-billing-warranty-audit-fields.js'
   ]);
   assert.ok(addedSpkCols.includes('created_by'));
   assert.ok(addedSpkCols.includes('foto_kondisi_awal'));
   assert.ok(addedSpkCols.includes('rincian_biaya'));
+  assert.ok(addedSpkCols.includes('tanggalSelesaiBengkel'));
+  assert.ok(addedSpkCols.includes('nomor_nota'));
+  assert.ok(addedSpkCols.includes('override_tanpa_nota'));
   assert.ok(executedQueries.some((q) => q.sql.includes("SET status = 'PENGAJUAN' WHERE status = 'DRAFT'")));
   assert.ok(executedQueries.some((q) => q.sql.includes("SET status = 'SPK_TERBIT' WHERE status IN ('CHECKED', 'APPROVED')")));
   assert.ok(executedQueries.some((q) => q.sql.includes("SET status = 'SELESAI' WHERE status = 'COMPLETED'")));

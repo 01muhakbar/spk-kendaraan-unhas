@@ -56,7 +56,23 @@ const SPK = sequelize.define('SPK', {
     type: DataTypes.STRING,
     allowNull: true
   },
+  garansiNilai: {
+    type: DataTypes.INTEGER,
+    allowNull: true
+  },
+  garansiSatuan: {
+    type: DataTypes.STRING(20),
+    allowNull: true
+  },
+  tanggalBerakhirGaransi: {
+    type: DataTypes.DATEONLY,
+    allowNull: true
+  },
   tanggalMasukBengkel: {
+    type: DataTypes.DATEONLY,
+    allowNull: true
+  },
+  tanggalSelesaiBengkel: {
     type: DataTypes.DATEONLY,
     allowNull: true
   },
@@ -135,8 +151,37 @@ const SPK = sequelize.define('SPK', {
     type: DataTypes.STRING,
     allowNull: true
   },
+  nomor_nota: {
+    type: DataTypes.STRING(100),
+    allowNull: true
+  },
+  tanggal_nota: {
+    type: DataTypes.DATEONLY,
+    allowNull: true
+  },
   rincian_biaya: {
     type: DataTypes.JSON,
+    allowNull: true
+  },
+  override_tanpa_nota: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: false
+  },
+  override_reason: {
+    type: DataTypes.TEXT,
+    allowNull: true
+  },
+  override_by: {
+    type: DataTypes.UUID,
+    allowNull: true,
+    references: {
+      model: 'users',
+      key: 'id'
+    }
+  },
+  override_at: {
+    type: DataTypes.DATE,
     allowNull: true
   }
 }, {

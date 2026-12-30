@@ -5,6 +5,13 @@ import { fetchLogo, fetchKop, resolveLogoUrl, fetchLembar } from '../settings';
 import { useAuth } from '../context/AuthContext';
 import TabelPekerjaanModal from '../components/TabelPekerjaanModal';
 import { formatSpkStatus } from '../constants/spkStatuses';
+import {
+  computeLeadTimeDays,
+  exportSpkItemsToCsv,
+  extractSpkBillingTotals,
+  formatDateShortId,
+  formatLeadTimeLabel
+} from '../utils/tabelPekerjaan';
 
 const API_BASE = import.meta.env.VITE_API_BASE || (import.meta.env.PROD ? '' : 'http://localhost:5000');
 const API = import.meta.env.VITE_API_URL || `${API_BASE}/api/v1`;
@@ -119,6 +126,7 @@ const PrintSPK = ({ onReady }) => {
   const [retry, setRetry] = useState(0);
   const [pekerjaanModalTab, setPekerjaanModalTab] = useState(null);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [downloadingRincianPdf, setDownloadingRincianPdf] = useState(false);
   const [pdfError, setPdfError] = useState('');
   const [zoomMode, setZoomMode] = useState('fit');
   const [fitScale, setFitScale] = useState(1);
@@ -278,6 +286,55 @@ const PrintSPK = ({ onReady }) => {
     }
   };
 
+  const handleDownloadRincianPDF = async () => {
+    if (downloadingRincianPdf) return;
+    setDownloadingRincianPdf(true);
+    setPdfError('');
+    try {
+      const response = await axios.get(`${API}/spk/${id}/download-rincian-pdf`, { responseType: 'blob' });
+      const blobUrl = window.URL.createObjectURL(new Blob([response.data], { type: 'application/pdf' }));
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      const safeNum = spk?.nomorSPK ? spk.nomorSPK.replace(/\//g, '-') : id;
+      link.download = `Lampiran5B_Biaya_${safeNum}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(blobUrl);
+    } catch (err) {
+      let msg = 'Gagal mengunduh Lampiran Rincian Biaya (Lembar 5B).';
+      const rawData = err?.response?.data;
+      if (rawData instanceof Blob) {
+        try {
+          const parsed = JSON.parse(await rawData.text());
+          msg = parsed?.message || parsed?.error || msg;
+        } catch {
+          // default msg
+        }
+      } else if (rawData?.message || rawData?.error) {
+        msg = rawData.message || rawData.error;
+      }
+      setPdfError(msg);
+    } finally {
+      setDownloadingRincianPdf(false);
+    }
+  };
+
+  const handleExportItemsCSV = () => {
+    if (!spk) return;
+    const csv = exportSpkItemsToCsv(spk);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const blobUrl = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    const safeNum = spk?.nomorSPK ? spk.nomorSPK.replace(/\//g, '-') : id;
+    link.download = `Rincian_Item_${safeNum}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(blobUrl);
+  };
+
   if (loading) return (
     <div className="flex items-center justify-center min-h-screen px-4">
       <div className="text-center">
@@ -333,11 +390,17 @@ const PrintSPK = ({ onReady }) => {
 
   const replaceVars = (text) => {
     if (!text || !spk) return text;
+    const effectiveSelesai = spk.tanggalSelesaiBengkel || spk.tanggalMasukBengkel;
     let res = text.replace(/\{\{tanggal_laporan\}\}/g, formatDate(spk.tanggalLaporan));
     res = res.replace(/\{\{tanggal_masuk_bengkel\}\}/g, formatDate(spk.tanggalMasukBengkel));
     res = res.replace(/\{\{tanggal_masuk_terbilang\}\}/g, formatTanggalTerbilang(spk.tanggalMasukBengkel));
+    res = res.replace(/\{\{tanggal_selesai_bengkel\}\}/g, formatDate(effectiveSelesai));
+    res = res.replace(/\{\{tanggal_selesai_terbilang\}\}/g, formatTanggalTerbilang(effectiveSelesai));
     return res;
   };
+  const billingSummary = extractSpkBillingTotals(spk);
+  const leadTimeDays = computeLeadTimeDays(spk.tanggalMasukBengkel, spk.tanggalSelesaiBengkel);
+  const hasAnyTanggalBeli = spk.tabelPekerjaanType !== 'Manual' && tabelPekerjaan.some((r) => Boolean(r?.tanggalBeli));
 
   const isAdmin = user?.role === 'ADMIN';
   const isVendor = user?.role === 'VENDOR';
@@ -418,6 +481,27 @@ const PrintSPK = ({ onReady }) => {
                 <span>📥</span>
                 <span>{downloadingPdf ? 'Mengunduh...' : 'Download PDF'}</span>
               </button>
+              <button
+                type="button"
+                onClick={handleDownloadRincianPDF}
+                disabled={downloadingRincianPdf}
+                className="bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white px-3 sm:px-4 py-2.5 sm:py-2 rounded-lg font-bold shadow-xs transition-colors flex items-center justify-center gap-1.5 text-xs sm:text-sm disabled:opacity-60"
+                title="Unduh Lampiran Rincian Biaya Per Item (Lembar 5B) untuk Bagian Keuangan & SPI"
+              >
+                <span>📑</span>
+                <span>{downloadingRincianPdf ? 'Mengunduh...' : 'Lampiran Biaya 5B'}</span>
+              </button>
+              {tabelPekerjaan.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleExportItemsCSV}
+                  className="bg-teal-600 hover:bg-teal-700 text-white px-3 py-2.5 sm:py-2 rounded-lg font-bold shadow-xs transition-colors flex items-center justify-center gap-1.5 text-xs sm:text-sm"
+                  title="Unduh Rincian Item Pekerjaan & Biaya dalam format CSV / Excel"
+                >
+                  <span>📊</span>
+                  <span>CSV Item</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => window.print()}
@@ -736,7 +820,7 @@ const PrintSPK = ({ onReady }) => {
           </h3>
 
           <p className="mb-3 text-justify leading-relaxed whitespace-pre-wrap">
-            {replaceVars(lembarSettings?.LEMBAR5_PENGANTAR) || `Pada hari ini, ${formatHariTanggal(spk.tanggalMasukBengkel)} atau ${formatTanggalTerbilang(spk.tanggalMasukBengkel)}, telah diserahterimakan kendaraan dinas sebagai berikut:`}
+            {replaceVars(lembarSettings?.LEMBAR5_PENGANTAR) || `Pada hari ini, ${formatHariTanggal(spk.tanggalSelesaiBengkel || spk.tanggalMasukBengkel)} atau ${formatTanggalTerbilang(spk.tanggalSelesaiBengkel || spk.tanggalMasukBengkel)}, telah diserahterimakan kendaraan dinas sebagai berikut:`}
           </p>
 
           <table className="mb-3 w-full ml-4">
@@ -745,6 +829,14 @@ const PrintSPK = ({ onReady }) => {
               <tr><td className="py-0.5">Jenis Kendaraan</td><td>:</td><td>{capitalizeEachWord(kendaraan?.jenis_kendaraan) || '-'}</td></tr>
               <tr><td className="py-0.5">Merek / Type</td><td>:</td><td>{capitalizeEachWord(kendaraan?.merek_type) || '-'}</td></tr>
               <tr><td className="py-0.5">Masuk Tanggal</td><td>:</td><td>{formatDate(spk.tanggalMasukBengkel)}</td></tr>
+              <tr>
+                <td className="py-0.5">Selesai Tanggal</td>
+                <td>:</td>
+                <td>
+                  {spk.tanggalSelesaiBengkel ? formatDate(spk.tanggalSelesaiBengkel) : '—'}
+                  {leadTimeDays !== null ? ` (${formatLeadTimeLabel(leadTimeDays)})` : ''}
+                </td>
+              </tr>
               <tr><td className="py-0.5">Garansi Perbaikan</td><td>:</td><td className="font-semibold">{spk.masaGaransi || '—'}</td></tr>
             </tbody>
           </table>
@@ -774,11 +866,14 @@ const PrintSPK = ({ onReady }) => {
               </div>
             )}
           </div>
-          <table className="w-full mb-4 text-xs border-b border-r border-black border-separate border-spacing-0">
+          <table className="w-full mb-3 text-xs border-b border-r border-black border-separate border-spacing-0">
             <thead>
               <tr className="bg-gray-100">
                 <th className="border-t border-l border-black p-1.5 text-center w-8">No.</th>
-                <th className="border-t border-l border-black p-1.5 text-left">Jenis Pekerjaan & Spesifikasi</th>
+                {hasAnyTanggalBeli && (
+                  <th className="border-t border-l border-black p-1.5 text-center w-24">Tgl Beli</th>
+                )}
+                <th className="border-t border-l border-black p-1.5 text-left">Jenis Pekerjaan &amp; Spesifikasi</th>
                 <th className="border-t border-l border-black p-1.5 text-center w-20">Satuan</th>
                 <th className="border-t border-l border-black p-1.5 text-center w-20">Kuantitas</th>
               </tr>
@@ -796,6 +891,11 @@ const PrintSPK = ({ onReady }) => {
               ) : tabelPekerjaan.length > 0 ? tabelPekerjaan.map((row, i) => (
                 <tr key={i}>
                   <td className="border-t border-l border-black p-1.5 text-center">{i + 1}</td>
+                  {hasAnyTanggalBeli && (
+                    <td className="border-t border-l border-black p-1.5 text-center whitespace-nowrap">
+                      {row.tanggalBeli ? formatDateShortId(row.tanggalBeli) : '—'}
+                    </td>
+                  )}
                   <td className="border-t border-l border-black p-1.5">{row.jenisPekerjaan}</td>
                   <td className="border-t border-l border-black p-1.5 text-center">{row.satuan}</td>
                   <td className="border-t border-l border-black p-1.5 text-center">{row.kuantitas}</td>
@@ -810,6 +910,38 @@ const PrintSPK = ({ onReady }) => {
               ))}
             </tbody>
           </table>
+
+          {(billingSummary.grandTotal > 0 || spk.nomor_nota) && (
+            <div className="mb-3 p-2.5 bg-slate-50 border border-gray-400 text-xs">
+              <div className="flex flex-wrap justify-between items-center gap-2 mb-1">
+                <span className="font-bold">Ringkasan Biaya Perbaikan:</span>
+                {spk.nomor_nota && (
+                  <span>
+                    No. Nota: <strong>{spk.nomor_nota}</strong>
+                    {spk.tanggal_nota ? ` (${formatDate(spk.tanggal_nota)})` : ''}
+                  </span>
+                )}
+              </div>
+              {billingSummary.isStructured ? (
+                <div className="flex flex-wrap justify-between items-center gap-2">
+                  <span>
+                    Sparepart: <strong>Rp {billingSummary.subtotalSparepart.toLocaleString('id-ID')}</strong> • Jasa Service ({billingSummary.tarifJasaPersen}%):{' '}
+                    <strong>Rp {billingSummary.subtotalJasa.toLocaleString('id-ID')}</strong>
+                  </span>
+                  <span className="font-bold text-sm">
+                    Grand Total: Rp {billingSummary.grandTotal.toLocaleString('id-ID')}
+                  </span>
+                </div>
+              ) : (
+                <div className="font-bold">
+                  Total Biaya Perbaikan: Rp {billingSummary.grandTotal.toLocaleString('id-ID')}
+                </div>
+              )}
+              <p className="text-[10px] text-gray-600 italic mt-0.5">
+                Rincian biaya per item tercetak pada Lampiran Rincian Biaya (Lembar 5B).
+              </p>
+            </div>
+          )}
 
           <div className="mt-2 pt-2 border-t border-gray-400 break-inside-avoid">
             <div className="grid grid-cols-2 gap-2 mb-1">
