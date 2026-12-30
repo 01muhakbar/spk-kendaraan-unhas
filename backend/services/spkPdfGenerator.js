@@ -703,9 +703,14 @@ const generateSpkRincianBiayaPDF = async ({
 
         const qtyNum = parseNumericQty(row.kuantitas);
         const unitIndicative = (qtyNum && sp > 0) ? Math.round(sp / qtyNum) : null;
-        const itemText = unitIndicative
-          ? `${row.jenisPekerjaan || ''}\n(@ ${formatRupiah(unitIndicative)}${row.satuan ? ` / ${row.satuan}` : ''})`
-          : (row.jenisPekerjaan || '');
+        const itemLines = [row.jenisPekerjaan || ''];
+        if (unitIndicative) {
+          itemLines.push(`(@ ${formatRupiah(unitIndicative)}${row.satuan ? ` / ${row.satuan}` : ''})`);
+        }
+        if (row.jasaManual && row.catatanJasaManual) {
+          itemLines.push(`Alasan jasa manual: ${row.catatanJasaManual}`);
+        }
+        const itemText = itemLines.join('\n');
         const qtyText = [row.kuantitas, row.satuan].filter(Boolean).join(' ') || '—';
         const jasaText = row.jasaManual ? `${js.toLocaleString('id-ID')}\n[Manual]` : js.toLocaleString('id-ID');
 

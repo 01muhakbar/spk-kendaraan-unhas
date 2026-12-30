@@ -287,6 +287,7 @@ test('SELESAI enforces chronology, recalculates Sparepart + Jasa 10% server-side
     body: {
       targetStatus: 'SELESAI',
       tanggalSelesaiBengkel: '2027-01-15',
+      tanggal_nota: '2026-12-30', // must be forced to null because nota_url & nomor_nota are both absent!
       garansiNilai: 6,
       garansiSatuan: 'BULAN',
       ringkasan_biaya: 'Rekap PT IBM dengan 1 jasa manual',
@@ -307,13 +308,15 @@ test('SELESAI enforces chronology, recalculates Sparepart + Jasa 10% server-side
           satuan: 'paket',
           biayaSparepart: 0,
           jasaService: 250000,
-          jasaManual: true
+          jasaManual: true,
+          catatanJasaManual: 'Tarif jasa spooring khusus'
         }
       ]
     }
   });
   assert.equal(completed.status, 200);
   assert.equal(completed.body.status, 'SELESAI');
+  assert.equal(completed.body.tanggal_nota, null);
   assert.equal(completed.body.tanggalSelesaiBengkel, '2027-01-15');
   assert.equal(completed.body.garansiNilai, 6);
   assert.equal(completed.body.garansiSatuan, 'BULAN');
@@ -495,7 +498,8 @@ test('is_rekap_historis excludes SPK from SLA metrics, 20-item PDF (Rp37.994.600
       satuan: 'paket',
       biayaSparepart: 0,
       jasaService: 350000,
-      jasaManual: true
+      jasaManual: true,
+      catatanJasaManual: 'Borongan spooring + balancing 4 roda'
     },
     ...Array.from({ length: 17 }, (_, i) => ({
       tanggalBeli: '2026-06-20',
@@ -549,4 +553,47 @@ test('is_rekap_historis excludes SPK from SLA metrics, 20-item PDF (Rp37.994.600
   assert.equal(pdf5B.status, 200);
   assert.equal(pdf5B.buffer.subarray(0, 5).toString('utf8'), '%PDF-');
   assert.ok(pdf5B.buffer.length > 3000);
+});
+
+test('Manual jasa deviating >2x standard tariff requires catatanJasaManual and persists justification', async () => {
+  const missingReason = await api('/spk/spk-2/transition', {
+    method: 'PATCH',
+    cookie: vendorCookie,
+    body: {
+      targetStatus: 'SELESAI',
+      tanggalSelesaiBengkel: '2026-09-03',
+      tabelPekerjaan: [{
+        jenisPekerjaan: 'Sarung tirai jaring pelindung panas',
+        kuantitas: '6',
+        satuan: 'buah',
+        biayaSparepart: 10000,
+        jasaService: 5000,
+        jasaManual: true
+      }]
+    }
+  });
+  assert.equal(missingReason.status, 400);
+  assert.match(missingReason.body.error, /Alasan Jasa Manual wajib diisi/i);
+
+  const withReason = await api('/spk/spk-2/transition', {
+    method: 'PATCH',
+    cookie: vendorCookie,
+    body: {
+      targetStatus: 'SELESAI',
+      tanggalSelesaiBengkel: '2026-09-03',
+      tanggal_nota: '2026-09-03', // still forced to null without nota_url / nomor_nota
+      tabelPekerjaan: [{
+        jenisPekerjaan: 'Sarung tirai jaring pelindung panas',
+        kuantitas: '6',
+        satuan: 'buah',
+        biayaSparepart: 10000,
+        jasaService: 5000,
+        jasaManual: true,
+        catatanJasaManual: 'Ongkos pemasangan khusus 6 jendela'
+      }]
+    }
+  });
+  assert.equal(withReason.status, 200);
+  assert.equal(withReason.body.tanggal_nota, null);
+  assert.equal(withReason.body.tabelPekerjaan[0].catatanJasaManual, 'Ongkos pemasangan khusus 6 jendela');
 });

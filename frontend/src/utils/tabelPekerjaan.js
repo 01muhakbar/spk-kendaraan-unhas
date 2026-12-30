@@ -144,6 +144,16 @@ export const computeAutoJasa = (biayaSparepart, tarifJasaPersen = 10) => {
   return Math.round(sp * (rate / 100));
 };
 
+/** Returns true when a manual service override deviates >2x from standard tariff or is a pure service line. */
+export const requiresManualJasaReason = ({ biayaSparepart, jasaService, tarifJasaPersen = 10, jasaManual }) => {
+  if (!jasaManual) return false;
+  const sp = Math.max(0, Math.round(Number(biayaSparepart) || 0));
+  const js = Math.max(0, Math.round(Number(jasaService) || 0));
+  if (sp === 0 && js > 0) return true;
+  const expected = computeAutoJasa(sp, tarifJasaPersen);
+  return sp > 0 && js > Math.round(expected * 2);
+};
+
 /** Builds editable Tabel Pekerjaan rows from spk.tabelPekerjaan, falling back to daftarKerusakan. */
 export const buildEditableTabelPekerjaan = (spk, { defaultTanggalBeli = '', tarifJasaPersen } = {}) => {
   const rate = tarifJasaPersen !== undefined ? tarifJasaPersen : resolveVendorRate(spk?.vendor);
@@ -164,7 +174,8 @@ export const buildEditableTabelPekerjaan = (spk, { defaultTanggalBeli = '', tari
         kuantitas: row.kuantitas !== undefined && row.kuantitas !== null ? String(row.kuantitas) : '',
         biayaSparepart: sp === '' ? '' : String(sp),
         jasaService: js === '' ? '' : String(js),
-        jasaManual: hasManual
+        jasaManual: hasManual,
+        catatanJasaManual: typeof row.catatanJasaManual === 'string' ? row.catatanJasaManual : ''
       };
     });
 
@@ -182,7 +193,8 @@ export const buildEditableTabelPekerjaan = (spk, { defaultTanggalBeli = '', tari
       kuantitas: '',
       biayaSparepart: '',
       jasaService: '',
-      jasaManual: false
+      jasaManual: false,
+      catatanJasaManual: ''
     }));
   }
 
@@ -193,7 +205,8 @@ export const buildEditableTabelPekerjaan = (spk, { defaultTanggalBeli = '', tari
     kuantitas: '',
     biayaSparepart: '',
     jasaService: '',
-    jasaManual: false
+    jasaManual: false,
+    catatanJasaManual: ''
   }];
 };
 
@@ -512,6 +525,7 @@ export const parseItemsCsvDryRun = (
   const idxSatuan = findCol(['satuan', 'unit']);
   const idxSparepart = findCol(['sparepart', 'biayasparepart', 'hargasparepart', 'harga']);
   const idxJasa = findCol(['jasa', 'jasaservice', 'biayajasa']);
+  const idxAlasanJasa = findCol(['alasanjasa', 'catatanjasa', 'justifikasi']);
 
   if (idxItem === -1) {
     return {
@@ -598,7 +612,8 @@ export const parseItemsCsvDryRun = (
       satuan: idxSatuan >= 0 ? String(cells[idxSatuan] || '').trim().slice(0, 50) : '',
       biayaSparepart: String(biayaSparepart),
       jasaService: String(jasaService),
-      jasaManual
+      jasaManual,
+      catatanJasaManual: idxAlasanJasa >= 0 ? String(cells[idxAlasanJasa] || '').trim().slice(0, 200) : ''
     });
   }
 
@@ -636,7 +651,7 @@ export const exportSpkItemsToCsv = (spk) => {
     'No', 'Nomor SPK', 'No. Polisi', 'Bengkel', 'Tanggal Beli',
     'Keterangan / Item Pekerjaan', 'Qty', 'Satuan',
     'Harga Satuan Indikatif (Rp)', 'Biaya Sparepart (Rp)',
-    `Jasa Service (${billing.tarifJasaPersen}%) (Rp)`, 'Status Jasa', 'Jumlah (Rp)'
+    `Jasa Service (${billing.tarifJasaPersen}%) (Rp)`, 'Status Jasa', 'Catatan Jasa Manual', 'Jumlah (Rp)'
   ];
 
   const dataLines = rows.map((row, idx) => {
@@ -656,6 +671,7 @@ export const exportSpkItemsToCsv = (spk) => {
       sp,
       js,
       row.jasaManual ? 'Manual' : `Otomatis (${billing.tarifJasaPersen}%)`,
+      row.jasaManual ? (row.catatanJasaManual || '') : '',
       sp + js
     ].map(safeCsvCell).join(',');
   });
@@ -665,6 +681,7 @@ export const exportSpkItemsToCsv = (spk) => {
     billing.subtotalSparepart,
     billing.subtotalJasa,
     billing.jumlahItemJasaManual > 0 ? `${billing.jumlahItemJasaManual} item Manual` : 'Otomatis',
+    '',
     billing.grandTotal
   ].map(safeCsvCell).join(',');
 

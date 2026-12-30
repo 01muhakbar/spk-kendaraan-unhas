@@ -9,6 +9,7 @@ import {
   extractSpkBillingTotals,
   formatLeadTimeLabel,
   parseWarrantyFromSpk,
+  requiresManualJasaReason,
   resolveVendorRate
 } from '../utils/tabelPekerjaan';
 import ItemsBillingEditor from './ItemsBillingEditor';
@@ -19,7 +20,8 @@ import {
   formatSpkStatus
 } from '../constants/spkStatuses';
 
-const MAX_EVIDENCE_BYTES = 4 * 1024 * 1024;
+const MAX_PHOTO_BYTES = 4 * 1024 * 1024;
+const MAX_NOTA_BYTES = 10 * 1024 * 1024;
 const ALLOWED_IMAGE_MIME = ['image/jpeg', 'image/png', 'image/webp'];
 const ALLOWED_NOTA_MIME = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
 
@@ -59,8 +61,9 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
   const [fotoHasil, setFotoHasil] = useState(spk?.foto_hasil_perbaikan || '');
   const [notaUrl, setNotaUrl] = useState(spk?.nota_url || '');
   const [nomorNota, setNomorNota] = useState(spk?.nomor_nota || '');
-  const [tanggalNota, setTanggalNota] = useState(spk?.tanggal_nota || spk?.tanggalSelesaiBengkel || todayLocal);
+  const [tanggalNota, setTanggalNota] = useState(spk?.tanggal_nota || '');
   const [keteranganBiaya, setKeteranganBiaya] = useState(initialBilling.ringkasan || '');
+  const garansiSelectRef = useRef(null);
   const [konfirmasiSerahTerima, setKonfirmasiSerahTerima] = useState(false);
 
   const activeVendorObj = vendors.find((v) => String(v.id) === String(vendorId)) || spk?.vendor;
@@ -150,8 +153,9 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
       event.target.value = '';
       return;
     }
-    if (file.size > MAX_EVIDENCE_BYTES) {
-      setError('Ukuran file bukti maksimal 4 MB.');
+    const maxBytes = type === 'nota' ? MAX_NOTA_BYTES : MAX_PHOTO_BYTES;
+    if (file.size > maxBytes) {
+      setError(type === 'nota' ? 'Ukuran dokumen nota maksimal 10 MB.' : 'Ukuran foto hasil perbaikan maksimal 4 MB.');
       event.target.value = '';
       return;
     }
@@ -189,12 +193,27 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
       }
       if (!garansiSatuan) {
         setError('Masa Garansi wajib dipilih (pilih Tanpa Garansi atau durasi Hari / Bulan / Tahun).');
+        garansiSelectRef.current?.focus();
         return;
       }
       if (garansiSatuan !== 'TANPA_GARANSI') {
         const gNum = Number(garansiNilai);
         if (!Number.isInteger(gNum) || gNum < 1) {
           setError('Masukkan angka masa garansi yang valid (minimal 1), atau pilih Tanpa Garansi.');
+          return;
+        }
+      }
+      for (let i = 0; i < pekerjaanRows.length; i++) {
+        const row = pekerjaanRows[i];
+        if (!String(row.jenisPekerjaan || '').trim()) continue;
+        const needsReason = requiresManualJasaReason({
+          biayaSparepart: row.biayaSparepart,
+          jasaService: row.jasaService,
+          tarifJasaPersen,
+          jasaManual: row.jasaManual
+        });
+        if (needsReason && String(row.catatanJasaManual || '').trim().length < 3) {
+          setError(`Baris ${i + 1} (${row.jenisPekerjaan}): Alasan Jasa Manual wajib diisi (minimal 3 karakter) karena tarif jasa menyimpang signifikan dari tarif standar ${tarifJasaPersen}%.`);
           return;
         }
       }
@@ -224,7 +243,11 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
         if (fotoHasil && fotoHasil.trim()) payload.foto_hasil_perbaikan = fotoHasil.trim();
         if (notaUrl && notaUrl.trim()) payload.nota_url = notaUrl.trim();
         if (nomorNota.trim()) payload.nomor_nota = nomorNota.trim();
-        if (tanggalNota) payload.tanggal_nota = tanggalNota;
+        if ((notaUrl && notaUrl.trim()) || nomorNota.trim()) {
+          if (tanggalNota) payload.tanggal_nota = tanggalNota;
+        } else {
+          payload.tanggal_nota = null;
+        }
         if (isAdmin && confirmDuplicateNota) payload.confirmDuplicateNota = true;
         if (garansiSatuan) {
           payload.garansiSatuan = garansiSatuan;
@@ -238,7 +261,8 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
           kuantitas: r.kuantitas,
           biayaSparepart: r.biayaSparepart === '' ? 0 : Number(r.biayaSparepart),
           jasaService: r.jasaService === '' ? undefined : Number(r.jasaService),
-          jasaManual: Boolean(r.jasaManual)
+          jasaManual: Boolean(r.jasaManual),
+          catatanJasaManual: r.jasaManual ? String(r.catatanJasaManual || '').trim() : ''
         }));
       } else if (effectiveTarget === 'ARSIP') {
         payload.konfirmasi_serah_terima = isFullControl ? true : konfirmasiSerahTerima;
@@ -521,6 +545,7 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
                         />
                       )}
                       <select
+                        ref={garansiSelectRef}
                         id="transition-garansi-satuan"
                         required
                         value={garansiSatuan}
@@ -612,8 +637,10 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
                 }`}>
                   {notaUrl ? (
                     <><strong>Status Audit: Selesai (Siap Arsip).</strong> Dokumen nota sudah terunggah dan siap diverifikasi ke Arsip.</>
+                  ) : nomorNota.trim() ? (
+                    <><strong>Nomor Nota tercatat, namun dokumen/foto nota belum diunggah.</strong> Status akan tetap <strong>Selesai (Menunggu Nota)</strong> hingga file bukti nota diunggah.</>
                   ) : (
-                    <><strong>Catatan Tata Kelola:</strong> Jika nota fisik belum terbit sekarang, Anda tetap dapat menyimpan dengan status <strong>Selesai (Menunggu Nota)</strong> (kuning) dan melengkapi nota lewat tombol <strong>Unggah Nota Susulan</strong> sebelum SPK bisa diarsipkan/dibayar.</>
+                    <><strong>Catatan Tata Kelola:</strong> Jika nota fisik belum terbit sekarang, Anda tetap dapat menyimpan dengan status <strong>Selesai (Menunggu Nota)</strong> (kuning) — <em>Tanggal Nota</em> akan dibiarkan kosong dan dapat dilengkapi melalui tombol <strong>Unggah Nota Susulan</strong> sebelum masuk Arsip.</>
                   )}
                 </div>
 
@@ -628,9 +655,13 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
                       maxLength={100}
                       value={nomorNota}
                       onChange={(e) => {
-                        setNomorNota(e.target.value);
+                        const nextVal = e.target.value;
+                        setNomorNota(nextVal);
                         setDuplicateInfo(null);
                         setConfirmDuplicateNota(false);
+                        if (!nextVal.trim() && !notaUrl) {
+                          setTanggalNota('');
+                        }
                       }}
                       placeholder="Contoh: INV/IBM/2026/0145"
                       className="w-full p-2 border border-gray-300 rounded-lg text-sm bg-white"
@@ -638,29 +669,42 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
                   </div>
                   <div>
                     <label htmlFor="transition-tanggal-nota" className="block text-xs font-semibold text-gray-700 mb-1">
-                      Tanggal Nota
+                      Tanggal Nota {notaUrl ? '*' : '(Aktif jika nota / nomor nota diisi)'}
                     </label>
                     <input
                       id="transition-tanggal-nota"
                       type="date"
-                      value={tanggalNota}
+                      required={Boolean(notaUrl)}
+                      disabled={!notaUrl && !nomorNota.trim()}
+                      value={(!notaUrl && !nomorNota.trim()) ? '' : tanggalNota}
                       onChange={(e) => setTanggalNota(e.target.value)}
-                      className="w-full p-2 border border-gray-300 rounded-lg text-sm bg-white"
+                      className="w-full p-2 border border-gray-300 rounded-lg text-sm bg-white disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed"
                     />
+                    {!notaUrl && !nomorNota.trim() && (
+                      <p className="text-[11px] text-gray-500 mt-1">
+                        Otomatis dikosongkan (NULL) sampai nota terbit agar tidak mengacaukan aging utang.
+                      </p>
+                    )}
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label htmlFor="transition-nota-file" className="block text-xs font-semibold text-gray-700 mb-1">
-                      Dokumen / Foto Nota Perbaikan (JPG/PNG/WEBP/PDF, maks 4 MB)
+                      Dokumen / Foto Nota Perbaikan (JPG/PNG/WEBP/PDF, maks 10 MB)
                     </label>
+                    <p className="text-[11px] text-gray-500 mb-1.5">
+                      Untuk kuitansi lebih dari 1 lembar (rekap historis), gabungkan menjadi 1 file PDF.
+                    </p>
                     <input
                       id="transition-nota-file"
                       type="file"
                       accept="image/jpeg,image/png,image/webp,application/pdf"
                       disabled={Boolean(uploadingField) || submitting}
-                      onChange={(e) => uploadEvidence(e, 'nota', setNotaUrl)}
+                      onChange={(e) => uploadEvidence(e, 'nota', (url) => {
+                        setNotaUrl(url);
+                        if (!tanggalNota) setTanggalNota(tanggalSelesaiBengkel || todayLocal);
+                      })}
                       className="block w-full text-xs text-gray-600 file:cursor-pointer file:mr-2.5 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
                     />
                     {uploadingField === 'nota' && <p className="text-xs text-blue-600 mt-1 animate-pulse">Mengunggah dokumen nota ke cloud...</p>}
@@ -675,7 +719,16 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
                           <p className="font-semibold text-emerald-700">✓ Nota tersimpan</p>
                           <div className="flex flex-wrap gap-3">
                             <a href={notaUrl} target="_blank" rel="noopener noreferrer" className="text-blue-700 hover:underline font-medium">Buka ↗</a>
-                            <button type="button" onClick={() => setNotaUrl('')} className="cursor-pointer text-red-600 hover:underline font-medium">Hapus</button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setNotaUrl('');
+                                if (!nomorNota.trim()) setTanggalNota('');
+                              }}
+                              className="cursor-pointer text-red-600 hover:underline font-medium"
+                            >
+                              Hapus
+                            </button>
                           </div>
                         </div>
                       </div>
@@ -798,12 +851,16 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
                   effectiveTarget === spk.status ||
                   (!isFullControl && archiveWithoutNota)
                 }
-                className="cursor-pointer disabled:cursor-not-allowed w-full sm:w-auto px-5 py-2.5 sm:py-2 text-sm rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-semibold disabled:opacity-60"
+                className={`cursor-pointer disabled:cursor-not-allowed w-full sm:w-auto px-5 py-2.5 sm:py-2 text-sm rounded-lg text-white font-semibold disabled:opacity-60 ${
+                  effectiveTarget === 'SELESAI' && notaUrl
+                    ? 'bg-emerald-700 hover:bg-emerald-800'
+                    : 'bg-blue-700 hover:bg-blue-800'
+                }`}
               >
                 {submitting
                   ? 'Memproses...'
-                  : effectiveTarget === 'SELESAI' && !notaUrl
-                  ? 'Simpan (Menunggu Nota)'
+                  : effectiveTarget === 'SELESAI'
+                  ? (notaUrl ? 'Simpan & Selesaikan (Siap Arsip)' : 'Simpan (Menunggu Nota)')
                   : 'Simpan Status'}
               </button>
             </div>

@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import { API, useAuth } from '../context/AuthContext';
 
-const MAX_EVIDENCE_BYTES = 4 * 1024 * 1024;
+const MAX_NOTA_BYTES = 10 * 1024 * 1024;
 const ALLOWED_NOTA_MIME = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
 const isPdfUrl = (url) => Boolean(url && /\.pdf(\?|$)/i.test(url));
 
@@ -46,8 +46,8 @@ const UploadNotaModal = ({ spk, onClose, onSuccess }) => {
       event.target.value = '';
       return;
     }
-    if (file.size > MAX_EVIDENCE_BYTES) {
-      setError('Ukuran file bukti maksimal 4 MB.');
+    if (file.size > MAX_NOTA_BYTES) {
+      setError('Ukuran dokumen nota maksimal 10 MB.');
       event.target.value = '';
       return;
     }
@@ -186,8 +186,11 @@ const UploadNotaModal = ({ spk, onClose, onSuccess }) => {
 
           <div>
             <label htmlFor="nota-susulan-file" className="block text-xs font-semibold text-gray-700 mb-1">
-              File / Foto Nota Perbaikan (JPG/PNG/WEBP/PDF, maks 4 MB) *
+              File / Foto Nota Perbaikan (JPG/PNG/WEBP/PDF, maks 10 MB) *
             </label>
+            <p className="text-[11px] text-gray-500 mb-1.5">
+              Untuk kuitansi lebih dari 1 lembar, gabungkan menjadi 1 file PDF.
+            </p>
             <input
               id="nota-susulan-file"
               type="file"

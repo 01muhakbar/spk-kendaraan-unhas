@@ -78,7 +78,8 @@ const TabelPekerjaanModal = ({ spk, initialTab = 'editor', onClose, onSaved }) =
         kuantitas: r.kuantitas,
         biayaSparepart: r.biayaSparepart === '' ? 0 : Number(r.biayaSparepart),
         jasaService: r.jasaService === '' ? undefined : Number(r.jasaService),
-        jasaManual: Boolean(r.jasaManual)
+        jasaManual: Boolean(r.jasaManual),
+        catatanJasaManual: r.jasaManual ? String(r.catatanJasaManual || '').trim() : ''
       }));
       const { data } = await axios.patch(`${API}/spk/${spk.id}/tabel-pekerjaan`, {
         tabelPekerjaan: payloadRows,

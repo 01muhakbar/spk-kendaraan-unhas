@@ -186,23 +186,31 @@ const evidenceStorage = new CloudinaryStorage({
   }
 });
 
-const uploadEvidenceMiddleware = multer({
+const evidenceFileFilter = (req, file, callback) => {
+  const type = String(req.query.type || 'kondisi_awal');
+  if (type !== 'nota' && file.mimetype === 'application/pdf') {
+    const err = new Error('Foto kondisi/hasil perbaikan hanya mendukung format JPG, PNG, atau WEBP.');
+    err.code = 'INVALID_EVIDENCE_FORMAT';
+    return callback(err);
+  }
+  if (!EVIDENCE_ALLOWED_MIME.includes(file.mimetype)) {
+    const err = new Error('Format file bukti harus JPG, PNG, WEBP, atau PDF.');
+    err.code = 'INVALID_EVIDENCE_FORMAT';
+    return callback(err);
+  }
+  callback(null, true);
+};
+
+const uploadPhotoEvidenceMiddleware = multer({
   storage: evidenceStorage,
   limits: { fileSize: 4 * 1024 * 1024, files: 1, fields: 2 },
-  fileFilter: (req, file, callback) => {
-    const type = String(req.query.type || 'kondisi_awal');
-    if (type !== 'nota' && file.mimetype === 'application/pdf') {
-      const err = new Error('Foto kondisi/hasil perbaikan hanya mendukung format JPG, PNG, atau WEBP.');
-      err.code = 'INVALID_EVIDENCE_FORMAT';
-      return callback(err);
-    }
-    if (!EVIDENCE_ALLOWED_MIME.includes(file.mimetype)) {
-      const err = new Error('Format file bukti harus JPG, PNG, WEBP, atau PDF.');
-      err.code = 'INVALID_EVIDENCE_FORMAT';
-      return callback(err);
-    }
-    callback(null, true);
-  }
+  fileFilter: evidenceFileFilter
+}).single('file');
+
+const uploadNotaEvidenceMiddleware = multer({
+  storage: evidenceStorage,
+  limits: { fileSize: 10 * 1024 * 1024, files: 1, fields: 2 },
+  fileFilter: evidenceFileFilter
 }).single('file');
 
 const buildExportRows = (list) => list.map((spk) => {
@@ -303,10 +311,15 @@ router.post('/upload-evidence', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), (re
     return res.status(403).json({ message: 'Akses ditolak: Bengkel hanya dapat mengunggah foto hasil perbaikan atau nota.', error: 'Akses ditolak: Bengkel hanya dapat mengunggah foto hasil perbaikan atau nota.' });
   }
 
-  uploadEvidenceMiddleware(req, res, (error) => {
+  const uploader = evidenceType === 'nota' ? uploadNotaEvidenceMiddleware : uploadPhotoEvidenceMiddleware;
+  uploader(req, res, (error) => {
     if (!error) return next();
     if (error.code === 'LIMIT_FILE_SIZE') {
-      return res.status(413).json({ error: 'Ukuran file bukti maksimal 4 MB.' });
+      return res.status(413).json({
+        error: evidenceType === 'nota'
+          ? 'Ukuran dokumen nota maksimal 10 MB.'
+          : 'Ukuran file foto bukti maksimal 4 MB.'
+      });
     }
     if (error.code === 'INVALID_EVIDENCE_FORMAT') {
       return res.status(400).json({ error: error.message });
@@ -2030,8 +2043,15 @@ const applySpkTransition = async ({
     if (finalNota && String(finalNota).trim() !== '') {
       updates.nota_url = String(finalNota).trim();
     }
+    const effectiveNomorNota = trimmedNomorNota || (spk.nomor_nota && String(spk.nomor_nota).trim()) || '';
     if (trimmedNomorNota) updates.nomor_nota = trimmedNomorNota;
-    if (trimmedTanggalNota) updates.tanggal_nota = trimmedTanggalNota;
+
+    // Pengaman aging utang: tanggal_nota wajib NULL bila belum ada dokumen nota maupun nomor nota
+    if (!finalNota && !effectiveNomorNota) {
+      updates.tanggal_nota = null;
+    } else if (trimmedTanggalNota) {
+      updates.tanggal_nota = trimmedTanggalNota;
+    }
     if (finalBiaya !== undefined) updates.rincian_biaya = finalBiaya;
 
     const warrantyResult = computeWarranty({

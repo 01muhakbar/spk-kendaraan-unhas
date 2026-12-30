@@ -344,6 +344,11 @@ const ClientSpkDetailModal = ({
                                 Indikatif: @ Rp {unitIndicative.toLocaleString('id-ID')}{row.satuan ? ` / ${row.satuan}` : ''}
                               </div>
                             )}
+                            {row.jasaManual && row.catatanJasaManual && (
+                              <div className="text-[10px] text-amber-800 italic mt-0.5">
+                                Alasan jasa manual: {row.catatanJasaManual}
+                              </div>
+                            )}
                           </td>
                           <td className="p-2 text-center whitespace-nowrap text-gray-700">
                             {[row.kuantitas, row.satuan].filter(Boolean).join(' ') || '—'}

@@ -6,7 +6,8 @@ import {
   detectEmbeddedQtyUnit,
   formatRibuanId,
   generateItemsCsvTemplate,
-  parseItemsCsvDryRun
+  parseItemsCsvDryRun,
+  requiresManualJasaReason
 } from '../utils/tabelPekerjaan';
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -50,10 +51,12 @@ const ItemsBillingEditor = ({
         const sp = Number(row.biayaSparepart) || 0;
         const expected = computeAutoJasa(sp, tarifJasaPersen);
         const numericJs = digits === '' ? 0 : Number(digits);
+        const isManualNow = digits !== '' && numericJs !== expected;
         return {
           ...row,
           jasaService: digits,
-          jasaManual: digits !== '' && numericJs !== expected
+          jasaManual: isManualNow,
+          ...(isManualNow ? {} : { catatanJasaManual: '' })
         };
       }
       return { ...row, [field]: value };
@@ -81,7 +84,8 @@ const ItemsBillingEditor = ({
       return {
         ...row,
         jasaService: String(computeAutoJasa(sp, tarifJasaPersen)),
-        jasaManual: false
+        jasaManual: false,
+        catatanJasaManual: ''
       };
     }));
   };
@@ -97,7 +101,8 @@ const ItemsBillingEditor = ({
         kuantitas: '',
         biayaSparepart: '',
         jasaService: '',
-        jasaManual: false
+        jasaManual: false,
+        catatanJasaManual: ''
       }
     ]);
   };
@@ -272,12 +277,12 @@ const ItemsBillingEditor = ({
         aria-label="Tabel rincian pekerjaan dan biaya perbaikan"
         className="overflow-x-auto border border-gray-200 rounded-lg bg-white max-h-[380px] overflow-y-auto"
       >
-        <table className="w-full min-w-[880px] text-left text-xs border-collapse">
+        <table className="w-full min-w-[920px] text-left text-xs border-collapse">
           <thead className="bg-gray-100 border-b border-gray-200 text-gray-700 sticky top-0 z-10">
             <tr>
               <th scope="col" className="p-2 text-center w-8">No</th>
               <th scope="col" className="p-2 w-32">Tgl Beli</th>
-              <th scope="col" className="p-2 min-w-[200px]">Keterangan / Item Pekerjaan *</th>
+              <th scope="col" className="p-2 min-w-[235px]">Keterangan / Item Pekerjaan *</th>
               <th scope="col" className="p-2 w-16 text-center">Qty</th>
               <th scope="col" className="p-2 w-24">Satuan</th>
               <th scope="col" className="p-2 min-w-[148px] text-right">Sparepart (Rp)</th>
@@ -292,6 +297,12 @@ const ItemsBillingEditor = ({
               const js = Number(row.jasaService) || 0;
               const lineTotal = sp + js;
               const unitIndicative = computeIndicativeUnitPrice(sp, row.kuantitas);
+              const needsReason = requiresManualJasaReason({
+                biayaSparepart: sp,
+                jasaService: js,
+                tarifJasaPersen,
+                jasaManual: row.jasaManual
+              });
               const qtySuggestion = detectEmbeddedQtyUnit(row.jenisPekerjaan);
               const showQtySuggestion = Boolean(
                 qtySuggestion && (
@@ -330,15 +341,15 @@ const ItemsBillingEditor = ({
                     )}
                   </td>
                   <td className="p-1.5">
-                    <input
-                      type="text"
+                    <textarea
+                      rows={2}
                       maxLength={250}
                       disabled={disabled}
                       aria-label={`Jenis pekerjaan baris ${idx + 1}`}
                       value={row.jenisPekerjaan}
                       onChange={(e) => handleFieldChange(idx, 'jenisPekerjaan', e.target.value)}
-                      placeholder="Contoh: Busi Vios / Ban Luar"
-                      className="w-full p-1.5 border border-gray-300 rounded text-xs bg-white"
+                      placeholder="Contoh: Aki GS 55D23L / Busi Vios / Oli 5W-30"
+                      className="w-full p-1.5 border border-gray-300 rounded text-xs bg-white leading-snug resize-y min-h-[42px]"
                     />
                     {showQtySuggestion && (
                       <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5">
@@ -351,6 +362,29 @@ const ItemsBillingEditor = ({
                         >
                           ✨ Pecah → Qty: {qtySuggestion.qty}, {qtySuggestion.unit}
                         </button>
+                      </div>
+                    )}
+                    {row.jasaManual && (
+                      <div className="mt-1">
+                        <input
+                          type="text"
+                          maxLength={200}
+                          required={needsReason}
+                          disabled={disabled}
+                          aria-label={`Alasan jasa manual baris ${idx + 1}`}
+                          value={row.catatanJasaManual || ''}
+                          onChange={(e) => handleFieldChange(idx, 'catatanJasaManual', e.target.value)}
+                          placeholder={
+                            needsReason
+                              ? 'Alasan jasa manual (Wajib: mis. pasang khusus / borongan / derek)...'
+                              : 'Alasan jasa manual (Opsional: mis. pembulatan / penyesuaian)...'
+                          }
+                          className={`w-full px-2 py-1 border rounded text-[11px] ${
+                            needsReason && String(row.catatanJasaManual || '').trim().length < 3
+                              ? 'border-amber-500 bg-amber-50/70 placeholder:text-amber-800'
+                              : 'border-amber-300 bg-amber-50/40'
+                          }`}
+                        />
                       </div>
                     )}
                   </td>

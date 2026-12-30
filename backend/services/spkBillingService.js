@@ -164,6 +164,23 @@ const normalizeTabelPekerjaan = (rows, options = {}) => {
       jasaManual = false;
     }
 
+    const catatanJasaManual = typeof row.catatanJasaManual === 'string'
+      ? row.catatanJasaManual.trim().slice(0, 200)
+      : '';
+
+    const needsManualReason = Boolean(
+      jasaManual && (
+        (sparepartParsed === 0 && jasaService > 0) ||
+        (sparepartParsed > 0 && jasaService > Math.round(expectedAutoJasa * 2))
+      )
+    );
+
+    if (needsManualReason && catatanJasaManual.length < 3) {
+      return {
+        error: `Baris ${i + 1} (${jenisPekerjaan}): Alasan Jasa Manual wajib diisi (minimal 3 karakter) karena tarif jasa menyimpang signifikan dari tarif standar ${rate}%.`
+      };
+    }
+
     const item = {
       jenisPekerjaan: jenisPekerjaan.slice(0, 250),
       satuan: satuan.slice(0, 50),
@@ -175,6 +192,9 @@ const normalizeTabelPekerjaan = (rows, options = {}) => {
       item.biayaSparepart = sparepartParsed;
       item.jasaService = jasaService;
       item.jasaManual = jasaManual;
+      if (jasaManual && catatanJasaManual) {
+        item.catatanJasaManual = catatanJasaManual;
+      }
     }
 
     normalized.push(item);
