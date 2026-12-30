@@ -116,10 +116,19 @@ const AppShell = () => {
   const brandTarget = user ? '/' : '/login';
   const isLoginPage = location.pathname === '/login';
   const isRegisterPage = location.pathname === '/register';
+  const isAuthPage = isLoginPage || isRegisterPage;
 
   return (
-    <div className={`min-h-dvh flex flex-col ${isLoginPage ? 'bg-white lg:bg-[#eef2f9]' : 'bg-gray-100'}`}>
-      {!isLoginPage && (
+    <div
+      className={`min-h-dvh flex flex-col ${
+        isLoginPage
+          ? 'bg-white lg:bg-[#eef2f9]'
+          : isRegisterPage
+            ? 'bg-[#091c49] lg:bg-[#eef2f9]'
+            : 'bg-gray-100'
+      }`}
+    >
+      {!isAuthPage && (
         <nav aria-label="Navigasi utama" className="bg-blue-800 text-white px-3 py-3 sm:p-4 shadow-md print:hidden">
           <div className="max-w-6xl mx-auto flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-2.5 sm:gap-4">
             <Link
