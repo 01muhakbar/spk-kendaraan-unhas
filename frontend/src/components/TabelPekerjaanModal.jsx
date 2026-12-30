@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import { API, useAuth } from '../context/AuthContext';
-import { buildEditableTabelPekerjaan, resolveVendorRate } from '../utils/tabelPekerjaan';
+import { buildEditableTabelPekerjaan, parseSpkJsonArray, resolveVendorRate } from '../utils/tabelPekerjaan';
 import ItemsBillingEditor from './ItemsBillingEditor';
 import { formatSpkStatus } from '../constants/spkStatuses';
 
@@ -69,9 +69,20 @@ const TabelPekerjaanModal = ({ spk, initialTab = 'editor', onClose, onSaved }) =
     if (saving) return;
     setError('');
     setSuccess('');
+    const nonBlankRows = rows.filter((r) => (
+      String(r.jenisPekerjaan || '').trim() ||
+      String(r.satuan || '').trim() ||
+      String(r.kuantitas || '').trim() ||
+      String(r.biayaSparepart || '').trim() ||
+      String(r.jasaService || '').trim()
+    ));
+    if (nonBlankRows.length === 0) {
+      setError('Tabel Pekerjaan wajib berisi minimal 1 Keterangan / Item Pekerjaan. Ketik nama pekerjaan atau klik "↺ Muat dari Laporan Sopir".');
+      return;
+    }
     setSaving(true);
     try {
-      const payloadRows = rows.map((r) => ({
+      const payloadRows = nonBlankRows.map((r) => ({
         tanggalBeli: r.tanggalBeli || undefined,
         jenisPekerjaan: r.jenisPekerjaan,
         satuan: r.satuan,
@@ -183,6 +194,7 @@ const TabelPekerjaanModal = ({ spk, initialTab = 'editor', onClose, onSaved }) =
               tarifJasaPersen={tarifJasaPersen}
               tanggalMasukBengkel={spk.tanggalMasukBengkel || ''}
               tanggalSelesaiBengkel={spk.tanggalSelesaiBengkel || ''}
+              daftarKerusakan={parseSpkJsonArray(spk.daftarKerusakan)}
               disabled={saving}
               maxRows={100}
             />

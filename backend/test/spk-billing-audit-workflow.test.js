@@ -596,4 +596,31 @@ test('Manual jasa deviating >2x standard tariff requires catatanJasaManual and p
   assert.equal(withReason.status, 200);
   assert.equal(withReason.body.tanggal_nota, null);
   assert.equal(withReason.body.tabelPekerjaan[0].catatanJasaManual, 'Ongkos pemasangan khusus 6 jendela');
+
+  // VENDOR cannot close SPK with Rp 0 & no nota_url
+  spkStore.get('spk-2').status = 'DALAM_PERBAIKAN';
+  const vendorZeroBlocked = await api('/spk/spk-2/transition', {
+    method: 'PATCH',
+    cookie: vendorCookie,
+    body: {
+      targetStatus: 'SELESAI',
+      tanggalSelesaiBengkel: '2026-09-03',
+      tabelPekerjaan: [{ jenisPekerjaan: 'Cek AC', biayaSparepart: 0, jasaService: 0 }]
+    }
+  });
+  assert.equal(vendorZeroBlocked.status, 400);
+
+  // ADMIN CAN save SELESAI with Rp 0 (resetting dummy cost) by providing catatan_admin
+  const adminZeroAllowed = await api('/spk/spk-2/transition', {
+    method: 'PATCH',
+    cookie: adminCookie,
+    body: {
+      targetStatus: 'SELESAI',
+      tanggalSelesaiBengkel: '2026-09-03',
+      catatan_admin: 'Reset biaya uji coba ke Rp 0',
+      tabelPekerjaan: [{ jenisPekerjaan: 'Cek AC', biayaSparepart: 0, jasaService: 0 }]
+    }
+  });
+  assert.equal(adminZeroAllowed.status, 200);
+  assert.equal(adminZeroAllowed.body.rincian_biaya.grandTotal, 0);
 });

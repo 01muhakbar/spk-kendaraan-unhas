@@ -2025,15 +2025,22 @@ const applySpkTransition = async ({
     const hasBiaya = Boolean(
       finalBiaya && (
         Array.isArray(finalBiaya)
-          ? finalBiaya.length > 0
-          : (typeof finalBiaya === 'object' && (Number(finalBiaya.grandTotal) > 0 || Object.keys(finalBiaya).length > 0))
+          ? finalBiaya.some((it) => Number(it?.biaya) > 0)
+          : (typeof finalBiaya === 'object' && Number(finalBiaya.grandTotal) > 0)
       )
     );
     const hasAdminOverrideNote = isAdmin && trimmedAdminNote !== '';
 
     if (!hasAdminOverrideNote) {
       if ((!finalNota || String(finalNota).trim() === '') && !hasBiaya) {
-        return { status: 400, body: { error: isAdmin ? 'Isi rincian biaya/nota atau lengkapi catatan penyelesaian Admin.' : 'Rincian biaya pekerjaan atau dokumen nota perbaikan wajib diisi.' } };
+        return {
+          status: 400,
+          body: {
+            error: isAdmin
+              ? 'Untuk menyimpan tanpa biaya (Rp 0) dan tanpa nota, silakan isi Catatan Penyelesaian Admin di bagian bawah.'
+              : 'Rincian biaya perbaikan (> Rp 0) atau dokumen nota perbaikan wajib diisi.'
+          }
+        };
       }
     }
 

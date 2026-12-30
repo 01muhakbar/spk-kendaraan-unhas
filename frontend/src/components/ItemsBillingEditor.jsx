@@ -26,12 +26,18 @@ const ItemsBillingEditor = ({
   tarifJasaPersen = 10,
   tanggalMasukBengkel = '',
   tanggalSelesaiBengkel = '',
+  daftarKerusakan = [],
   disabled = false,
   maxRows = 100
 }) => {
   const fileInputRef = useRef(null);
   const [dryRun, setDryRun] = useState(null);
   const [csvFileName, setCsvFileName] = useState('');
+  const [restoredNotice, setRestoredNotice] = useState('');
+
+  const cleanDriverItems = Array.isArray(daftarKerusakan)
+    ? daftarKerusakan.map((item) => (typeof item === 'string' ? item.trim() : '')).filter(Boolean)
+    : [];
 
   const summary = computeFrontendBillingSummary(rows, tarifJasaPersen);
 
@@ -124,6 +130,17 @@ const ItemsBillingEditor = ({
     onChangeRows(rows.filter((_, i) => i !== idx));
   };
 
+  const handleRestoreFromDriverReport = () => {
+    if (cleanDriverItems.length === 0) return;
+    const restored = cleanDriverItems.slice(0, maxRows).map((item) => ({
+      ...makeEmptyRow(),
+      jenisPekerjaan: item
+    }));
+    onChangeRows(restored);
+    setRestoredNotice(`Daftar pekerjaan dimuat ulang dari laporan awal sopir (${restored.length} item, biaya direset ke Rp 0).`);
+    setTimeout(() => setRestoredNotice(''), 5000);
+  };
+
   const handleDownloadTemplate = () => {
     const csv = generateItemsCsvTemplate();
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -185,6 +202,17 @@ const ItemsBillingEditor = ({
           <span className="text-slate-500">(bukan PPN • input Sparepart = total per baris)</span>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
+          {cleanDriverItems.length > 0 && (
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={handleRestoreFromDriverReport}
+              className="cursor-pointer disabled:opacity-50 px-2.5 py-1 text-xs font-semibold rounded-md bg-amber-50 border border-amber-300 hover:bg-amber-100 text-amber-900"
+              title="Kembalikan daftar item pekerjaan sesuai laporan awal sopir (biaya direset ke Rp 0)"
+            >
+              ↺ Muat dari Laporan Sopir ({cleanDriverItems.length})
+            </button>
+          )}
           <button
             type="button"
             disabled={disabled}
@@ -211,6 +239,20 @@ const ItemsBillingEditor = ({
           />
         </div>
       </div>
+
+      {restoredNotice && (
+        <div role="status" className="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-lg px-3 py-2 text-xs flex items-center justify-between gap-2">
+          <span>✓ {restoredNotice}</span>
+          <button
+            type="button"
+            onClick={() => setRestoredNotice('')}
+            className="cursor-pointer font-bold text-emerald-700 hover:text-emerald-900"
+            aria-label="Tutup pemberitahuan"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* Dry-Run Preview Panel */}
       {dryRun && (

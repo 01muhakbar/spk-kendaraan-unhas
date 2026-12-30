@@ -8,6 +8,7 @@ import {
   computeWarrantyPreview,
   extractSpkBillingTotals,
   formatLeadTimeLabel,
+  parseSpkJsonArray,
   parseWarrantyFromSpk,
   requiresManualJasaReason,
   resolveVendorRate
@@ -203,9 +204,23 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
           return;
         }
       }
-      for (let i = 0; i < pekerjaanRows.length; i++) {
-        const row = pekerjaanRows[i];
-        if (!String(row.jenisPekerjaan || '').trim()) continue;
+      const nonBlankRows = pekerjaanRows.filter((r) => (
+        String(r.jenisPekerjaan || '').trim() ||
+        String(r.satuan || '').trim() ||
+        String(r.kuantitas || '').trim() ||
+        String(r.biayaSparepart || '').trim() ||
+        String(r.jasaService || '').trim()
+      ));
+      if (nonBlankRows.length === 0) {
+        setError('Tabel Pekerjaan wajib berisi minimal 1 Keterangan / Item Pekerjaan. Ketik nama pekerjaan atau klik "↺ Muat dari Laporan Sopir".');
+        return;
+      }
+      for (let i = 0; i < nonBlankRows.length; i++) {
+        const row = nonBlankRows[i];
+        if (!String(row.jenisPekerjaan || '').trim()) {
+          setError(`Baris ${i + 1}: Keterangan / Item Pekerjaan wajib diisi.`);
+          return;
+        }
         const needsReason = requiresManualJasaReason({
           biayaSparepart: row.biayaSparepart,
           jasaService: row.jasaService,
@@ -254,16 +269,24 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
           if (garansiSatuan !== 'TANPA_GARANSI') payload.garansiNilai = Number(garansiNilai);
         }
         payload.ringkasan_biaya = keteranganBiaya.trim();
-        payload.tabelPekerjaan = pekerjaanRows.map((r) => ({
-          tanggalBeli: r.tanggalBeli || undefined,
-          jenisPekerjaan: r.jenisPekerjaan,
-          satuan: r.satuan,
-          kuantitas: r.kuantitas,
-          biayaSparepart: r.biayaSparepart === '' ? 0 : Number(r.biayaSparepart),
-          jasaService: r.jasaService === '' ? undefined : Number(r.jasaService),
-          jasaManual: Boolean(r.jasaManual),
-          catatanJasaManual: r.jasaManual ? String(r.catatanJasaManual || '').trim() : ''
-        }));
+        payload.tabelPekerjaan = pekerjaanRows
+          .filter((r) => (
+            String(r.jenisPekerjaan || '').trim() ||
+            String(r.satuan || '').trim() ||
+            String(r.kuantitas || '').trim() ||
+            String(r.biayaSparepart || '').trim() ||
+            String(r.jasaService || '').trim()
+          ))
+          .map((r) => ({
+            tanggalBeli: r.tanggalBeli || undefined,
+            jenisPekerjaan: r.jenisPekerjaan,
+            satuan: r.satuan,
+            kuantitas: r.kuantitas,
+            biayaSparepart: r.biayaSparepart === '' ? 0 : Number(r.biayaSparepart),
+            jasaService: r.jasaService === '' ? undefined : Number(r.jasaService),
+            jasaManual: Boolean(r.jasaManual),
+            catatanJasaManual: r.jasaManual ? String(r.catatanJasaManual || '').trim() : ''
+          }));
       } else if (effectiveTarget === 'ARSIP') {
         payload.konfirmasi_serah_terima = isFullControl ? true : konfirmasiSerahTerima;
       }
@@ -606,6 +629,7 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
                   tarifJasaPersen={tarifJasaPersen}
                   tanggalMasukBengkel={effectiveMasukDate}
                   tanggalSelesaiBengkel={tanggalSelesaiBengkel}
+                  daftarKerusakan={parseSpkJsonArray(spk.daftarKerusakan)}
                   disabled={submitting || Boolean(uploadingField)}
                 />
                 <div>
