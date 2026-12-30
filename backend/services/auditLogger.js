@@ -1,5 +1,6 @@
 const { AsyncLocalStorage } = require('node:async_hooks');
 const AuditLog = require('../models/AuditLog');
+const { broadcastAuditEvent } = require('./auditEventsHub');
 
 const auditContextStorage = new AsyncLocalStorage();
 
@@ -91,7 +92,7 @@ const logAudit = async ({
 
   const finalDetail = Object.keys(baseDetail).length > 0 ? baseDetail : null;
 
-  return AuditLog.create(
+  const created = await AuditLog.create(
     {
       user_id: userId,
       aksi,
@@ -102,6 +103,23 @@ const logAudit = async ({
     },
     transaction ? { transaction } : {}
   );
+
+  const notify = () => {
+    broadcastAuditEvent({
+      type: 'AUDIT_CREATED',
+      id: created?.id || null,
+      aksi,
+      entitas
+    });
+  };
+
+  if (transaction && typeof transaction.afterCommit === 'function') {
+    transaction.afterCommit(notify);
+  } else {
+    notify();
+  }
+
+  return created;
 };
 
 /** Best-effort wrapper for secondary telemetry logs so transient errors do not abort the primary response. */
