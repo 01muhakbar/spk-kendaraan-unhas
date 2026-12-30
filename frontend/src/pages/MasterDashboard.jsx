@@ -158,6 +158,16 @@ const MasterDashboard = ({ onSettingsSaved }) => {
   const [signatoryDeleteConfirmText, setSignatoryDeleteConfirmText] = useState('');
   const [deletingSignatory, setDeletingSignatory] = useState(false);
   const [signatoryDeleteError, setSignatoryDeleteError] = useState('');
+  const [vendorSearchQuery, setVendorSearchQuery] = useState('');
+  const [vendorLiveConnected, setVendorLiveConnected] = useState(false);
+  const [savingVendor, setSavingVendor] = useState(false);
+  const vendorSaveLock = useRef(false);
+  const [vendorToDelete, setVendorToDelete] = useState(null);
+  const [vendorDeleteConfirmText, setVendorDeleteConfirmText] = useState('');
+  const [deletingVendor, setDeletingVendor] = useState(false);
+  const [vendorDeleteError, setVendorDeleteError] = useState('');
+  const vendorModalRef = useRef(null);
+  const vendorDeleteDialogRef = useRef(null);
   
   // Pagination State
   const [spkPage, setSpkPage] = useState(1);
@@ -294,6 +304,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
     let userEs = null;
     let vehicleEs = null;
     let signatoryEs = null;
+    let vendorEs = null;
     try {
       userEs = new EventSource(`${API}/admin/users/events`, { withCredentials: true });
       userEs.addEventListener('user_update', () => {
@@ -360,14 +371,56 @@ const MasterDashboard = ({ onSettingsSaved }) => {
       // fallback ignore
     }
 
+    const silentRefreshVendors = async () => {
+      try {
+        const res = await axios.get(`${API}/vendors`);
+        setVendors(Array.isArray(res.data) ? res.data : []);
+      } catch {
+        // silent ignore
+      }
+    };
+
+    try {
+      vendorEs = new EventSource(`${API}/vendors/events`, { withCredentials: true });
+      vendorEs.addEventListener('connected', () => setVendorLiveConnected(true));
+      vendorEs.addEventListener('vendor_update', () => {
+        silentRefreshVendors();
+      });
+      vendorEs.onerror = () => setVendorLiveConnected(false);
+    } catch {
+      // fallback ignore
+    }
+
     return () => {
       if (userEs) userEs.close();
       if (vehicleEs) vehicleEs.close();
       if (signatoryEs) signatoryEs.close();
+      if (vendorEs) vendorEs.close();
       setVehicleLiveConnected(false);
       setSignatoryLiveConnected(false);
+      setVendorLiveConnected(false);
     };
   }, [isAdmin, loadPendingUsersCount, loadTrashedSpks]);
+
+  useEffect(() => {
+    const dialog = vendorModalRef.current;
+    if (!dialog) return;
+    if (showVendorModal) {
+      if (!dialog.open) dialog.showModal();
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [showVendorModal]);
+
+  useEffect(() => {
+    const dialog = vendorDeleteDialogRef.current;
+    if (!dialog) return;
+    if (vendorToDelete) {
+      if (!dialog.open) dialog.showModal();
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [vendorToDelete]);
 
   const handleSwitchTab = (nextTab) => {
     if (nextTab === activeTab) return;
@@ -591,7 +644,10 @@ const MasterDashboard = ({ onSettingsSaved }) => {
       setSignatoryForm(data || { nama_lengkap: '', nip_nik: '', jabatan: '', kategori_peran: 'TEKNISI' });
       setShowSignatoryModal(true);
     } else if (type === 'vendor') {
-      setVendorForm(data || { nama_bengkel: '', alamat_kontak: '' });
+      setVendorForm({
+        nama_bengkel: data?.nama_bengkel || '',
+        alamat_kontak: data?.alamat_kontak || ''
+      });
       setShowVendorModal(true);
     }
   };
@@ -1086,23 +1142,72 @@ const MasterDashboard = ({ onSettingsSaved }) => {
   // Vendor
   const handleSaveVendor = async (e) => {
     e.preventDefault();
+    if (vendorSaveLock.current) return;
+    const payload = {
+      nama_bengkel: (vendorForm.nama_bengkel || '').trim(),
+      alamat_kontak: (vendorForm.alamat_kontak || '').trim()
+    };
+    if (payload.nama_bengkel.length < 2) {
+      setErrorMsg('Nama bengkel/vendor minimal 2 karakter.');
+      return;
+    }
+    if (payload.alamat_kontak.length < 5) {
+      setErrorMsg('Alamat & kontak minimal 5 karakter.');
+      return;
+    }
+
+    vendorSaveLock.current = true;
+    setSavingVendor(true);
     setErrorMsg('');
     try {
       if (editData) {
-        await axios.put(`${API}/vendors/${editData.id}`, vendorForm);
+        await axios.put(`${API}/vendors/${editData.id}`, payload);
       } else {
-        await axios.post(`${API}/vendors`, vendorForm);
+        await axios.post(`${API}/vendors`, payload);
       }
       setShowVendorModal(false);
+      setSuccessMsg(
+        editData
+          ? `Data bengkel "${payload.nama_bengkel}" berhasil diperbarui.`
+          : `Data bengkel "${payload.nama_bengkel}" berhasil ditambahkan.`
+      );
+      setTimeout(() => setSuccessMsg(''), 5000);
       fetchData('vendors');
-    } catch (err) { 
-      setErrorMsg(`Gagal menyimpan data bengkel: ${getErrorMessage(err)}`);
+    } catch (err) {
+      const errMsg = getErrorMessage(err);
+      setErrorMsg(
+        errMsg.startsWith('Bengkel') || errMsg.startsWith('Nama bengkel')
+          ? errMsg
+          : `Gagal menyimpan data bengkel: ${errMsg}`
+      );
+    } finally {
+      vendorSaveLock.current = false;
+      setSavingVendor(false);
     }
   };
-  const handleDeleteVendor = async (id) => {
-    if (window.confirm('Yakin hapus vendor/bengkel ini?')) {
-      await axios.delete(`${API}/vendors/${id}`);
-      fetchData('vendors');
+
+  const openDeleteVendorModal = (vendor) => {
+    setVendorToDelete(vendor);
+    setVendorDeleteConfirmText('');
+    setVendorDeleteError('');
+  };
+
+  const handleConfirmDeleteVendor = async () => {
+    if (!vendorToDelete || deletingVendor) return;
+    if (vendorDeleteConfirmText.trim().toUpperCase() !== 'HAPUS') return;
+    setDeletingVendor(true);
+    setVendorDeleteError('');
+    try {
+      await axios.delete(`${API}/vendors/${vendorToDelete.id}`);
+      setVendors((prev) => prev.filter((v) => v.id !== vendorToDelete.id));
+      setSuccessMsg(`Data bengkel "${vendorToDelete.nama_bengkel}" berhasil dihapus.`);
+      setVendorToDelete(null);
+      setVendorDeleteConfirmText('');
+      setTimeout(() => setSuccessMsg(''), 5000);
+    } catch (err) {
+      setVendorDeleteError(getErrorMessage(err));
+    } finally {
+      setDeletingVendor(false);
     }
   };
 
@@ -2609,73 +2714,239 @@ const MasterDashboard = ({ onSettingsSaved }) => {
             })()}
 
             {/* TAB: VENDORS */}
-            {activeTab === 'vendors' && (
+            {activeTab === 'vendors' && (() => {
+              const query = vendorSearchQuery.trim().toLowerCase();
+              const filteredVendors = vendors.filter((v) => {
+                if (!query) return true;
+                return (
+                  (v.nama_bengkel || '').toLowerCase().includes(query) ||
+                  (v.alamat_kontak || '').toLowerCase().includes(query)
+                );
+              });
+              const hasVendorFilter = Boolean(query);
+
+              return (
               <div>
-                <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3 mb-4">
-                  <h2 className="text-lg sm:text-xl font-bold text-gray-800">Data Bengkel / Vendor</h2>
-                  <button type="button" onClick={() => openModal('vendor')} className={`${btnClass} w-full sm:w-auto text-center py-2.5 sm:py-2`}>
+                <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3 mb-3">
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h2 className="text-lg sm:text-xl font-bold text-gray-800">Data Bengkel / Vendor</h2>
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
+                          vendorLiveConnected
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-gray-100 text-gray-500 border-gray-200'
+                        }`}
+                        title={vendorLiveConnected ? 'Tersinkronisasi otomatis secara realtime' : 'Menghubungkan sinkronisasi realtime...'}
+                      >
+                        <span className={`w-2 h-2 rounded-full ${vendorLiveConnected ? 'bg-emerald-500 animate-pulse' : 'bg-gray-400'}`}></span>
+                        {vendorLiveConnected ? 'Live Sync' : 'Offline'}
+                      </span>
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+                        {vendors.length} Bengkel
+                      </span>
+                    </div>
+                    <p className="text-xs text-gray-500 mt-1">
+                      Digunakan sebagai bengkel tujuan pada SPK (Lembar 4 &amp; 5) serta ikatan akun Portal Bengkel (VENDOR).
+                    </p>
+                  </div>
+                  <button type="button" onClick={() => openModal('vendor')} className={`${btnClass} w-full sm:w-auto text-center py-2.5 sm:py-2 shrink-0`}>
                     + Tambah Bengkel
                   </button>
                 </div>
 
+                <SuccessAlert message={successMsg} onClose={() => setSuccessMsg('')} />
+                {!showVendorModal && <ErrorAlert message={errorMsg} />}
+
+                {/* Toolbar Pencarian */}
+                <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-2 mb-4 bg-gray-50 p-3 rounded-xl border border-gray-200">
+                  <div className="relative w-full sm:w-96">
+                    <label htmlFor="vendor-search-input" className="sr-only">Cari bengkel atau vendor</label>
+                    <input
+                      id="vendor-search-input"
+                      type="text"
+                      placeholder="Cari nama bengkel, alamat, atau kontak..."
+                      value={vendorSearchQuery}
+                      onChange={(e) => setVendorSearchQuery(e.target.value)}
+                      className="w-full pl-3 pr-8 py-1.5 text-sm bg-white border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                    {vendorSearchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setVendorSearchQuery('')}
+                        className="cursor-pointer absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-0.5 rounded-full hover:bg-gray-100"
+                        title="Hapus pencarian"
+                        aria-label="Hapus pencarian bengkel"
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+                  <div className="text-xs text-gray-500 flex items-center justify-between sm:justify-end gap-2">
+                    <span>
+                      Menampilkan <strong className="text-gray-700">{filteredVendors.length}</strong> dari <strong className="text-gray-700">{vendors.length}</strong> bengkel
+                    </span>
+                    {hasVendorFilter && (
+                      <button
+                        type="button"
+                        onClick={() => setVendorSearchQuery('')}
+                        className="cursor-pointer text-blue-600 hover:text-blue-800 font-semibold underline"
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
+                </div>
+
                 {/* Mobile Card List (< md) */}
                 <div className="md:hidden space-y-3">
-                  {vendors.length === 0 ? (
+                  {filteredVendors.length === 0 ? (
                     <div className="p-6 text-center text-sm text-gray-500 bg-gray-50 rounded-xl border border-gray-200">
-                      Belum ada data bengkel / vendor.
-                    </div>
-                  ) : (
-                    vendors.map(v => (
-                      <div key={v.id} className="bg-white border border-gray-200 rounded-xl p-3.5 shadow-2xs space-y-2">
-                        <div className="font-bold text-sm text-gray-900">{v.nama_bengkel}</div>
-                        <div className="text-xs text-gray-600 whitespace-pre-line">{v.alamat_kontak || '-'}</div>
-                        <div className="flex gap-2 pt-2 border-t border-gray-100">
+                      {hasVendorFilter ? (
+                        <div className="space-y-2">
+                          <p>Tidak ada bengkel yang sesuai dengan pencarian.</p>
                           <button
                             type="button"
-                            onClick={() => openModal('vendor', v)}
-                            className="flex-1 bg-gray-100 hover:bg-green-50 text-gray-700 hover:text-green-700 border border-gray-200 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1"
+                            onClick={() => setVendorSearchQuery('')}
+                            className="cursor-pointer text-xs font-semibold text-blue-600 underline"
                           >
-                            <span>✏️</span> Edit
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteVendor(v.id)}
-                            className="flex-1 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1"
-                          >
-                            <span>🗑️</span> Hapus
+                            Reset Pencarian
                           </button>
                         </div>
-                      </div>
-                    ))
+                      ) : (
+                        'Belum ada data bengkel / vendor.'
+                      )}
+                    </div>
+                  ) : (
+                    filteredVendors.map(v => {
+                      const spkCount = Number(v.spk_count || 0);
+                      const userCount = Number(v.user_count || 0);
+                      const isLinked = spkCount > 0 || userCount > 0;
+                      return (
+                        <div key={v.id} className="bg-white border border-gray-200 rounded-xl p-3.5 shadow-2xs space-y-2.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="font-bold text-sm text-gray-900">{v.nama_bengkel}</div>
+                            {isLinked && (
+                              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 shrink-0">
+                                Aktif Dipakai
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-gray-600 whitespace-pre-line leading-relaxed">{v.alamat_kontak || '-'}</div>
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${spkCount > 0 ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-gray-50 text-gray-500 border-gray-200'}`}>
+                              {spkCount} SPK
+                            </span>
+                            <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${userCount > 0 ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : 'bg-gray-50 text-gray-500 border-gray-200'}`}>
+                              {userCount} Akun Vendor
+                            </span>
+                          </div>
+                          <div className="flex gap-2 pt-2 border-t border-gray-100">
+                            <button
+                              type="button"
+                              onClick={() => openModal('vendor', v)}
+                              className="cursor-pointer flex-1 bg-gray-100 hover:bg-green-50 text-gray-700 hover:text-green-700 border border-gray-200 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5"
+                              aria-label={`Edit ${v.nama_bengkel}`}
+                            >
+                              <IconEdit /> Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openDeleteVendorModal(v)}
+                              className="cursor-pointer flex-1 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 py-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5"
+                              aria-label={`Hapus ${v.nama_bengkel}`}
+                            >
+                              <IconTrash /> Hapus
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
                   )}
                 </div>
 
                 {/* Desktop Table (>= md) */}
                 <div className="hidden md:block overflow-x-auto">
                   <table className="w-full text-left text-sm text-gray-600">
-                    <thead className="bg-gray-50 border-b">
+                    <thead className="bg-gray-50 border-b text-gray-700">
                       <tr>
-                        <th className="p-3 whitespace-nowrap">Nama Bengkel</th>
-                        <th className="p-3 whitespace-nowrap">Alamat & Kontak</th>
-                        <th className="p-3 text-center whitespace-nowrap">Aksi</th>
+                        <th scope="col" className="p-3 whitespace-nowrap">Nama Bengkel</th>
+                        <th scope="col" className="p-3 whitespace-nowrap">Alamat &amp; Kontak</th>
+                        <th scope="col" className="p-3 whitespace-nowrap">Keterkaitan</th>
+                        <th scope="col" className="p-3 text-center whitespace-nowrap">Aksi</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {vendors.map(v => (
-                        <tr key={v.id} className="border-b hover:bg-gray-50">
-                          <td className="p-3 font-bold">{v.nama_bengkel}</td>
-                          <td className="p-3">{v.alamat_kontak}</td>
-                          <td className="p-3 text-center space-x-4">
-                            <button type="button" onClick={() => openModal('vendor', v)} className="text-gray-600 hover:text-green-600 transition-colors" title="Edit">✏️</button>
-                            <button type="button" onClick={() => handleDeleteVendor(v.id)} className="text-gray-600 hover:text-red-600 transition-colors" title="Hapus">🗑️</button>
+                      {filteredVendors.length === 0 ? (
+                        <tr>
+                          <td colSpan={4} className="p-8 text-center text-gray-500">
+                            {hasVendorFilter ? (
+                              <div className="space-y-2">
+                                <p className="font-medium text-gray-700">Tidak ada bengkel yang sesuai dengan pencarian.</p>
+                                <button
+                                  type="button"
+                                  onClick={() => setVendorSearchQuery('')}
+                                  className="cursor-pointer text-xs font-semibold text-blue-600 hover:text-blue-800 underline"
+                                >
+                                  Reset Pencarian
+                                </button>
+                              </div>
+                            ) : (
+                              'Belum ada data bengkel / vendor.'
+                            )}
                           </td>
                         </tr>
-                      ))}
+                      ) : (
+                        filteredVendors.map(v => {
+                          const spkCount = Number(v.spk_count || 0);
+                          const userCount = Number(v.user_count || 0);
+                          const isLinked = spkCount > 0 || userCount > 0;
+                          return (
+                            <tr key={v.id} className="border-b hover:bg-gray-50">
+                              <td className="p-3 font-bold text-gray-900 align-top whitespace-nowrap">{v.nama_bengkel}</td>
+                              <td className="p-3 text-gray-700 whitespace-pre-line align-top">{v.alamat_kontak || '-'}</td>
+                              <td className="p-3 align-top whitespace-nowrap">
+                                <div className="flex flex-wrap gap-1.5">
+                                  <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold border ${spkCount > 0 ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-gray-50 text-gray-500 border-gray-200'}`}>
+                                    {spkCount} SPK
+                                  </span>
+                                  <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold border ${userCount > 0 ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : 'bg-gray-50 text-gray-500 border-gray-200'}`}>
+                                    {userCount} Akun Vendor
+                                  </span>
+                                </div>
+                              </td>
+                              <td className="p-3 text-center whitespace-nowrap align-top">
+                                <div className="inline-flex items-center justify-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => openModal('vendor', v)}
+                                    className="cursor-pointer p-2 rounded-md text-gray-600 hover:text-green-700 hover:bg-green-50 transition-colors"
+                                    title="Edit Data Bengkel"
+                                    aria-label={`Edit ${v.nama_bengkel}`}
+                                  >
+                                    <IconEdit />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => openDeleteVendorModal(v)}
+                                    className={`cursor-pointer p-2 rounded-md transition-colors ${isLinked ? 'text-gray-400 hover:text-amber-700 hover:bg-amber-50' : 'text-gray-500 hover:text-red-700 hover:bg-red-50'}`}
+                                    title={isLinked ? 'Dilindungi: bengkel masih terikat ke SPK/Akun Vendor (klik untuk info)' : 'Hapus Data Bengkel'}
+                                    aria-label={`Hapus ${v.nama_bengkel}`}
+                                  >
+                                    <IconTrash />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
                     </tbody>
                   </table>
                 </div>
               </div>
-            )}
+              );
+            })()}
             {/* TAB: LEGALITAS */}
             {activeTab === 'legalitas' && (
               <ModulLegalitas vehicles={vehicles} setVehicles={setVehicles} signatories={signatories} />
@@ -3892,25 +4163,244 @@ const MasterDashboard = ({ onSettingsSaved }) => {
         </div>
       )}
 
-      {/* Modal Vendor */}
-      {showVendorModal && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="bg-white p-5 sm:p-6 rounded-xl w-full max-w-md shadow-xl max-h-[90vh] overflow-y-auto">
-            <h3 className="text-lg font-bold mb-4">{editData ? 'Edit Bengkel' : 'Tambah Bengkel Baru'}</h3>
+      {/* Modal Tambah / Edit Bengkel (Native Dialog) */}
+      <dialog
+        ref={vendorModalRef}
+        aria-labelledby="vendor-modal-title"
+        onCancel={(e) => {
+          if (savingVendor) {
+            e.preventDefault();
+            return;
+          }
+          setShowVendorModal(false);
+          setErrorMsg('');
+        }}
+        className="m-auto p-0 rounded-xl w-[calc(100%-2rem)] max-w-md shadow-2xl border border-gray-200 bg-white max-h-[90vh] overflow-y-auto backdrop:bg-black/50 backdrop:backdrop-blur-xs"
+      >
+        {showVendorModal && (
+          <div className="p-5 sm:p-6">
+            <div className="flex items-start justify-between gap-2 pb-3 border-b mb-4">
+              <div>
+                <h1 id="vendor-modal-title" className="text-lg font-bold text-gray-900">
+                  {editData ? 'Edit Bengkel / Vendor' : 'Tambah Bengkel Baru'}
+                </h1>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  Nama dan alamat/kontak ini akan tercetak otomatis pada Lembar 4 &amp; Lembar 5 SPK.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={savingVendor}
+                onClick={() => { setShowVendorModal(false); setErrorMsg(''); }}
+                className="cursor-pointer p-1 text-gray-400 hover:text-gray-700 font-bold text-lg leading-none disabled:opacity-50"
+                aria-label="Tutup modal bengkel"
+              >
+                ✕
+              </button>
+            </div>
             <ErrorAlert message={errorMsg} />
-            <form onSubmit={handleSaveVendor}>
-              <label className="block text-xs font-semibold mb-1 text-gray-600">Nama Bengkel / Vendor</label>
-              <input type="text" required className={inputClass} value={vendorForm.nama_bengkel} onChange={e => setVendorForm({...vendorForm, nama_bengkel: e.target.value})} />
-              <label className="block text-xs font-semibold mb-1 text-gray-600">Alamat & Kontak</label>
-              <textarea required className={inputClass} rows="3" value={vendorForm.alamat_kontak} onChange={e => setVendorForm({...vendorForm, alamat_kontak: e.target.value})}></textarea>
-              <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 mt-4">
-                <button type="button" onClick={() => setShowVendorModal(false)} className="w-full sm:w-auto px-4 py-2.5 sm:py-2 text-gray-600 bg-gray-100 sm:bg-transparent hover:bg-gray-100 rounded-lg font-medium text-sm">Batal</button>
-                <button type="submit" className={`${btnClass} w-full sm:w-auto py-2.5 sm:py-2`}>Simpan</button>
+            <form onSubmit={handleSaveVendor} className="space-y-3.5">
+              <div>
+                <label htmlFor="vendor-nama" className="block text-xs font-semibold mb-1 text-gray-700">
+                  Nama Bengkel / Vendor <span className="text-red-500">*</span>
+                </label>
+                <input
+                  id="vendor-nama"
+                  type="text"
+                  autoFocus
+                  required
+                  minLength={2}
+                  maxLength={150}
+                  disabled={savingVendor}
+                  placeholder="Contoh: PT Inovasi Benua Maritim"
+                  className={`${inputClass} mb-0`}
+                  value={vendorForm.nama_bengkel}
+                  onChange={e => setVendorForm({ ...vendorForm, nama_bengkel: e.target.value })}
+                />
+              </div>
+              <div>
+                <label htmlFor="vendor-alamat" className="block text-xs font-semibold mb-1 text-gray-700">
+                  Alamat &amp; Kontak <span className="text-red-500">*</span>
+                </label>
+                <p id="vendor-alamat-hint" className="text-[11px] text-gray-500 mb-1">
+                  Cantumkan alamat lengkap beserta nomor telepon/WhatsApp bengkel.
+                </p>
+                <textarea
+                  id="vendor-alamat"
+                  required
+                  minLength={5}
+                  maxLength={500}
+                  disabled={savingVendor}
+                  aria-describedby="vendor-alamat-hint"
+                  placeholder="Contoh: Jl. Perintis Kemerdekaan No.Km 10, Kota Makassar | 0821-xxxx-xxxx"
+                  className={`${inputClass} mb-0`}
+                  rows="3"
+                  value={vendorForm.alamat_kontak}
+                  onChange={e => setVendorForm({ ...vendorForm, alamat_kontak: e.target.value })}
+                ></textarea>
+              </div>
+              <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 pt-3 border-t">
+                <button
+                  type="button"
+                  disabled={savingVendor}
+                  onClick={() => { setShowVendorModal(false); setErrorMsg(''); }}
+                  className="cursor-pointer w-full sm:w-auto px-4 py-2 text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg font-medium text-sm disabled:opacity-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingVendor}
+                  className={`${btnClass} disabled:opacity-60 disabled:cursor-not-allowed w-full sm:w-auto py-2 px-5`}
+                >
+                  {savingVendor ? 'Menyimpan...' : 'Simpan'}
+                </button>
               </div>
             </form>
           </div>
-        </div>
-      )}
+        )}
+      </dialog>
+
+      {/* Modal Konfirmasi Hapus Bengkel / Vendor (Native Dialog + Proteksi Relasi 409) */}
+      <dialog
+        ref={vendorDeleteDialogRef}
+        aria-labelledby="vendor-delete-title"
+        onCancel={(e) => {
+          if (deletingVendor) {
+            e.preventDefault();
+            return;
+          }
+          setVendorToDelete(null);
+          setVendorDeleteError('');
+        }}
+        className="m-auto p-0 rounded-xl w-[calc(100%-2rem)] max-w-md shadow-2xl border border-gray-200 bg-white max-h-[90vh] overflow-y-auto backdrop:bg-black/50 backdrop:backdrop-blur-xs"
+      >
+        {vendorToDelete && (() => {
+          const linkedSpk = Number(vendorToDelete.spk_count || 0);
+          const linkedUsers = Number(vendorToDelete.user_count || 0);
+          const isLinked = linkedSpk > 0 || linkedUsers > 0;
+          return (
+            <div className="p-5 sm:p-6">
+              <div className="flex items-start justify-between gap-2 pb-3 border-b mb-4">
+                <div>
+                  <h1 id="vendor-delete-title" className={`text-lg font-bold ${isLinked ? 'text-amber-800' : 'text-red-700'}`}>
+                    {isLinked ? 'Bengkel Dilindungi (Aktif Terikat)' : 'Konfirmasi Hapus Bengkel / Vendor'}
+                  </h1>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    {isLinked
+                      ? 'Penghapusan dikunci demi menjaga keutuhan data SPK dan akun portal bengkel.'
+                      : 'Tindakan ini menghapus data bengkel secara permanen.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={deletingVendor}
+                  onClick={() => { setVendorToDelete(null); setVendorDeleteError(''); }}
+                  className="cursor-pointer p-1 text-gray-400 hover:text-gray-700 font-bold text-lg leading-none"
+                  aria-label="Tutup modal hapus bengkel"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 mb-4 text-xs space-y-1.5">
+                <p><span className="text-gray-500">Nama Bengkel:</span> <strong className="text-gray-900">{vendorToDelete.nama_bengkel}</strong></p>
+                <p className="whitespace-pre-line"><span className="text-gray-500">Alamat &amp; Kontak:</span> <strong className="text-gray-800">{vendorToDelete.alamat_kontak || '-'}</strong></p>
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${linkedSpk > 0 ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-white text-gray-500 border-gray-200'}`}>
+                    {linkedSpk} Riwayat SPK
+                  </span>
+                  <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${linkedUsers > 0 ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : 'bg-white text-gray-500 border-gray-200'}`}>
+                    {linkedUsers} Akun Vendor
+                  </span>
+                </div>
+              </div>
+
+              {isLinked ? (
+                <>
+                  <div role="alert" className="bg-amber-50 border-l-4 border-amber-500 text-amber-900 p-3 rounded text-xs mb-5 leading-relaxed">
+                    <strong>Tidak Dapat Dihapus:</strong> Bengkel ini masih digunakan oleh{' '}
+                    <strong>{linkedSpk} riwayat SPK</strong> dan <strong>{linkedUsers} akun Portal Bengkel</strong>.
+                    Jika hanya ingin memperbarui nama perusahaan, alamat, atau nomor kontak, silakan gunakan tombol <strong>Edit Bengkel</strong>.
+                  </div>
+                  <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-3 border-t">
+                    <button
+                      type="button"
+                      autoFocus
+                      onClick={() => { setVendorToDelete(null); setVendorDeleteError(''); }}
+                      className="cursor-pointer w-full sm:w-auto px-4 py-2 text-sm rounded-lg bg-gray-100 hover:bg-gray-200 font-medium text-gray-700"
+                    >
+                      Tutup
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = vendorToDelete;
+                        setVendorToDelete(null);
+                        setVendorDeleteError('');
+                        openModal('vendor', target);
+                      }}
+                      className={`${btnClass} w-full sm:w-auto py-2 px-4`}
+                    >
+                      Edit Bengkel Ini
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="bg-blue-50 border-l-4 border-blue-600 text-blue-900 p-3 rounded text-xs mb-4 leading-relaxed">
+                    <strong>Perlindungan Data:</strong> Server juga memverifikasi ulang bahwa bengkel tidak memiliki riwayat SPK maupun akun VENDOR aktif sebelum menghapus.
+                  </div>
+
+                  {vendorDeleteError && (
+                    <div role="alert" className="bg-red-50 border-l-4 border-red-500 text-red-700 p-3 rounded text-xs mb-4 leading-relaxed">
+                      {vendorDeleteError}
+                    </div>
+                  )}
+
+                  <div className="mb-5">
+                    <label htmlFor="delete-vendor-confirm" className="block text-xs font-semibold text-gray-700 mb-1">
+                      Ketik <code className="bg-red-50 text-red-700 px-1.5 py-0.5 rounded font-bold">HAPUS</code> untuk mengonfirmasi:
+                    </label>
+                    <input
+                      id="delete-vendor-confirm"
+                      type="text"
+                      autoComplete="off"
+                      value={vendorDeleteConfirmText}
+                      onChange={(e) => {
+                        setVendorDeleteConfirmText(e.target.value);
+                        if (vendorDeleteError) setVendorDeleteError('');
+                      }}
+                      placeholder="Ketik HAPUS"
+                      className="w-full p-2.5 border border-gray-300 rounded-lg text-sm uppercase focus:outline-none focus:ring-2 focus:ring-red-500"
+                    />
+                  </div>
+
+                  <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-3 border-t">
+                    <button
+                      type="button"
+                      autoFocus
+                      disabled={deletingVendor}
+                      onClick={() => { setVendorToDelete(null); setVendorDeleteError(''); }}
+                      className="cursor-pointer w-full sm:w-auto px-4 py-2 text-sm rounded-lg bg-gray-100 hover:bg-gray-200 font-medium text-gray-700"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deletingVendor || vendorDeleteConfirmText.trim().toUpperCase() !== 'HAPUS'}
+                      onClick={handleConfirmDeleteVendor}
+                      className="cursor-pointer disabled:cursor-not-allowed w-full sm:w-auto px-5 py-2 text-sm rounded-lg bg-red-600 hover:bg-red-700 text-white font-semibold disabled:opacity-50"
+                    >
+                      {deletingVendor ? 'Memproses...' : 'Hapus Bengkel'}
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          );
+        })()}
+      </dialog>
 
       {/* Modal Cetak Surat Rekomendasi & Kuasa SAMSAT */}
       <ModalCetakSuratSamsat

@@ -11,6 +11,15 @@ body {
   margin: 0;
 }
 
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
 @media print {
   body {
     background-color: white;
