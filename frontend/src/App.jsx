@@ -1,7 +1,7 @@
 import { BrowserRouter as Router, Routes, Route, Link, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { useState, useEffect, useCallback } from 'react';
 import { fetchLogo, fetchKop, resolveLogoUrl } from './settings';
-import { AuthProvider, useAuth, API } from './context/AuthContext';
+import { AuthProvider, useAuth } from './context/AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import MasterDashboard from './pages/MasterDashboard';
 import CreateSPK from './pages/CreateSPK';
@@ -73,25 +73,8 @@ const AppShell = () => {
     return () => controller.abort();
   }, [syncSettings]);
 
-  // Sinkronisasi realtime perubahan logo & judul aplikasi melalui SSE + fallback visibilitychange
+  // Sinkronisasi perubahan logo & judul aplikasi saat kembali ke tab (hindari membuka SSE permanen global agar slot koneksi browser tetap lega)
   useEffect(() => {
-    let es = null;
-    if (typeof EventSource !== 'undefined') {
-      try {
-        es = new EventSource(`${API}/settings/events`);
-        es.addEventListener('settings_update', (event) => {
-          try {
-            const payload = JSON.parse(event.data);
-            applySettingsUpdate(payload);
-          } catch {
-            // abaikan payload yang tidak valid
-          }
-        });
-      } catch {
-        // fallback ke visibilitychange
-      }
-    }
-
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
         syncSettings();
@@ -101,9 +84,8 @@ const AppShell = () => {
 
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      if (es) es.close();
     };
-  }, [applySettingsUpdate, syncSettings]);
+  }, [syncSettings]);
 
   useEffect(() => {
     const resolvedTitle = (appTitle || '').trim() || DEFAULT_APP_TITLE;

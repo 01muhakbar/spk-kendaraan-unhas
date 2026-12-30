@@ -195,11 +195,10 @@ const UserManagementPanel = () => {
     initialLoad();
   }, [loadData]);
 
-  // Sinkronisasi realtime saat sopir baru mendaftar di /register, ada perubahan akun, atau Master Bengkel berubah
+  // Sinkronisasi realtime saat sopir baru mendaftar di /register atau ada perubahan akun (1 SSE terfokus agar tidak menghabiskan slot koneksi browser)
   useEffect(() => {
     if (typeof EventSource === 'undefined') return undefined;
     let es = null;
-    let vendorEs = null;
     try {
       es = new EventSource(`${API}/admin/users/events`, { withCredentials: true });
       es.addEventListener('connected', () => setLiveConnected(true));
@@ -219,18 +218,8 @@ const UserManagementPanel = () => {
       // fallback: manual refresh / tab switch
     }
 
-    try {
-      vendorEs = new EventSource(`${API}/vendors/events`, { withCredentials: true });
-      vendorEs.addEventListener('vendor_update', () => {
-        loadData({ silent: true });
-      });
-    } catch {
-      // fallback ignore
-    }
-
     return () => {
       if (es) es.close();
-      if (vendorEs) vendorEs.close();
       setLiveConnected(false);
     };
   }, [loadData]);

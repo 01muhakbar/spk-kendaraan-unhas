@@ -295,14 +295,19 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
         payload.catatan_admin = catatanAdmin.trim();
       }
 
-      const { data } = await axios.patch(`${API}/spk/${spk.id}/transition`, payload);
+      const { data } = await axios.patch(`${API}/spk/${spk.id}/transition`, payload, { timeout: 25000 });
       onSuccess?.(data);
     } catch (err) {
       const resData = err?.response?.data || {};
       if (err?.response?.status === 409 && resData.duplicateSpk) {
         setDuplicateInfo(resData);
       }
-      setError(resData.error || resData.message || 'Transisi status gagal.');
+      const timeoutMsg = err?.code === 'ECONNABORTED'
+        ? 'Koneksi ke server melebihi batas waktu (timeout). Silakan periksa jaringan dan coba klik Simpan Status kembali.'
+        : !err?.response
+        ? 'Tidak dapat terhubung ke server. Periksa koneksi internet Anda lalu coba lagi.'
+        : null;
+      setError(resData.error || resData.message || timeoutMsg || 'Transisi status gagal.');
     } finally {
       setSubmitting(false);
     }

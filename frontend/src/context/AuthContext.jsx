@@ -5,6 +5,7 @@ const API_BASE = import.meta.env.VITE_API_BASE || (import.meta.env.PROD ? '' : '
 export const API = import.meta.env.VITE_API_URL || `${API_BASE}/api/v1`;
 
 axios.defaults.withCredentials = true;
+axios.defaults.timeout = 25000;
 
 const AuthContext = createContext(null);
 

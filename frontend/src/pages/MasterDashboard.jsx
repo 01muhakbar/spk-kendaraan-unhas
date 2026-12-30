@@ -376,6 +376,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
     }
   }, [isAdmin]);
 
+  // Muat badge Admin (akun pending & SPK terhapus) saat mount + saat tab browser kembali aktif
   useEffect(() => {
     if (!isAdmin) return undefined;
     const initAdminBadges = async () => {
@@ -383,146 +384,161 @@ const MasterDashboard = ({ onSettingsSaved }) => {
     };
     initAdminBadges();
 
-    if (typeof EventSource === 'undefined') return undefined;
-    let userEs = null;
-    let vehicleEs = null;
-    let signatoryEs = null;
-    let vendorEs = null;
-    let settingsEs = null;
-    try {
-      userEs = new EventSource(`${API}/admin/users/events`, { withCredentials: true });
-      userEs.addEventListener('user_update', () => {
-        loadPendingUsersCount();
-      });
-    } catch {
-      // fallback ignore
-    }
-
-    const silentRefreshVehicles = async () => {
-      try {
-        const res = await axios.get(`${API}/vehicles`);
-        const list = Array.isArray(res.data) ? res.data : [];
-        setVehicles(list);
-        setSelectedVehicleDetail((prev) => (prev ? (list.find((v) => v.id === prev.id) || prev) : null));
-      } catch {
-        // silent ignore
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        initAdminBadges();
       }
     };
-
-    try {
-      vehicleEs = new EventSource(`${API}/vehicles/events`, { withCredentials: true });
-      vehicleEs.addEventListener('connected', () => setVehicleLiveConnected(true));
-      vehicleEs.addEventListener('vehicle_update', (event) => {
-        try {
-          const payload = JSON.parse(event.data);
-          if (payload?.type === 'VEHICLE_DELETED' && payload?.vehicleId) {
-            setVehicles((prev) => prev.filter((v) => v.id !== payload.vehicleId));
-            setSelectedVehicleDetail((prev) => (prev?.id === payload.vehicleId ? null : prev));
-            return;
-          }
-          if (payload?.type === 'VEHICLE_UPDATED' && payload?.vehicle) {
-            setVehicles((prev) => prev.map((v) => (v.id === payload.vehicle.id ? payload.vehicle : v)));
-            setSelectedVehicleDetail((prev) => (prev?.id === payload.vehicle.id ? payload.vehicle : prev));
-            return;
-          }
-        } catch {
-          // fallback refresh
-        }
-        silentRefreshVehicles();
-      });
-      vehicleEs.onerror = () => setVehicleLiveConnected(false);
-    } catch {
-      // fallback ignore
-    }
-
-    const silentRefreshSignatories = async () => {
-      try {
-        const res = await axios.get(`${API}/signatories`);
-        setSignatories(Array.isArray(res.data) ? res.data : []);
-      } catch {
-        // silent ignore
-      }
-    };
-
-    try {
-      signatoryEs = new EventSource(`${API}/signatories/events`, { withCredentials: true });
-      signatoryEs.addEventListener('connected', () => setSignatoryLiveConnected(true));
-      signatoryEs.addEventListener('signatory_update', () => {
-        silentRefreshSignatories();
-      });
-      signatoryEs.onerror = () => setSignatoryLiveConnected(false);
-    } catch {
-      // fallback ignore
-    }
-
-    const silentRefreshVendors = async () => {
-      try {
-        const res = await axios.get(`${API}/vendors`);
-        setVendors(Array.isArray(res.data) ? res.data : []);
-      } catch {
-        // silent ignore
-      }
-    };
-
-    try {
-      vendorEs = new EventSource(`${API}/vendors/events`, { withCredentials: true });
-      vendorEs.addEventListener('connected', () => setVendorLiveConnected(true));
-      vendorEs.addEventListener('vendor_update', () => {
-        silentRefreshVendors();
-      });
-      vendorEs.onerror = () => setVendorLiveConnected(false);
-    } catch {
-      // fallback ignore
-    }
-
-    try {
-      settingsEs = new EventSource(`${API}/settings/events`);
-      settingsEs.addEventListener('connected', () => setSettingsLiveConnected(true));
-      settingsEs.addEventListener('settings_update', async (event) => {
-        try {
-          const payload = JSON.parse(event.data);
-          if (payload?.logo_url) {
-            setSavedLogoUrl(resolveLogoUrl(payload.logo_url));
-          }
-          if (payload?.kop && typeof payload.kop === 'object') {
-            setKopSettings((prev) => ({ ...prev, ...payload.kop }));
-          } else if (payload?.APP_TITLE) {
-            setKopSettings((prev) => ({ ...prev, APP_TITLE: payload.APP_TITLE }));
-          }
-          if (payload?.scope === 'LEMBAR') {
-            const latestLembar = await fetchLembar();
-            setLembarSettings(latestLembar);
-          }
-          if (payload?.scope === 'SPK_NUMBERING') {
-            if (payload.spkNumbering) {
-              setSpkNumbering(payload.spkNumbering);
-              setSpkNumberingLoaded(true);
-            }
-            if (payload.previews) {
-              setSpkNumberingPreviews(payload.previews);
-            }
-          }
-        } catch {
-          // ignore malformed payload
-        }
-      });
-      settingsEs.onerror = () => setSettingsLiveConnected(false);
-    } catch {
-      // fallback ignore
-    }
-
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
-      if (userEs) userEs.close();
-      if (vehicleEs) vehicleEs.close();
-      if (signatoryEs) signatoryEs.close();
-      if (vendorEs) vendorEs.close();
-      if (settingsEs) settingsEs.close();
-      setVehicleLiveConnected(false);
-      setSignatoryLiveConnected(false);
-      setVendorLiveConnected(false);
-      setSettingsLiveConnected(false);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [isAdmin, loadPendingUsersCount, loadTrashedSpks]);
+
+  // SSE Master Data (strictly scoped ke tab yang sedang aktif agar maksimal hanya 1 koneksi SSE terbuka pada satu waktu)
+  useEffect(() => {
+    if (!isAdmin || typeof EventSource === 'undefined') return undefined;
+
+    if (activeTab === 'vehicles') {
+      const silentRefreshVehicles = async () => {
+        try {
+          const res = await axios.get(`${API}/vehicles`);
+          const list = Array.isArray(res.data) ? res.data : [];
+          setVehicles(list);
+          setSelectedVehicleDetail((prev) => (prev ? (list.find((v) => v.id === prev.id) || prev) : null));
+        } catch {
+          // silent ignore
+        }
+      };
+      let vehicleEs = null;
+      try {
+        vehicleEs = new EventSource(`${API}/vehicles/events`, { withCredentials: true });
+        vehicleEs.addEventListener('connected', () => setVehicleLiveConnected(true));
+        vehicleEs.addEventListener('vehicle_update', (event) => {
+          try {
+            const payload = JSON.parse(event.data);
+            if (payload?.type === 'VEHICLE_DELETED' && payload?.vehicleId) {
+              setVehicles((prev) => prev.filter((v) => v.id !== payload.vehicleId));
+              setSelectedVehicleDetail((prev) => (prev?.id === payload.vehicleId ? null : prev));
+              return;
+            }
+            if (payload?.type === 'VEHICLE_UPDATED' && payload?.vehicle) {
+              setVehicles((prev) => prev.map((v) => (v.id === payload.vehicle.id ? payload.vehicle : v)));
+              setSelectedVehicleDetail((prev) => (prev?.id === payload.vehicle.id ? payload.vehicle : prev));
+              return;
+            }
+          } catch {
+            // fallback refresh
+          }
+          silentRefreshVehicles();
+        });
+        vehicleEs.onerror = () => setVehicleLiveConnected(false);
+      } catch {
+        // fallback ignore
+      }
+      return () => {
+        if (vehicleEs) vehicleEs.close();
+        setVehicleLiveConnected(false);
+      };
+    }
+
+    if (activeTab === 'signatories') {
+      const silentRefreshSignatories = async () => {
+        try {
+          const res = await axios.get(`${API}/signatories`);
+          setSignatories(Array.isArray(res.data) ? res.data : []);
+        } catch {
+          // silent ignore
+        }
+      };
+      let signatoryEs = null;
+      try {
+        signatoryEs = new EventSource(`${API}/signatories/events`, { withCredentials: true });
+        signatoryEs.addEventListener('connected', () => setSignatoryLiveConnected(true));
+        signatoryEs.addEventListener('signatory_update', () => {
+          silentRefreshSignatories();
+        });
+        signatoryEs.onerror = () => setSignatoryLiveConnected(false);
+      } catch {
+        // fallback ignore
+      }
+      return () => {
+        if (signatoryEs) signatoryEs.close();
+        setSignatoryLiveConnected(false);
+      };
+    }
+
+    if (activeTab === 'vendors') {
+      const silentRefreshVendors = async () => {
+        try {
+          const res = await axios.get(`${API}/vendors`);
+          setVendors(Array.isArray(res.data) ? res.data : []);
+        } catch {
+          // silent ignore
+        }
+      };
+      let vendorEs = null;
+      try {
+        vendorEs = new EventSource(`${API}/vendors/events`, { withCredentials: true });
+        vendorEs.addEventListener('connected', () => setVendorLiveConnected(true));
+        vendorEs.addEventListener('vendor_update', () => {
+          silentRefreshVendors();
+        });
+        vendorEs.onerror = () => setVendorLiveConnected(false);
+      } catch {
+        // fallback ignore
+      }
+      return () => {
+        if (vendorEs) vendorEs.close();
+        setVendorLiveConnected(false);
+      };
+    }
+
+    if (activeTab === 'settings' && settingsSubTab !== 'users') {
+      let settingsEs = null;
+      try {
+        settingsEs = new EventSource(`${API}/settings/events`);
+        settingsEs.addEventListener('connected', () => setSettingsLiveConnected(true));
+        settingsEs.addEventListener('settings_update', async (event) => {
+          try {
+            const payload = JSON.parse(event.data);
+            if (payload?.logo_url) {
+              setSavedLogoUrl(resolveLogoUrl(payload.logo_url));
+            }
+            if (payload?.kop && typeof payload.kop === 'object') {
+              setKopSettings((prev) => ({ ...prev, ...payload.kop }));
+            } else if (payload?.APP_TITLE) {
+              setKopSettings((prev) => ({ ...prev, APP_TITLE: payload.APP_TITLE }));
+            }
+            if (payload?.scope === 'LEMBAR') {
+              const latestLembar = await fetchLembar();
+              setLembarSettings(latestLembar);
+            }
+            if (payload?.scope === 'SPK_NUMBERING') {
+              if (payload.spkNumbering) {
+                setSpkNumbering(payload.spkNumbering);
+                setSpkNumberingLoaded(true);
+              }
+              if (payload.previews) {
+                setSpkNumberingPreviews(payload.previews);
+              }
+            }
+          } catch {
+            // ignore malformed payload
+          }
+        });
+        settingsEs.onerror = () => setSettingsLiveConnected(false);
+      } catch {
+        // fallback ignore
+      }
+      return () => {
+        if (settingsEs) settingsEs.close();
+        setSettingsLiveConnected(false);
+      };
+    }
+
+    return undefined;
+  }, [isAdmin, activeTab, settingsSubTab]);
 
   useEffect(() => {
     const dialog = vendorModalRef.current;
@@ -577,7 +593,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
   }, [activeTab]);
 
   useEffect(() => {
-    if (!user) return undefined;
+    if (!user || activeTab !== 'spk') return undefined;
 
     let noticeTimer = null;
     const showLiveNotice = (msg) => {
@@ -696,7 +712,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
       setLiveConnected(false);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [user, isAdmin, loadTrashedSpks]);
+  }, [user, isAdmin, activeTab, loadTrashedSpks]);
 
   useEffect(() => {
     if (!logoFile) {
