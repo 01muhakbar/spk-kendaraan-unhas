@@ -568,10 +568,18 @@ const MasterDashboard = ({ onSettingsSaved }) => {
         if (request !== loadRequest.current) return;
         setSpks(spkRes.data);
         if (vendorRes) setVendors(vendorRes.data);
-      } else if (tab === 'vehicles' || tab === 'legalitas') {
+      } else if (tab === 'vehicles') {
         const res = await axios.get(`${API}/vehicles`);
         if (request !== loadRequest.current) return;
         setVehicles(res.data);
+      } else if (tab === 'legalitas') {
+        const [vehRes, sigRes] = await Promise.all([
+          axios.get(`${API}/vehicles`),
+          axios.get(`${API}/signatories`)
+        ]);
+        if (request !== loadRequest.current) return;
+        setVehicles(vehRes.data);
+        setSignatories(sigRes.data);
       } else if (tab === 'signatories') {
         const res = await axios.get(`${API}/signatories`);
         if (request !== loadRequest.current) return;
@@ -2949,7 +2957,15 @@ const MasterDashboard = ({ onSettingsSaved }) => {
             })()}
             {/* TAB: LEGALITAS */}
             {activeTab === 'legalitas' && (
-              <ModulLegalitas vehicles={vehicles} setVehicles={setVehicles} signatories={signatories} />
+              <ModulLegalitas
+                vehicles={vehicles}
+                setVehicles={setVehicles}
+                signatories={signatories}
+                onEditVehicle={(v) => {
+                  setActiveTab('vehicles');
+                  openModal('vehicle', v);
+                }}
+              />
             )}
             {/* TAB: SETTINGS */}
             {activeTab === 'settings' && isAdmin && (

@@ -1,15 +1,163 @@
 const express = require('express');
 const router = express.Router();
-const { DataTypes } = require('sequelize');
-const { Vehicle, RiwayatLegalitas, Signatory, SystemSetting } = require('../../models');
+const { DataTypes, Op } = require('sequelize');
+const { z } = require('zod');
+const multer = require('multer');
+const { CloudinaryStorage } = require('multer-storage-cloudinary');
+const cloudinary = require('cloudinary').v2;
+const { Vehicle, RiwayatLegalitas, Signatory, SystemSetting, SPK } = require('../../models');
 const { generateSamsatLetterPDF } = require('../../services/samsatPdfGenerator');
 const { generateLegalitasExcel } = require('../../services/legalitasExcelGenerator');
 const sequelize = require('../../config/database');
 const moment = require('moment');
 const { authenticate, authorizeRoles } = require('../../middleware/auth');
 const { getClientIp, logAuditSafe } = require('../../services/auditLogger');
+const {
+  addLegalitasEventsClient,
+  removeLegalitasEventsClient,
+  broadcastLegalitasEvent
+} = require('../../services/legalitasEventsHub');
+const { broadcastVehicleEvent } = require('../../services/vehicleEventsHub');
 
 router.use(authenticate, authorizeRoles('ADMIN'));
+
+const VALID_JENIS_PENGURUSAN = [
+  'PAJAK_1_TAHUN',
+  'PLAT_5_TAHUN',
+  'PAJAK_1_TAHUN_DAN_PLAT_5_TAHUN'
+];
+
+const BUKTI_ALLOWED_MIME = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+const buktiStorage = new CloudinaryStorage({
+  cloudinary,
+  params: {
+    folder: 'spk_unhas/legalitas',
+    resource_type: 'auto',
+    allowed_formats: ['jpg', 'jpeg', 'png', 'webp', 'pdf']
+  }
+});
+
+const uploadBuktiMiddleware = multer({
+  storage: buktiStorage,
+  limits: { fileSize: 4 * 1024 * 1024, files: 1, fields: 2 },
+  fileFilter: (req, file, callback) => {
+    if (!BUKTI_ALLOWED_MIME.includes(file.mimetype)) {
+      const err = new Error('Format file bukti pembayaran harus JPG, PNG, WEBP, atau PDF.');
+      err.code = 'INVALID_BUKTI_FORMAT';
+      return callback(err);
+    }
+    callback(null, true);
+  }
+}).single('file');
+
+const toPlain = (record) => (record && typeof record.toJSON === 'function' ? record.toJSON() : (record ? { ...record } : null));
+const normalizePlate = (val) => String(val || '').trim().replace(/\s+/g, ' ').toUpperCase();
+const normalizePlateCompact = (val) => String(val || '').replace(/\s+/g, '').toUpperCase();
+
+const isSafeDocumentUrl = (val) => {
+  if (val === undefined || val === null || String(val).trim() === '') return true;
+  const trimmed = String(val).trim();
+  if (trimmed.startsWith('/')) return !trimmed.startsWith('//');
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+};
+
+const recomputeStatusLegalitas = (tglPajak, tglStnk, referenceDate = new Date()) => {
+  const today = moment(referenceDate).startOf('day');
+  const thirtyDaysFromNow = today.clone().add(30, 'days');
+
+  const dates = [tglPajak, tglStnk]
+    .filter(Boolean)
+    .map((d) => moment(String(d).slice(0, 10), 'YYYY-MM-DD', true))
+    .filter((m) => m.isValid());
+
+  if (dates.length === 0) return 'AKTIF';
+
+  dates.sort((a, b) => a.valueOf() - b.valueOf());
+  const earliest = dates[0];
+
+  if (earliest.isBefore(today, 'day')) return 'EXPIRED';
+  if (earliest.isSameOrBefore(thirtyDaysFromNow, 'day')) return 'WARNING';
+  return 'AKTIF';
+};
+
+const sumSpkRincianBiaya = (rincianBiaya) => {
+  let list = rincianBiaya;
+  if (typeof list === 'string') {
+    try {
+      list = JSON.parse(list);
+    } catch {
+      return 0;
+    }
+  }
+  if (!Array.isArray(list)) return 0;
+  return list.reduce((sum, item) => {
+    const amount = Number(item?.biaya ?? item?.nominal ?? 0);
+    if (!Number.isFinite(amount) || amount <= 0) return sum;
+    return sum + Math.round(amount);
+  }, 0);
+};
+
+const findDuplicateVehiclePlate = async (rawPlate, excludeVehicleId, transaction = null) => {
+  const targetCompact = normalizePlateCompact(rawPlate);
+  if (!targetCompact) return null;
+  if (typeof Vehicle.findAll !== 'function') return null;
+  try {
+    const opts = { attributes: ['id', 'nomor_polisi'] };
+    if (transaction) opts.transaction = transaction;
+    const rows = await Vehicle.findAll(opts);
+    if (!Array.isArray(rows)) return null;
+    return rows.find((row) => {
+      if (excludeVehicleId && String(row.id) === String(excludeVehicleId)) return false;
+      return normalizePlateCompact(row.nomor_polisi) === targetCompact;
+    }) || null;
+  } catch {
+    return null;
+  }
+};
+
+const optionalSafeUrlSchema = z.preprocess(
+  (val) => (val === undefined || val === null || String(val).trim() === '' ? null : String(val).trim()),
+  z
+    .string()
+    .max(500, 'URL bukti dokumen maksimal 500 karakter.')
+    .refine(isSafeDocumentUrl, 'Link bukti pembayaran harus menggunakan URL http:// atau https:// yang valid.')
+    .nullable()
+);
+
+const optionalShortString = (maxLen) => z.preprocess(
+  (val) => (val === undefined ? undefined : (val === null || String(val).trim() === '' ? null : String(val).trim())),
+  z.string().max(maxLen).nullable().optional()
+);
+
+const legalitasWriteBaseSchema = z.object({
+  jenisPengurusan: z.enum(VALID_JENIS_PENGURUSAN, {
+    message: 'Jenis pengurusan tidak valid. Pilih Pajak Tahunan, Ganti Plat 5 Tahun, atau keduanya.'
+  }),
+  tanggalPembayaran: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Tanggal pembayaran harus berformat YYYY-MM-DD.'),
+  biayaPengurusan: z.preprocess(
+    (val) => (val === '' || val === null || val === undefined ? 0 : Number(val)),
+    z.number({ message: 'Biaya pengurusan harus berupa angka.' })
+      .finite('Biaya pengurusan tidak valid.')
+      .min(0, 'Biaya pengurusan tidak boleh bernilai negatif.')
+  ),
+  dokumenBuktiUrl: optionalSafeUrlSchema.optional(),
+  nomorPolisiBaru: optionalShortString(30),
+  nomorDokumenBiaya: optionalShortString(100),
+  digunakanPada: optionalShortString(150),
+  rincianBiaya: z.any().optional()
+});
+
+const createLegalitasSchema = legalitasWriteBaseSchema.extend({
+  vehicleId: z.string().trim().min(1, 'Kendaraan wajib dipilih.')
+});
 
 let legalitasColumnsReady = false;
 async function ensureLegalitasDetailColumns() {
@@ -84,43 +232,229 @@ async function fetchKopSettingsAndLogo() {
   return { kopSettings, logoUrl };
 }
 
+// GET /api/v1/legalitas/events — SSE realtime Legalitas (khusus ADMIN)
+router.get('/events', (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  if (typeof res.flushHeaders === 'function') {
+    res.flushHeaders();
+  }
+
+  const clientId = addLegalitasEventsClient(res, req.user);
+  res.write(`event: connected\ndata: ${JSON.stringify({ clientId, timestamp: new Date().toISOString() })}\n\n`);
+
+  req.on('close', () => {
+    removeLegalitasEventsClient(clientId);
+  });
+});
+
+// POST /api/v1/legalitas/upload-bukti — Unggah foto/scan bukti pembayaran (JPG/PNG/WEBP/PDF, maks 4 MB)
+router.post('/upload-bukti', (req, res) => {
+  uploadBuktiMiddleware(req, res, async (err) => {
+    if (err) {
+      if (err.code === 'LIMIT_FILE_SIZE') {
+        return res.status(413).json({ error: 'Ukuran file bukti maksimal 4 MB.' });
+      }
+      if (err.code === 'INVALID_BUKTI_FORMAT') {
+        return res.status(400).json({ error: err.message });
+      }
+      return res.status(400).json({ error: err.message || 'Gagal mengunggah bukti pembayaran.' });
+    }
+
+    if (!req.file) {
+      return res.status(400).json({ error: 'File bukti pembayaran wajib diunggah.' });
+    }
+
+    const fileUrl = req.file.path || req.file.secure_url || req.file.url || null;
+    if (!fileUrl) {
+      return res.status(500).json({ error: 'Gagal mendapatkan URL file bukti dari penyimpanan.' });
+    }
+
+    await logAuditSafe({
+      userId: req.user?.id,
+      aksi: 'UPLOAD_BUKTI_LEGALITAS',
+      entitas: 'LEGALITAS',
+      entitasId: null,
+      detailPerubahan: {
+        filename: req.file.originalname || null,
+        mimetype: req.file.mimetype || null,
+        size: req.file.size || null,
+        url: fileUrl
+      },
+      ipAddress: getClientIp(req)
+    });
+
+    return res.status(201).json({
+      url: fileUrl,
+      filename: req.file.originalname || null,
+      mimetype: req.file.mimetype || null,
+      size: req.file.size || null
+    });
+  });
+});
+
+// GET /api/v1/legalitas/tco — Rekap Total Cost of Ownership (Biaya SPK aktual + Biaya Legalitas)
+router.get('/tco', async (req, res) => {
+  try {
+    await ensureLegalitasDetailColumns();
+    const rawYear = String(req.query.year || new Date().getFullYear()).trim().toUpperCase();
+    if (rawYear !== 'ALL' && !/^\d{4}$/.test(rawYear)) {
+      return res.status(400).json({ error: 'Parameter year harus berupa tahun 4 digit atau ALL.' });
+    }
+
+    const [vehicles, riwayatList, spkList] = await Promise.all([
+      Vehicle.findAll(),
+      RiwayatLegalitas.findAll(),
+      typeof SPK?.findAll === 'function'
+        ? SPK.findAll({
+            attributes: ['id', 'vehicleId', 'status', 'tanggalLaporan', 'tanggalPersetujuan', 'tanggalMasukBengkel', 'rincian_biaya'],
+            where: { status: { [Op.in]: ['SELESAI', 'ARSIP'] } }
+          }).catch(() => [])
+        : Promise.resolve([])
+    ]);
+
+    const yearsSet = new Set([String(new Date().getFullYear())]);
+    const legalitasMap = new Map();
+    const spkMap = new Map();
+
+    for (const r of (Array.isArray(riwayatList) ? riwayatList : [])) {
+      const y = String(r.tanggal_pembayaran || '').slice(0, 4);
+      if (/^\d{4}$/.test(y)) yearsSet.add(y);
+      if (rawYear !== 'ALL' && y !== rawYear) continue;
+      const vid = String(r.vehicleId || '');
+      if (!vid) continue;
+      const prev = legalitasMap.get(vid) || { total: 0, count: 0 };
+      prev.total += Math.max(0, Math.round(Number(r.biaya_pengurusan) || 0));
+      prev.count += 1;
+      legalitasMap.set(vid, prev);
+    }
+
+    for (const s of (Array.isArray(spkList) ? spkList : [])) {
+      if (!['SELESAI', 'ARSIP'].includes(s.status)) continue;
+      const dateRef = String(s.tanggalPersetujuan || s.tanggalMasukBengkel || s.tanggalLaporan || '');
+      const y = dateRef.slice(0, 4);
+      if (/^\d{4}$/.test(y)) yearsSet.add(y);
+      if (rawYear !== 'ALL' && y !== rawYear) continue;
+      const vid = String(s.vehicleId || '');
+      if (!vid) continue;
+      const cost = sumSpkRincianBiaya(s.rincian_biaya);
+      const prev = spkMap.get(vid) || { total: 0, count: 0, withCostCount: 0 };
+      prev.total += cost;
+      prev.count += 1;
+      if (cost > 0) prev.withCostCount += 1;
+      spkMap.set(vid, prev);
+    }
+
+    const rows = [];
+    let summaryTotalSpk = 0;
+    let summaryTotalLegalitas = 0;
+
+    for (const v of (Array.isArray(vehicles) ? vehicles : [])) {
+      const plainV = toPlain(v);
+      const vid = String(plainV.id);
+      const legInfo = legalitasMap.get(vid) || { total: 0, count: 0 };
+      const spkInfo = spkMap.get(vid) || { total: 0, count: 0, withCostCount: 0 };
+      const grandTotal = spkInfo.total + legInfo.total;
+      if (grandTotal <= 0 && spkInfo.count === 0 && legInfo.count === 0) continue;
+
+      summaryTotalSpk += spkInfo.total;
+      summaryTotalLegalitas += legInfo.total;
+      rows.push({
+        vehicle: {
+          id: plainV.id,
+          nomor_polisi: plainV.nomor_polisi,
+          merek_type: plainV.merek_type,
+          jenis_kendaraan: plainV.jenis_kendaraan,
+          nama_sopir: plainV.nama_sopir
+        },
+        totalSpk: spkInfo.total,
+        spkCount: spkInfo.count,
+        spkWithCostCount: spkInfo.withCostCount,
+        totalLegalitas: legInfo.total,
+        legalitasCount: legInfo.count,
+        grandTotal
+      });
+    }
+
+    rows.sort((a, b) => {
+      if (b.grandTotal !== a.grandTotal) return b.grandTotal - a.grandTotal;
+      return String(a.vehicle.nomor_polisi || '').localeCompare(String(b.vehicle.nomor_polisi || ''), 'id', { numeric: true });
+    });
+
+    return res.json({
+      year: rawYear,
+      availableYears: [...yearsSet].sort((a, b) => b.localeCompare(a)),
+      summary: {
+        totalSpk: summaryTotalSpk,
+        totalLegalitas: summaryTotalLegalitas,
+        grandTotal: summaryTotalSpk + summaryTotalLegalitas,
+        vehicleCount: rows.length
+      },
+      items: rows
+    });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
 // POST /api/v1/legalitas - Proses transaksi pembayaran pajak
 router.post('/', async (req, res) => {
   await ensureLegalitasDetailColumns();
+
+  const parsed = createLegalitasSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    const firstError = parsed.error.issues[0]?.message || 'Lengkapi data yang diwajibkan.';
+    return res.status(400).json({ error: firstError, details: parsed.error.issues });
+  }
+
+  const {
+    vehicleId,
+    jenisPengurusan,
+    tanggalPembayaran,
+    biayaPengurusan,
+    dokumenBuktiUrl,
+    nomorPolisiBaru,
+    rincianBiaya,
+    nomorDokumenBiaya,
+    digunakanPada
+  } = parsed.data;
+
+  const normalizedRincian = normalizeRincianBiaya(rincianBiaya);
+  const effectiveBiaya = normalizedRincian
+    ? normalizedRincian.reduce((sum, item) => sum + item.nominal, 0)
+    : Math.round(biayaPengurusan);
+
+  if (['PLAT_5_TAHUN', 'PAJAK_1_TAHUN_DAN_PLAT_5_TAHUN'].includes(jenisPengurusan)) {
+    if (!nomorPolisiBaru || nomorPolisiBaru.trim() === '') {
+      return res.status(400).json({ error: 'Nomor Polisi baru wajib diisi untuk pergantian plat.' });
+    }
+  }
+
   const t = await sequelize.transaction();
 
   try {
-    const {
-      vehicleId,
-      jenisPengurusan,
-      tanggalPembayaran,
-      biayaPengurusan,
-      dokumenBuktiUrl,
-      nomorPolisiBaru,
-      rincianBiaya,
-      nomorDokumenBiaya,
-      digunakanPada
-    } = req.body;
-
-    const normalizedRincian = normalizeRincianBiaya(rincianBiaya);
-    const effectiveBiaya = normalizedRincian
-      ? normalizedRincian.reduce((sum, item) => sum + item.nominal, 0)
-      : biayaPengurusan;
-
-    if (!vehicleId || !jenisPengurusan || !tanggalPembayaran || effectiveBiaya == null || Number.isNaN(Number(effectiveBiaya))) {
-      throw new Error("Lengkapi data yang diwajibkan");
-    }
-
-    if (['PLAT_5_TAHUN', 'PAJAK_1_TAHUN_DAN_PLAT_5_TAHUN'].includes(jenisPengurusan)) {
-      if (!nomorPolisiBaru || nomorPolisiBaru.trim() === '') {
-        throw new Error("Nomor Polisi baru wajib diisi untuk pergantian plat");
-      }
-    }
-
     // 1. Ambil data kendaraan saat ini
     const vehicle = await Vehicle.findByPk(vehicleId, { transaction: t });
     if (!vehicle) {
-      throw new Error("Kendaraan tidak ditemukan");
+      await t.rollback();
+      return res.status(404).json({ error: 'Kendaraan tidak ditemukan.' });
+    }
+
+    let nextPlate = vehicle.nomor_polisi;
+    if (['PLAT_5_TAHUN', 'PAJAK_1_TAHUN_DAN_PLAT_5_TAHUN'].includes(jenisPengurusan) && nomorPolisiBaru) {
+      const normalizedNewPlate = normalizePlate(nomorPolisiBaru);
+      if (normalizePlateCompact(normalizedNewPlate) !== normalizePlateCompact(vehicle.nomor_polisi)) {
+        const dup = await findDuplicateVehiclePlate(normalizedNewPlate, vehicle.id, t);
+        if (dup) {
+          await t.rollback();
+          return res.status(409).json({
+            error: `Nomor Polisi "${normalizedNewPlate}" sudah terdaftar pada kendaraan lain di Master Kendaraan.`
+          });
+        }
+      }
+      nextPlate = normalizedNewPlate;
     }
 
     // 2. Catat histori pembayaran ke tabel Riwayat_Legalitas
@@ -131,38 +465,42 @@ router.post('/', async (req, res) => {
       biaya_pengurusan: effectiveBiaya,
       bukti_dokumen_url: dokumenBuktiUrl || null,
       rincian_biaya: normalizedRincian,
-      nomor_dokumen_biaya: nomorDokumenBiaya ? String(nomorDokumenBiaya).trim() : null,
-      digunakan_pada: digunakanPada ? String(digunakanPada).trim() : null
+      nomor_dokumen_biaya: nomorDokumenBiaya || null,
+      digunakan_pada: digunakanPada || null
     }, { transaction: t });
 
-    // 3. Kalkulasi perpanjangan tanggal jatuh tempo
-    let perpanjanganPajak = moment(vehicle.tgl_jatuh_tempo_pajak || new Date());
-    let perpanjanganStnk = moment(vehicle.tgl_jatuh_tempo_stnk || new Date());
+    // 3. Kalkulasi perpanjangan tanggal jatuh tempo secara presisi (tanpa mengotori kolom yang tidak diurus)
+    const updateData = {};
+    let nextPajak = vehicle.tgl_jatuh_tempo_pajak || null;
+    let nextStnk = vehicle.tgl_jatuh_tempo_stnk || null;
 
-    if (jenisPengurusan === 'PAJAK_1_TAHUN') {
-      perpanjanganPajak.add(1, 'years');
-    } else if (jenisPengurusan === 'PLAT_5_TAHUN') {
-      perpanjanganStnk.add(5, 'years');
-    } else if (jenisPengurusan === 'PAJAK_1_TAHUN_DAN_PLAT_5_TAHUN') {
-      perpanjanganPajak.add(1, 'years');
-      perpanjanganStnk.add(5, 'years');
+    if (jenisPengurusan === 'PAJAK_1_TAHUN' || jenisPengurusan === 'PAJAK_1_TAHUN_DAN_PLAT_5_TAHUN') {
+      const basePajak = moment(vehicle.tgl_jatuh_tempo_pajak || tanggalPembayaran, 'YYYY-MM-DD', true);
+      nextPajak = (basePajak.isValid() ? basePajak : moment(tanggalPembayaran)).add(1, 'years').format('YYYY-MM-DD');
+      updateData.tgl_jatuh_tempo_pajak = nextPajak;
     }
 
-    // 4. Update tabel Master Kendaraan (Reset status menjadi AKTIF dan update nomor polisi jika ada)
-    const updateData = {
-      tgl_jatuh_tempo_pajak: perpanjanganPajak.format('YYYY-MM-DD'),
-      tgl_jatuh_tempo_stnk: perpanjanganStnk.format('YYYY-MM-DD'),
-      status_legalitas: 'AKTIF'
-    };
-
-    if (['PLAT_5_TAHUN', 'PAJAK_1_TAHUN_DAN_PLAT_5_TAHUN'].includes(jenisPengurusan) && nomorPolisiBaru) {
-      updateData.nomor_polisi = nomorPolisiBaru.toUpperCase();
+    if (jenisPengurusan === 'PLAT_5_TAHUN' || jenisPengurusan === 'PAJAK_1_TAHUN_DAN_PLAT_5_TAHUN') {
+      const baseStnk = moment(vehicle.tgl_jatuh_tempo_stnk || tanggalPembayaran, 'YYYY-MM-DD', true);
+      nextStnk = (baseStnk.isValid() ? baseStnk : moment(tanggalPembayaran)).add(5, 'years').format('YYYY-MM-DD');
+      updateData.tgl_jatuh_tempo_stnk = nextStnk;
+      updateData.nomor_polisi = nextPlate;
     }
 
+    // Hitung ulang status legalitas dari kedua jatuh tempo (tidak memaksa AKTIF jika komponen lain masih EXPIRED)
+    const computedStatus = recomputeStatusLegalitas(nextPajak, nextStnk);
+    updateData.status_legalitas = computedStatus;
+
+    // 4. Update tabel Master Kendaraan
     await vehicle.update(updateData, { transaction: t });
 
     // 5. Commit transaksi jika semua langkah berhasil
     await t.commit();
+
+    const updatedVehiclePlain = {
+      ...toPlain(vehicle),
+      ...updateData
+    };
 
     await logAuditSafe({
       userId: req.user?.id,
@@ -171,24 +509,42 @@ router.post('/', async (req, res) => {
       entitasId: riwayatBaru.id,
       detailPerubahan: {
         vehicleId,
-        nomor_polisi: updateData.nomor_polisi || vehicle.nomor_polisi,
+        nomor_polisi: updatedVehiclePlain.nomor_polisi,
         jenis_pengurusan: jenisPengurusan,
         biaya_pengurusan: effectiveBiaya,
-        tanggal_pembayaran: tanggalPembayaran
+        tanggal_pembayaran: tanggalPembayaran,
+        status_legalitas_sesudah: computedStatus,
+        tgl_jatuh_tempo_pajak: nextPajak,
+        tgl_jatuh_tempo_stnk: nextStnk
       },
       ipAddress: getClientIp(req)
     });
 
-    res.status(201).json({
-      message: "Pembayaran pajak berhasil dicatat. Status legalitas kendaraan telah kembali AKTIF.",
-      data: riwayatBaru
+    broadcastLegalitasEvent({
+      type: 'LEGALITAS_CREATED',
+      record: { ...toPlain(riwayatBaru), vehicle: updatedVehiclePlain },
+      vehicle: updatedVehiclePlain,
+      actorName: req.user?.nama_lengkap || null
+    });
+    broadcastVehicleEvent({
+      type: 'VEHICLE_UPDATED',
+      vehicle: updatedVehiclePlain,
+      actorName: req.user?.nama_lengkap || null
     });
 
+    const statusNote = computedStatus === 'AKTIF'
+      ? 'Status legalitas kendaraan kini AKTIF.'
+      : `Status legalitas kendaraan saat ini ${computedStatus} karena masih ada jatuh tempo komponen lain yang perlu ditindaklanjuti.`;
+
+    res.status(201).json({
+      message: `Pembayaran pajak/legalitas berhasil dicatat. ${statusNote}`,
+      data: riwayatBaru,
+      vehicle: updatedVehiclePlain
+    });
   } catch (error) {
-    // 6. Rollback (batalkan) jika terjadi kegagalan di tengah jalan
     await t.rollback();
-    console.error("Gagal mencatat legalitas:", error);
-    res.status(500).json({ error: error.message || "Terjadi kesalahan server" });
+    console.error('Gagal mencatat legalitas:', error);
+    res.status(500).json({ error: error.message || 'Terjadi kesalahan server' });
   }
 });
 
@@ -198,7 +554,7 @@ router.get('/riwayat', async (req, res) => {
     await ensureLegalitasDetailColumns();
     const riwayat = await RiwayatLegalitas.findAll({
       include: [{ model: Vehicle, as: 'vehicle' }],
-      order: [['tanggal_pembayaran', 'DESC']]
+      order: [['tanggal_pembayaran', 'DESC'], ['createdAt', 'DESC']]
     });
     res.json(riwayat);
   } catch (error) {
@@ -211,7 +567,13 @@ router.put('/:id', async (req, res) => {
   try {
     await ensureLegalitasDetailColumns();
     const record = await RiwayatLegalitas.findByPk(req.params.id);
-    if (!record) return res.status(404).json({ error: "Data tidak ditemukan" });
+    if (!record) return res.status(404).json({ error: 'Data riwayat legalitas tidak ditemukan.' });
+
+    const parsed = legalitasWriteBaseSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      const firstError = parsed.error.issues[0]?.message || 'Data riwayat pembayaran tidak valid.';
+      return res.status(400).json({ error: firstError, details: parsed.error.issues });
+    }
 
     const {
       jenisPengurusan,
@@ -222,70 +584,140 @@ router.put('/:id', async (req, res) => {
       rincianBiaya,
       nomorDokumenBiaya,
       digunakanPada
-    } = req.body;
+    } = parsed.data;
 
     const normalizedRincian = rincianBiaya !== undefined ? normalizeRincianBiaya(rincianBiaya) : undefined;
     const effectiveBiaya = normalizedRincian
       ? normalizedRincian.reduce((sum, item) => sum + item.nominal, 0)
-      : biayaPengurusan;
+      : Math.round(biayaPengurusan);
+
+    let updatedVehiclePlain = null;
+    if (['PLAT_5_TAHUN', 'PAJAK_1_TAHUN_DAN_PLAT_5_TAHUN'].includes(jenisPengurusan) && nomorPolisiBaru) {
+      const vehicle = await Vehicle.findByPk(record.vehicleId);
+      if (vehicle) {
+        const normalizedNewPlate = normalizePlate(nomorPolisiBaru);
+        if (normalizePlateCompact(normalizedNewPlate) !== normalizePlateCompact(vehicle.nomor_polisi)) {
+          const dup = await findDuplicateVehiclePlate(normalizedNewPlate, vehicle.id);
+          if (dup) {
+            return res.status(409).json({
+              error: `Nomor Polisi "${normalizedNewPlate}" sudah digunakan oleh kendaraan lain di Master Kendaraan.`
+            });
+          }
+          await vehicle.update({ nomor_polisi: normalizedNewPlate });
+          updatedVehiclePlain = { ...toPlain(vehicle), nomor_polisi: normalizedNewPlate };
+        }
+      }
+    }
+
+    const beforeSnapshot = {
+      jenis_pengurusan: record.jenis_pengurusan,
+      tanggal_pembayaran: record.tanggal_pembayaran,
+      biaya_pengurusan: record.biaya_pengurusan,
+      bukti_dokumen_url: record.bukti_dokumen_url || null
+    };
 
     const updatePayload = {
       jenis_pengurusan: jenisPengurusan,
       tanggal_pembayaran: tanggalPembayaran,
       biaya_pengurusan: effectiveBiaya,
-      bukti_dokumen_url: dokumenBuktiUrl || null
+      bukti_dokumen_url: dokumenBuktiUrl !== undefined ? dokumenBuktiUrl : record.bukti_dokumen_url
     };
 
     if (rincianBiaya !== undefined) {
       updatePayload.rincian_biaya = normalizedRincian;
     }
     if (nomorDokumenBiaya !== undefined) {
-      updatePayload.nomor_dokumen_biaya = nomorDokumenBiaya ? String(nomorDokumenBiaya).trim() : null;
+      updatePayload.nomor_dokumen_biaya = nomorDokumenBiaya;
     }
     if (digunakanPada !== undefined) {
-      updatePayload.digunakan_pada = digunakanPada ? String(digunakanPada).trim() : null;
+      updatePayload.digunakan_pada = digunakanPada;
     }
 
     await record.update(updatePayload);
-
-    // Update vehicle's nomor polisi if applicable
-    if (['PLAT_5_TAHUN', 'PAJAK_1_TAHUN_DAN_PLAT_5_TAHUN'].includes(jenisPengurusan) && nomorPolisiBaru) {
-      const vehicle = await Vehicle.findByPk(record.vehicleId);
-      if (vehicle) {
-        await vehicle.update({ nomor_polisi: nomorPolisiBaru.toUpperCase() });
-      }
-    }
 
     await logAuditSafe({
       userId: req.user?.id,
       aksi: 'UPDATE_LEGALITAS',
       entitas: 'LEGALITAS',
       entitasId: record.id,
-      detailPerubahan: { jenis_pengurusan: jenisPengurusan, biaya_pengurusan: biayaPengurusan, tanggal_pembayaran: tanggalPembayaran },
+      detailPerubahan: {
+        jenis_pengurusan: jenisPengurusan,
+        biaya_pengurusan: effectiveBiaya,
+        tanggal_pembayaran: tanggalPembayaran,
+        sebelum: beforeSnapshot,
+        sesudah: {
+          jenis_pengurusan: jenisPengurusan,
+          tanggal_pembayaran: tanggalPembayaran,
+          biaya_pengurusan: effectiveBiaya,
+          bukti_dokumen_url: updatePayload.bukti_dokumen_url || null
+        }
+      },
       ipAddress: getClientIp(req)
     });
 
-    res.json({ message: "Riwayat pembayaran berhasil diperbarui", data: record });
+    broadcastLegalitasEvent({
+      type: 'LEGALITAS_UPDATED',
+      record: toPlain(record),
+      vehicle: updatedVehiclePlain,
+      actorName: req.user?.nama_lengkap || null
+    });
+    if (updatedVehiclePlain) {
+      broadcastVehicleEvent({
+        type: 'VEHICLE_UPDATED',
+        vehicle: updatedVehiclePlain,
+        actorName: req.user?.nama_lengkap || null
+      });
+    }
+
+    res.json({
+      message: 'Riwayat pembayaran berhasil diperbarui.',
+      data: record,
+      ...(updatedVehiclePlain ? { vehicle: updatedVehiclePlain } : {})
+    });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
 });
 
-// DELETE /api/v1/legalitas/:id - Hapus riwayat pembayaran
+// DELETE /api/v1/legalitas/:id - Hapus riwayat pembayaran (dengan audit snapshot keuangan lengkap)
 router.delete('/:id', async (req, res) => {
   try {
-    const record = await RiwayatLegalitas.findByPk(req.params.id);
-    if (!record) return res.status(404).json({ error: "Data tidak ditemukan" });
+    const record = await RiwayatLegalitas.findByPk(req.params.id, {
+      include: [{ model: Vehicle, as: 'vehicle' }]
+    });
+    if (!record) return res.status(404).json({ error: 'Data riwayat legalitas tidak ditemukan.' });
+
+    const deletedSnapshot = {
+      id: record.id,
+      vehicleId: record.vehicleId,
+      nomor_polisi: record.vehicle?.nomor_polisi || null,
+      jenis_pengurusan: record.jenis_pengurusan,
+      tanggal_pembayaran: record.tanggal_pembayaran,
+      biaya_pengurusan: record.biaya_pengurusan,
+      rincian_biaya: record.rincian_biaya || null,
+      nomor_dokumen_biaya: record.nomor_dokumen_biaya || null,
+      digunakan_pada: record.digunakan_pada || null,
+      bukti_dokumen_url: record.bukti_dokumen_url || null
+    };
+
     await record.destroy();
+
     await logAuditSafe({
       userId: req.user?.id,
       aksi: 'DELETE_LEGALITAS',
       entitas: 'LEGALITAS',
-      entitasId: req.params.id,
-      detailPerubahan: { vehicleId: record.vehicleId, jenis_pengurusan: record.jenis_pengurusan },
+      entitasId: deletedSnapshot.id,
+      detailPerubahan: deletedSnapshot,
       ipAddress: getClientIp(req)
     });
-    res.json({ message: "Riwayat pembayaran berhasil dihapus" });
+
+    broadcastLegalitasEvent({
+      type: 'LEGALITAS_DELETED',
+      recordId: deletedSnapshot.id,
+      actorName: req.user?.nama_lengkap || null
+    });
+
+    res.json({ message: 'Riwayat pembayaran berhasil dihapus.' });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -297,10 +729,9 @@ router.post('/cetak-surat', async (req, res) => {
     const { vehicleId, nomorSurat, perihalSurat, pemberiKuasaId, penerimaKuasaId, jumlahRoda } = req.body;
 
     if (!vehicleId || !pemberiKuasaId || !penerimaKuasaId) {
-      return res.status(400).json({ error: "Parameter tidak lengkap: vehicleId, pemberiKuasaId, dan penerimaKuasaId wajib diisi." });
+      return res.status(400).json({ error: 'Parameter tidak lengkap: vehicleId, pemberiKuasaId, dan penerimaKuasaId wajib diisi.' });
     }
 
-    // Pembaruan Kueri Sequelize dengan atribut spesifikasi STNK eksplisit
     const vehicleData = await Vehicle.findOne({
       where: { id: vehicleId },
       attributes: [
@@ -318,20 +749,19 @@ router.post('/cetak-surat', async (req, res) => {
     });
 
     if (!vehicleData) {
-      return res.status(404).json({ error: "Data kendaraan tidak ditemukan." });
+      return res.status(404).json({ error: 'Data kendaraan tidak ditemukan.' });
     }
 
     const pemberiKuasa = await Signatory.findByPk(pemberiKuasaId);
     if (!pemberiKuasa) {
-      return res.status(404).json({ error: "Data pejabat pemberi kuasa tidak ditemukan." });
+      return res.status(404).json({ error: 'Data pejabat pemberi kuasa tidak ditemukan.' });
     }
 
     const penerimaKuasa = await Signatory.findByPk(penerimaKuasaId);
     if (!penerimaKuasa) {
-      return res.status(404).json({ error: "Data staf penerima kuasa tidak ditemukan." });
+      return res.status(404).json({ error: 'Data staf penerima kuasa tidak ditemukan.' });
     }
 
-    // Penanganan Nilai Null (Fallback Data)
     const sanitizedVehicle = {
       id: vehicleData.id,
       nomor_polisi: vehicleData.nomor_polisi ? vehicleData.nomor_polisi.trim() : '-',
@@ -367,7 +797,6 @@ router.post('/cetak-surat', async (req, res) => {
       alamat: 'Jl. P. Kemerdekaan Km. 10 Makassar'
     };
 
-    // Ambil Pengaturan Kop & Logo identik dengan Pratinjau Dokumen SPK
     const { kopSettings, logoUrl } = await fetchKopSettingsAndLogo();
 
     const pdfBuffer = await generateSamsatLetterPDF({
@@ -397,8 +826,8 @@ router.post('/cetak-surat', async (req, res) => {
     res.setHeader('Content-Length', pdfBuffer.length);
     return res.status(200).send(pdfBuffer);
   } catch (error) {
-    console.error("Gagal membuat PDF Surat SAMSAT:", error);
-    res.status(500).json({ error: "Gagal membuat PDF: " + error.message });
+    console.error('Gagal membuat PDF Surat SAMSAT:', error);
+    res.status(500).json({ error: 'Gagal membuat PDF: ' + error.message });
   }
 });
 
@@ -439,6 +868,11 @@ async function handleExportExcel(req, res) {
       }
       if (Object.keys(updatePayload).length > 0 && typeof record.update === 'function') {
         await record.update(updatePayload);
+        broadcastLegalitasEvent({
+          type: 'LEGALITAS_UPDATED',
+          record: toPlain(record),
+          actorName: req.user?.nama_lengkap || null
+        });
       }
     }
 

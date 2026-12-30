@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
 import { API } from '../context/AuthContext';
 import { terbilangRupiah } from '../utils/terbilangRupiah';
@@ -35,11 +35,14 @@ function buildInitialRincian(riwayat) {
 }
 
 const ModalExportExcelForm = ({ onClose, riwayat, signatories = [], onSaved }) => {
+  const [signatoriesList, setSignatoriesList] = useState(signatories);
+  const [loadingSignatories, setLoadingSignatories] = useState(false);
+
   const defaultMengetahui =
-    signatories.find((s) => s.kategori_peran === 'KASUBDIT') || signatories[0] || null;
+    signatoriesList.find((s) => s.kategori_peran === 'KASUBDIT') || signatoriesList[0] || null;
   const defaultKeuangan =
-    signatories.find((s) => s.kategori_peran === 'TEKNISI') ||
-    signatories.find((s) => !defaultMengetahui || s.id !== defaultMengetahui.id) ||
+    signatoriesList.find((s) => s.kategori_peran === 'TEKNISI') ||
+    signatoriesList.find((s) => !defaultMengetahui || s.id !== defaultMengetahui.id) ||
     null;
 
   const [nomorDokumen, setNomorDokumen] = useState(riwayat.nomor_dokumen_biaya || '');
@@ -58,6 +61,38 @@ const ModalExportExcelForm = ({ onClose, riwayat, signatories = [], onSaved }) =
   const [pejabatKeuanganId, setPejabatKeuanganId] = useState(
     defaultKeuangan ? String(defaultKeuangan.id) : ''
   );
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadSignatories = async () => {
+      if (Array.isArray(signatories) && signatories.length > 0) {
+        setSignatoriesList(signatories);
+        return;
+      }
+      setLoadingSignatories(true);
+      try {
+        const res = await axios.get(`${API}/signatories`);
+        if (cancelled) return;
+        const list = Array.isArray(res.data) ? res.data : [];
+        setSignatoriesList(list);
+        const defMengetahui = list.find((s) => s.kategori_peran === 'KASUBDIT') || list[0] || null;
+        const defKeuangan =
+          list.find((s) => s.kategori_peran === 'TEKNISI') ||
+          list.find((s) => !defMengetahui || s.id !== defMengetahui.id) ||
+          null;
+        setPejabatMengetahuiId((prev) => prev || (defMengetahui ? String(defMengetahui.id) : ''));
+        setPejabatKeuanganId((prev) => prev || (defKeuangan ? String(defKeuangan.id) : ''));
+      } catch {
+        // silent fallback
+      } finally {
+        if (!cancelled) setLoadingSignatories(false);
+      }
+    };
+    loadSignatories();
+    return () => {
+      cancelled = true;
+    };
+  }, [signatories]);
   const [hideZeroRows, setHideZeroRows] = useState(false);
   const [saveRincian, setSaveRincian] = useState(true);
   const [rincianBiaya, setRincianBiaya] = useState(() => buildInitialRincian(riwayat));
@@ -333,16 +368,18 @@ const ModalExportExcelForm = ({ onClose, riwayat, signatories = [], onSaved }) =
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">
+              <label htmlFor="excel-mengetahui" className="block text-xs font-semibold text-gray-700 mb-1">
                 Diketahui Oleh (Kiri)
               </label>
               <select
-                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-xs sm:text-sm"
+                id="excel-mengetahui"
+                disabled={loadingSignatories}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-xs sm:text-sm bg-white disabled:bg-gray-100"
                 value={pejabatMengetahuiId}
                 onChange={(e) => setPejabatMengetahuiId(e.target.value)}
               >
-                <option value="">-- Pilih Pejabat --</option>
-                {signatories.map((s) => (
+                <option value="">{loadingSignatories ? 'Memuat daftar pejabat...' : '-- Pilih Pejabat --'}</option>
+                {signatoriesList.map((s) => (
                   <option key={s.id} value={String(s.id)}>
                     {s.nama_lengkap} ({s.jabatan || s.kategori_peran})
                   </option>
@@ -350,16 +387,18 @@ const ModalExportExcelForm = ({ onClose, riwayat, signatories = [], onSaved }) =
               </select>
             </div>
             <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">
+              <label htmlFor="excel-keuangan" className="block text-xs font-semibold text-gray-700 mb-1">
                 Yang Menggunakan Keuangan (Kanan)
               </label>
               <select
-                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-xs sm:text-sm"
+                id="excel-keuangan"
+                disabled={loadingSignatories}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-xs sm:text-sm bg-white disabled:bg-gray-100"
                 value={pejabatKeuanganId}
                 onChange={(e) => setPejabatKeuanganId(e.target.value)}
               >
-                <option value="">-- Pilih Pejabat / Staf Keuangan --</option>
-                {signatories.map((s) => (
+                <option value="">{loadingSignatories ? 'Memuat daftar pejabat...' : '-- Pilih Pejabat / Staf Keuangan --'}</option>
+                {signatoriesList.map((s) => (
                   <option key={s.id} value={String(s.id)}>
                     {s.nama_lengkap} ({s.jabatan || s.kategori_peran})
                   </option>
