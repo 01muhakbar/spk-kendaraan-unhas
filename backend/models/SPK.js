@@ -76,6 +76,11 @@ const SPK = sequelize.define('SPK', {
     type: DataTypes.DATEONLY,
     allowNull: true
   },
+  is_rekap_historis: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: false
+  },
   status: {
     type: DataTypes.ENUM('PENGAJUAN', 'SPK_TERBIT', 'DALAM_PERBAIKAN', 'SELESAI', 'ARSIP', 'DITOLAK'),
     allowNull: false,

@@ -461,8 +461,12 @@ const generateSpkPDF = async ({
       );
 
       const effectiveDateL5 = spk.tanggalSelesaiBengkel || spk.tanggalMasukBengkel;
-      const leadTimeDays = computeLeadTimeDays(spk.tanggalMasukBengkel, spk.tanggalSelesaiBengkel);
-      const leadTimeLabel = leadTimeDays === null
+      const leadTimeDays = spk.is_rekap_historis
+        ? null
+        : computeLeadTimeDays(spk.tanggalMasukBengkel, spk.tanggalSelesaiBengkel);
+      const leadTimeLabel = spk.is_rekap_historis
+        ? ' (Rekap Historis / Non-SLA)'
+        : leadTimeDays === null
         ? ''
         : (leadTimeDays === 0 ? ' (Selesai hari sama)' : ` (Durasi: ${leadTimeDays} hari)`);
 
@@ -598,7 +602,12 @@ const generateSpkRincianBiayaPDF = async ({
   const tabelPekerjaan = parseJSONArray(spk.tabelPekerjaan);
   const billing = extractBillingTotals(spk.rincian_biaya, tabelPekerjaan);
   const tarifPersen = billing.isStructured ? billing.tarifJasaPersen : resolveVendorTarifJasa(vendor);
-  const leadTimeDays = computeLeadTimeDays(spk.tanggalMasukBengkel, spk.tanggalSelesaiBengkel);
+  const leadTimeDays = spk.is_rekap_historis
+    ? null
+    : computeLeadTimeDays(spk.tanggalMasukBengkel, spk.tanggalSelesaiBengkel);
+  const leadTimeSuffix5B = spk.is_rekap_historis
+    ? ' (Rekap Historis / Non-SLA)'
+    : (leadTimeDays !== null ? ` (${leadTimeDays === 0 ? 'Hari yang sama' : `${leadTimeDays} hari`})` : '');
 
   return new Promise((resolve, reject) => {
     try {
@@ -638,7 +647,7 @@ const generateSpkRincianBiayaPDF = async ({
         ['Nomor Polisi / Merek', `${(kendaraan.nomor_polisi || '-').toUpperCase()} — ${capitalizeEachWord(kendaraan.merek_type) || '-'}`, true],
         ['Unit Kerja / Sopir', `${kendaraan.unit_kerja || '-'} / ${capitalizeEachWord(kendaraan.nama_sopir) || '-'}`],
         ['Bengkel Rekanan', `${vendor.nama_bengkel || '-'} (Tarif Jasa Service: ${tarifPersen}%)`, true],
-        ['Masuk / Selesai Bengkel', `${formatDate(spk.tanggalMasukBengkel)} s.d. ${formatDate(spk.tanggalSelesaiBengkel)}${leadTimeDays !== null ? ` (${leadTimeDays === 0 ? 'Hari yang sama' : `${leadTimeDays} hari`})` : ''}`],
+        ['Masuk / Selesai Bengkel', `${formatDate(spk.tanggalMasukBengkel)} s.d. ${formatDate(spk.tanggalSelesaiBengkel)}${leadTimeSuffix5B}`],
         ['Nomor / Tanggal Nota', `${spk.nomor_nota || '—'} / ${formatDate(spk.tanggal_nota)}  [${statusNotaLabel}]`],
         ['Garansi Perbaikan', spk.masaGaransi || '—']
       ], { x: left, y: doc.y + 10, labelWidth: 130, fontSize: 9.5 });

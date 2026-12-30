@@ -29,7 +29,8 @@ const {
   extractBillingTotals,
   computeWarranty,
   computeLeadTimeDays,
-  normalizeNomorNota
+  normalizeNomorNota,
+  normalizeOcrHomoglyphs
 } = require('../../services/spkBillingService');
 
 const toPlainSpk = (record) => (record && typeof record.toJSON === 'function' ? record.toJSON() : record);
@@ -154,6 +155,7 @@ const EDITABLE_FIELDS = [
   'tanggalBerakhirGaransi',
   'tanggalMasukBengkel',
   'tanggalSelesaiBengkel',
+  'is_rekap_historis',
   'penerimaType',
   'pelaporType',
   'tabelPekerjaanType',
@@ -205,7 +207,10 @@ const uploadEvidenceMiddleware = multer({
 
 const buildExportRows = (list) => list.map((spk) => {
   const billing = extractBillingTotals(spk.rincian_biaya, spk.tabelPekerjaan);
-  const leadTimeHari = computeLeadTimeDays(spk.tanggalMasukBengkel, spk.tanggalSelesaiBengkel);
+  const isRekapHistoris = Boolean(spk.is_rekap_historis);
+  const leadTimeHari = isRekapHistoris
+    ? null
+    : computeLeadTimeDays(spk.tanggalMasukBengkel, spk.tanggalSelesaiBengkel);
   const hasNota = Boolean(spk.nota_url && String(spk.nota_url).trim());
   const statusNota = spk.override_tanpa_nota
     ? 'ARSIP — Override Tanpa Nota'
@@ -224,7 +229,8 @@ const buildExportRows = (list) => list.map((spk) => {
     tanggalPersetujuan: spk.tanggalPersetujuan || '',
     tanggalMasukBengkel: spk.tanggalMasukBengkel || '',
     tanggalSelesaiBengkel: spk.tanggalSelesaiBengkel || '',
-    leadTimeHari: leadTimeHari !== null ? leadTimeHari : '',
+    rekapHistorisNonSla: isRekapHistoris ? 'Ya' : 'Tidak',
+    leadTimeHari: isRekapHistoris ? 'Non-SLA' : (leadTimeHari !== null ? leadTimeHari : ''),
     nomorPolisi: spk.vehicle?.nomor_polisi || '-',
     merekType: spk.vehicle?.merek_type || '-',
     namaBengkel: spk.vendor?.nama_bengkel || '-',
@@ -348,7 +354,7 @@ router.get('/export/csv', authorizeRoles('ADMIN', 'VENDOR'), async (req, res) =>
     const rows = buildExportRows(sortSpkRecords(list));
     const headers = [
       'ID', 'Nomor SPK', 'Status', 'Status Nota', 'Tanggal Laporan', 'Tanggal Persetujuan',
-      'Tanggal Masuk Bengkel', 'Tanggal Selesai Bengkel', 'Lead Time (Hari)', 'No. Polisi',
+      'Tanggal Masuk Bengkel', 'Tanggal Selesai Bengkel', 'Rekap Historis (Non-SLA)', 'Lead Time (Hari)', 'No. Polisi',
       'Merek/Type', 'Bengkel', 'Nomor Nota', 'Tanggal Nota', 'Subtotal Sparepart (Rp)',
       'Subtotal Jasa Service (Rp)', 'Grand Total (Rp)', 'Item Jasa Manual', 'Daftar Kerusakan',
       'Masa Garansi', 'Berakhir Garansi', 'Alasan Override Tanpa Nota', 'Override Oleh (ID)', 'Override Pada'
@@ -357,7 +363,7 @@ router.get('/export/csv', authorizeRoles('ADMIN', 'VENDOR'), async (req, res) =>
       headers.map(sanitizeCsvCell).join(','),
       ...rows.map((r) => [
         r.id, r.nomorSPK, r.status, r.statusNota, r.tanggalLaporan, r.tanggalPersetujuan,
-        r.tanggalMasukBengkel, r.tanggalSelesaiBengkel, r.leadTimeHari, r.nomorPolisi,
+        r.tanggalMasukBengkel, r.tanggalSelesaiBengkel, r.rekapHistorisNonSla, r.leadTimeHari, r.nomorPolisi,
         r.merekType, r.namaBengkel, r.nomorNota, r.tanggalNota, r.subtotalSparepart,
         r.subtotalJasa, r.grandTotal, r.jumlahItemJasaManual, r.daftarKerusakan,
         r.masaGaransi, r.tanggalBerakhirGaransi, r.overrideReason, r.overrideBy, r.overrideAt
@@ -1421,7 +1427,7 @@ router.post('/import', authorizeRoles('ADMIN'), async (req, res) => {
 
         let vehicleId = item.vehicleId;
         if (item.Nomor_Polisi) {
-          const rawPlate = String(item.Nomor_Polisi).trim().replace(/\s+/g, ' ').toUpperCase();
+          const rawPlate = normalizeOcrHomoglyphs(item.Nomor_Polisi).trim().replace(/\s+/g, ' ').toUpperCase();
           let vehicle = await Vehicle.findOne({ where: { nomor_polisi: rawPlate } });
           if (!vehicle) {
             const compactPlate = rawPlate.replace(/\s+/g, '');
@@ -1570,6 +1576,7 @@ const CLIENT_RESTRICTED_PUT_FIELDS = new Set([
   'tanggalPersetujuan',
   'tanggalMasukBengkel',
   'tanggalSelesaiBengkel',
+  'is_rekap_historis',
   'masaGaransi',
   'garansiNilai',
   'garansiSatuan',
@@ -1771,6 +1778,7 @@ const applySpkTransition = async ({
     tanggalPersetujuan,
     tanggalMasukBengkel,
     tanggalSelesaiBengkel,
+    is_rekap_historis,
     rincian_biaya,
     ringkasan_biaya,
     nota_url,
@@ -2044,6 +2052,9 @@ const applySpkTransition = async ({
       updates.tanggalMasukBengkel = effectiveMasuk;
     }
     updates.tanggalSelesaiBengkel = resolvedSelesai;
+    if (is_rekap_historis !== undefined) {
+      updates.is_rekap_historis = Boolean(is_rekap_historis);
+    }
   } else if (targetStatus === 'ARSIP') {
     if (konfirmasi_serah_terima !== true && !allowAdminFullOverride) {
       return { status: 400, body: { error: 'Konfirmasi serah terima sopir/pengguna wajib dicentang sebelum mengarsipkan SPK.' } };

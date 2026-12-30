@@ -53,6 +53,7 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
   const [tanggalSelesaiBengkel, setTanggalSelesaiBengkel] = useState(
     spk?.tanggalSelesaiBengkel || (spk?.tanggalMasukBengkel && spk.tanggalMasukBengkel > todayLocal ? spk.tanggalMasukBengkel : todayLocal)
   );
+  const [isRekapHistoris, setIsRekapHistoris] = useState(Boolean(spk?.is_rekap_historis));
   const [garansiSatuan, setGaransiSatuan] = useState(initialWarranty.satuan || '');
   const [garansiNilai, setGaransiNilai] = useState(initialWarranty.nilai || '');
   const [fotoHasil, setFotoHasil] = useState(spk?.foto_hasil_perbaikan || '');
@@ -186,7 +187,11 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
         setError(`Tanggal Selesai Perbaikan (${tanggalSelesaiBengkel}) tidak boleh lebih awal dari Tanggal Masuk Bengkel (${effectiveMasukDate}).`);
         return;
       }
-      if (garansiSatuan && garansiSatuan !== 'TANPA_GARANSI') {
+      if (!garansiSatuan) {
+        setError('Masa Garansi wajib dipilih (pilih Tanpa Garansi atau durasi Hari / Bulan / Tahun).');
+        return;
+      }
+      if (garansiSatuan !== 'TANPA_GARANSI') {
         const gNum = Number(garansiNilai);
         if (!Number.isInteger(gNum) || gNum < 1) {
           setError('Masukkan angka masa garansi yang valid (minimal 1), atau pilih Tanpa Garansi.');
@@ -215,6 +220,7 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
       } else if (effectiveTarget === 'SELESAI') {
         payload.tanggalMasukBengkel = effectiveMasukDate;
         payload.tanggalSelesaiBengkel = tanggalSelesaiBengkel;
+        payload.is_rekap_historis = Boolean(isRekapHistoris);
         if (fotoHasil && fotoHasil.trim()) payload.foto_hasil_perbaikan = fotoHasil.trim();
         if (notaUrl && notaUrl.trim()) payload.nota_url = notaUrl.trim();
         if (nomorNota.trim()) payload.nomor_nota = nomorNota.trim();
@@ -488,50 +494,79 @@ const SpkTransitionModal = ({ spk, targetStatus, adminFullMode = false, vendors 
                       className="w-full p-2 border border-gray-300 rounded-lg text-sm bg-white"
                     />
                     <p className="text-[11px] text-slate-600 mt-1">
-                      Lead Time / SLA: <strong className="text-blue-800">{formatLeadTimeLabel(leadTimeDays)}</strong>
+                      Lead Time / SLA:{' '}
+                      {isRekapHistoris ? (
+                        <strong className="text-amber-800">Rekap Historis (Non-SLA)</strong>
+                      ) : (
+                        <strong className="text-blue-800">{formatLeadTimeLabel(leadTimeDays)}</strong>
+                      )}
                     </p>
                   </div>
                   <div>
                     <label htmlFor="transition-garansi-satuan" className="block text-xs font-semibold text-gray-700 mb-1">
-                      Masa Garansi
+                      Masa Garansi <span className="text-red-500">*</span>
                     </label>
                     <div className="flex gap-1.5">
-                      {garansiSatuan !== 'TANPA_GARANSI' && (
+                      {garansiSatuan && garansiSatuan !== 'TANPA_GARANSI' && (
                         <input
                           id="transition-garansi-nilai"
                           type="text"
                           inputMode="numeric"
+                          required
                           aria-label="Angka durasi garansi"
                           value={garansiNilai}
                           onChange={(e) => setGaransiNilai(e.target.value.replace(/[^\d]/g, ''))}
                           placeholder="3"
-                          className="w-16 p-2 border border-gray-300 rounded-lg text-sm bg-white text-center"
+                          className="w-16 p-2 border border-gray-300 rounded-lg text-sm bg-white text-center font-semibold"
                         />
                       )}
                       <select
                         id="transition-garansi-satuan"
+                        required
                         value={garansiSatuan}
                         onChange={(e) => {
                           const next = e.target.value;
                           setGaransiSatuan(next);
-                          if (next === 'TANPA_GARANSI') setGaransiNilai('');
-                          else if (!garansiNilai && next) setGaransiNilai('3');
+                          if (!next || next === 'TANPA_GARANSI') setGaransiNilai('');
+                          else if (!garansiNilai) setGaransiNilai(next === 'TAHUN' ? '1' : '3');
                         }}
                         className="flex-1 p-2 border border-gray-300 rounded-lg text-sm bg-white"
                       >
-                        <option value="">-- Pilih --</option>
+                        <option value="">-- Pilih Garansi --</option>
                         <option value="BULAN">Bulan</option>
                         <option value="HARI">Hari</option>
                         <option value="TAHUN">Tahun</option>
                         <option value="TANPA_GARANSI">Tanpa Garansi</option>
                       </select>
                     </div>
-                    {warrantyPreview.label && (
+                    {warrantyPreview.label ? (
                       <p className="text-[11px] text-emerald-700 font-medium mt-1">
                         ✓ {warrantyPreview.label}
                       </p>
+                    ) : (
+                      <p className="text-[11px] text-gray-500 mt-1">
+                        Pilih durasi garansi atau &ldquo;Tanpa Garansi&rdquo;.
+                      </p>
                     )}
                   </div>
+                </div>
+                <div className="pt-1 border-t border-slate-200/80 space-y-1.5">
+                  <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={isRekapHistoris}
+                      onChange={(e) => setIsRekapHistoris(e.target.checked)}
+                      className="mt-0.5 w-4 h-4 rounded border-gray-300 text-amber-600 focus:ring-amber-500"
+                    />
+                    <span>
+                      <strong>Data Rekap Historis / Susulan (Non-SLA)</strong> — Centang untuk rekap tagihan lampau/lintas bulan agar tidak mendistorsi KPI rata-rata Lead Time bengkel.
+                    </span>
+                  </label>
+                  {!isRekapHistoris && leadTimeDays !== null && leadTimeDays > 30 && (
+                    <div role="status" className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                      ⚠ Durasi tercatat <strong>{leadTimeDays} hari</strong> (&gt;30 hari). Jika ini adalah rekap tunggakan lintas bulan, disarankan mencentang <strong>Data Rekap Historis / Susulan</strong> atau memisahkan SPK per tanggal kunjungan.
+                    </div>
+                  )}
                 </div>
               </fieldset>
 

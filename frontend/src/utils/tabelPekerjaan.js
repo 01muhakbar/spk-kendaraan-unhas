@@ -54,6 +54,77 @@ export const resolveVendorRate = (vendor) => {
   return Math.round(num * 100) / 100;
 };
 
+export const formatRibuanId = (raw) => {
+  const digits = String(raw ?? '').replace(/[^\d]/g, '');
+  if (!digits) return '';
+  return Number(digits).toLocaleString('id-ID');
+};
+
+const EMBEDDED_QTY_UNIT_RE = /(?:^|\s)(\d+(?:[.,]\d+)?)\s*(pcs|buah|bh|set|liter|ltr|btl|botol|kaleng|klg|unit|biji|pasang|psg|lembar|lbr|roll|meter|paket|pkt|dus|box|kotak)\b\.?$/i;
+const EMBEDDED_QTY_ANYWHERE_RE = /\b(\d+(?:[.,]\d+)?)\s*(pcs|buah|bh|set|liter|ltr|btl|botol|kaleng|klg|unit|biji|pasang|psg|lembar|lbr|roll|meter|paket|pkt|dus|box|kotak)\b/i;
+
+/**
+ * Detects embedded quantity + unit inside item descriptions like "Ganti ban luar 3 buah"
+ * without altering technical part specs like "195/65 R15" or "5W-30".
+ */
+export const detectEmbeddedQtyUnit = (text) => {
+  const raw = String(text || '').trim();
+  if (!raw) return null;
+  const match = raw.match(EMBEDDED_QTY_UNIT_RE) || raw.match(EMBEDDED_QTY_ANYWHERE_RE);
+  if (!match) return null;
+  const qty = match[1].replace(',', '.');
+  const unit = match[2].toLowerCase();
+  const rawMatch = `${match[1]} ${match[2]}`;
+  const cleanedName = raw
+    .replace(match[0], ' ')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/[\s\-–:,]+$/, '')
+    .trim();
+  if (!cleanedName) return null;
+  return { qty, unit, rawMatch, cleanedName };
+};
+
+const OCR_HOMOGLYPH_MAP = {
+  '\u0391': 'A', '\u03B1': 'a',
+  '\u0392': 'B', '\u03B2': 'b',
+  '\u0395': 'E', '\u03B5': 'e',
+  '\u0396': 'Z', '\u03B6': 'z',
+  '\u0397': 'H', '\u03B7': 'h',
+  '\u0399': 'I', '\u03B9': 'i',
+  '\u039A': 'K', '\u03BA': 'k',
+  '\u039C': 'M', '\u03BC': 'm',
+  '\u039D': 'N', '\u03BD': 'n',
+  '\u039F': 'O', '\u03BF': 'o',
+  '\u03A1': 'P', '\u03C1': 'p',
+  '\u03A4': 'T', '\u03C4': 't',
+  '\u03A5': 'Y', '\u03C5': 'y',
+  '\u03A7': 'X', '\u03C7': 'x',
+  '\u0410': 'A', '\u0430': 'a',
+  '\u0412': 'B', '\u0432': 'b',
+  '\u0415': 'E', '\u0435': 'e',
+  '\u041A': 'K', '\u043A': 'k',
+  '\u041C': 'M', '\u043C': 'm',
+  '\u041D': 'H', '\u043D': 'h',
+  '\u041E': 'O', '\u043E': 'o',
+  '\u0420': 'P', '\u0440': 'p',
+  '\u0421': 'C', '\u0441': 'c',
+  '\u0422': 'T', '\u0442': 't',
+  '\u0425': 'X', '\u0445': 'x'
+};
+
+export const normalizeOcrHomoglyphs = (raw) => {
+  const str = String(raw ?? '');
+  let hadHomoglyph = false;
+  const normalized = str.replace(/[\u0391-\u03C9\u0410-\u044F]/g, (ch) => {
+    if (OCR_HOMOGLYPH_MAP[ch]) {
+      hadHomoglyph = true;
+      return OCR_HOMOGLYPH_MAP[ch];
+    }
+    return ch;
+  });
+  return { normalized, hadHomoglyph };
+};
+
 export const parseNumericQty = (rawQty) => {
   if (rawQty === undefined || rawQty === null || rawQty === '') return null;
   const num = Number(String(rawQty).replace(',', '.').replace(/[^\d.]/g, ''));
@@ -359,21 +430,25 @@ const parseFlexibleDateCell = (raw) => {
 
 const parseRupiahCell = (raw) => {
   const trimmed = String(raw ?? '').trim();
-  if (!trimmed) return { value: null, error: null };
-  // Strip currency prefix & thousand separators ("Rp 1.500.000" or "1,500,000")
+  if (!trimmed) return { value: null, error: null, normalizedMixed: false };
+  // Strip currency prefix & whitespace
   let cleaned = trimmed.replace(/^rp\.?\s*/i, '').replace(/\s+/g, '');
-  if (/^\d{1,3}(\.\d{3})+$/.test(cleaned)) {
-    cleaned = cleaned.replace(/\./g, '');
-  } else if (/^\d{1,3}(,\d{3})+$/.test(cleaned)) {
-    cleaned = cleaned.replace(/,/g, '');
+  let normalizedMixed = false;
+
+  // Handle mixed OCR thousand separators such as "1,470.000" or "251,407.416"
+  if (/^\d{1,3}([.,]\d{3})+$/.test(cleaned)) {
+    const hasDot = cleaned.includes('.');
+    const hasComma = cleaned.includes(',');
+    if (hasDot && hasComma) normalizedMixed = true;
+    cleaned = cleaned.replace(/[.,]/g, '');
   } else {
     cleaned = cleaned.replace(/[.,](?=\d{3}(?:\D|$))/g, '');
   }
   const num = Number(cleaned);
   if (!Number.isFinite(num) || num < 0) {
-    return { value: null, error: `Nilai rupiah tidak valid: "${trimmed}".` };
+    return { value: null, error: `Nilai rupiah tidak valid: "${trimmed}".`, normalizedMixed: false };
   }
-  return { value: Math.round(num), error: null };
+  return { value: Math.round(num), error: null, normalizedMixed };
 };
 
 const parseCsvLine = (line, delimiter = ',') => {
@@ -456,10 +531,14 @@ export const parseItemsCsvDryRun = (
     const cells = parseCsvLine(lines[i], delimiter);
     if (cells.every((c) => c === '')) continue;
 
-    const itemName = (cells[idxItem] || '').trim();
-    if (!itemName) {
+    const rawItemName = (cells[idxItem] || '').trim();
+    if (!rawItemName) {
       errors.push(`Baris ${lineNum}: Keterangan / Nama Item wajib diisi.`);
       continue;
+    }
+    const { normalized: itemName, hadHomoglyph } = normalizeOcrHomoglyphs(rawItemName);
+    if (hadHomoglyph) {
+      warnings.push(`Baris ${lineNum} (${itemName}): Terdeteksi karakter non-Latin/OCR (misal huruf Yunani ΧΑΑ) — otomatis dinormalisasi ke Latin.`);
     }
 
     const rawDate = idxTanggal >= 0 ? (cells[idxTanggal] || '') : '';
@@ -475,12 +554,18 @@ export const parseItemsCsvDryRun = (
       errors.push(`Baris ${lineNum} (${itemName}): ${spRes.error}`);
       continue;
     }
+    if (spRes.normalizedMixed) {
+      warnings.push(`Baris ${lineNum} (${itemName}): Format pemisah ribuan campuran "${rawSp}" dinormalisasi menjadi Rp ${spRes.value.toLocaleString('id-ID')} — mohon periksa kembali.`);
+    }
 
     const rawJs = idxJasa >= 0 ? (cells[idxJasa] || '') : '';
     const jsRes = parseRupiahCell(rawJs);
     if (jsRes.error) {
       errors.push(`Baris ${lineNum} (${itemName}): ${jsRes.error}`);
       continue;
+    }
+    if (jsRes.normalizedMixed) {
+      warnings.push(`Baris ${lineNum} (${itemName}): Format jasa campuran "${rawJs}" dinormalisasi menjadi Rp ${jsRes.value.toLocaleString('id-ID')} — mohon periksa kembali.`);
     }
 
     const biayaSparepart = spRes.value ?? 0;

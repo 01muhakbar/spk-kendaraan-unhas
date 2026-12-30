@@ -223,7 +223,11 @@ const ClientSpkDetailModal = ({
             <strong className="text-gray-900 block">
               {formatDateId(spk.tanggalMasukBengkel)} → {formatDateId(spk.tanggalSelesaiBengkel)}
             </strong>
-            {leadTimeDays !== null && (
+            {spk.is_rekap_historis ? (
+              <span className="inline-block mt-0.5 px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-bold">
+                Rekap Historis (Non-SLA)
+              </span>
+            ) : leadTimeDays !== null && (
               <span className="text-[11px] text-blue-700 font-semibold">{formatLeadTimeLabel(leadTimeDays)}</span>
             )}
           </div>

@@ -2166,7 +2166,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                   {isVendor && (
                     <div className="bg-slate-50 border border-slate-200 text-slate-700 rounded-lg px-3.5 py-2.5 mb-4 text-xs flex flex-wrap items-center justify-between gap-2">
                       <span>
-                        <strong>Alur Kerja Bengkel:</strong> <strong>SPK Terbit</strong> → klik <strong>Mulai Perbaikan</strong> → <strong>Dalam Perbaikan</strong> → klik <strong>Selesaikan</strong> (isi Tgl Selesai, Rincian Sparepart + Jasa, &amp; Nota/Nomor Invoice). Jika nota menyusul, status menjadi <strong>Selesai (Menunggu Nota)</strong> dan dapat dilengkapi melalui tombol <strong>Unggah Nota</strong>.
+                        <strong>Alur Kerja Bengkel:</strong> <strong>SPK Terbit</strong> → klik <strong>Mulai Perbaikan</strong> → <strong>Dalam Perbaikan</strong> → klik <strong>Selesaikan</strong> (isi Tgl Selesai, Masa Garansi, Rincian Sparepart + Jasa, &amp; Nota/Nomor Invoice). Jika nota menyusul, status menjadi <strong>Selesai (Menunggu Nota)</strong> — nota <strong>wajib diunggah</strong> melalui tombol <strong>Unggah Nota</strong> sebelum SPK dapat masuk tahap <strong>Arsip (Siap Bayar)</strong>.
                       </span>
                     </div>
                   )}

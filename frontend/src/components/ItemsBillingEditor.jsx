@@ -3,6 +3,8 @@ import {
   computeAutoJasa,
   computeFrontendBillingSummary,
   computeIndicativeUnitPrice,
+  detectEmbeddedQtyUnit,
+  formatRibuanId,
   generateItemsCsvTemplate,
   parseItemsCsvDryRun
 } from '../utils/tabelPekerjaan';
@@ -36,7 +38,7 @@ const ItemsBillingEditor = ({
     onChangeRows(rows.map((row, i) => {
       if (i !== idx) return row;
       if (field === 'biayaSparepart') {
-        const digits = String(value).replace(/[^\d]/g, '');
+        const digits = String(value).replace(/[^\d]/g, '').slice(0, 11);
         const nextRow = { ...row, biayaSparepart: digits };
         if (!row.jasaManual) {
           nextRow.jasaService = digits === '' ? '' : String(computeAutoJasa(Number(digits), tarifJasaPersen));
@@ -44,7 +46,7 @@ const ItemsBillingEditor = ({
         return nextRow;
       }
       if (field === 'jasaService') {
-        const digits = String(value).replace(/[^\d]/g, '');
+        const digits = String(value).replace(/[^\d]/g, '').slice(0, 11);
         const sp = Number(row.biayaSparepart) || 0;
         const expected = computeAutoJasa(sp, tarifJasaPersen);
         const numericJs = digits === '' ? 0 : Number(digits);
@@ -56,6 +58,20 @@ const ItemsBillingEditor = ({
       }
       return { ...row, [field]: value };
     }));
+  };
+
+  const applySplitQtyUnit = (idx, suggestion) => {
+    if (!suggestion) return;
+    onChangeRows(rows.map((row, i) => (
+      i === idx
+        ? {
+            ...row,
+            jenisPekerjaan: suggestion.cleanedName,
+            kuantitas: suggestion.qty,
+            satuan: suggestion.unit
+          }
+        : row
+    )));
   };
 
   const resetRowJasaAuto = (idx) => {
@@ -256,17 +272,17 @@ const ItemsBillingEditor = ({
         aria-label="Tabel rincian pekerjaan dan biaya perbaikan"
         className="overflow-x-auto border border-gray-200 rounded-lg bg-white max-h-[380px] overflow-y-auto"
       >
-        <table className="w-full min-w-[780px] text-left text-xs border-collapse">
+        <table className="w-full min-w-[880px] text-left text-xs border-collapse">
           <thead className="bg-gray-100 border-b border-gray-200 text-gray-700 sticky top-0 z-10">
             <tr>
               <th scope="col" className="p-2 text-center w-8">No</th>
               <th scope="col" className="p-2 w-32">Tgl Beli</th>
-              <th scope="col" className="p-2 min-w-[180px]">Keterangan / Item Pekerjaan *</th>
+              <th scope="col" className="p-2 min-w-[200px]">Keterangan / Item Pekerjaan *</th>
               <th scope="col" className="p-2 w-16 text-center">Qty</th>
-              <th scope="col" className="p-2 w-20">Satuan</th>
-              <th scope="col" className="p-2 w-32 text-right">Sparepart (Rp)</th>
-              <th scope="col" className="p-2 w-32 text-right">Jasa Service ({tarifJasaPersen}%)</th>
-              <th scope="col" className="p-2 w-28 text-right">Jumlah (Rp)</th>
+              <th scope="col" className="p-2 w-24">Satuan</th>
+              <th scope="col" className="p-2 min-w-[148px] text-right">Sparepart (Rp)</th>
+              <th scope="col" className="p-2 min-w-[148px] text-right">Jasa Service ({tarifJasaPersen}%)</th>
+              <th scope="col" className="p-2 min-w-[132px] text-right">Jumlah (Rp)</th>
               <th scope="col" className="p-2 w-10 text-center">Aksi</th>
             </tr>
           </thead>
@@ -276,6 +292,14 @@ const ItemsBillingEditor = ({
               const js = Number(row.jasaService) || 0;
               const lineTotal = sp + js;
               const unitIndicative = computeIndicativeUnitPrice(sp, row.kuantitas);
+              const qtySuggestion = detectEmbeddedQtyUnit(row.jenisPekerjaan);
+              const showQtySuggestion = Boolean(
+                qtySuggestion && (
+                  !String(row.kuantitas || '').trim() ||
+                  String(row.kuantitas || '').trim() !== qtySuggestion.qty ||
+                  !String(row.satuan || '').trim()
+                )
+              );
               const outOfRange = Boolean(
                 row.tanggalBeli &&
                 ISO_DATE_RE.test(row.tanggalBeli) &&
@@ -316,6 +340,19 @@ const ItemsBillingEditor = ({
                       placeholder="Contoh: Busi Vios / Ban Luar"
                       className="w-full p-1.5 border border-gray-300 rounded text-xs bg-white"
                     />
+                    {showQtySuggestion && (
+                      <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5">
+                        <span>Terdeteksi <strong>{qtySuggestion.rawMatch}</strong></span>
+                        <button
+                          type="button"
+                          disabled={disabled}
+                          onClick={() => applySplitQtyUnit(idx, qtySuggestion)}
+                          className="cursor-pointer font-bold text-blue-700 hover:underline disabled:opacity-50"
+                        >
+                          ✨ Pecah → Qty: {qtySuggestion.qty}, {qtySuggestion.unit}
+                        </button>
+                      </div>
+                    )}
                   </td>
                   <td className="p-1.5">
                     <input
@@ -348,10 +385,10 @@ const ItemsBillingEditor = ({
                       inputMode="numeric"
                       disabled={disabled}
                       aria-label={`Biaya sparepart baris ${idx + 1}`}
-                      value={row.biayaSparepart}
+                      value={formatRibuanId(row.biayaSparepart)}
                       onChange={(e) => handleFieldChange(idx, 'biayaSparepart', e.target.value)}
                       placeholder="0"
-                      className="w-full p-1.5 border border-gray-300 rounded text-xs bg-white text-right font-mono"
+                      className="w-full p-1.5 border border-gray-300 rounded text-xs bg-white text-right font-mono tabular-nums"
                     />
                     {unitIndicative !== null && (
                       <p className="text-[10px] text-slate-500 text-right mt-0.5 leading-tight" title="Harga satuan indikatif (Sparepart ÷ Qty)">
@@ -365,10 +402,10 @@ const ItemsBillingEditor = ({
                       inputMode="numeric"
                       disabled={disabled}
                       aria-label={`Biaya jasa service baris ${idx + 1}`}
-                      value={row.jasaService}
+                      value={formatRibuanId(row.jasaService)}
                       onChange={(e) => handleFieldChange(idx, 'jasaService', e.target.value)}
                       placeholder="0"
-                      className={`w-full p-1.5 border rounded text-xs text-right font-mono ${
+                      className={`w-full p-1.5 border rounded text-xs text-right font-mono tabular-nums ${
                         row.jasaManual ? 'border-amber-400 bg-amber-50/50' : 'border-gray-300 bg-white'
                       }`}
                     />
@@ -389,7 +426,7 @@ const ItemsBillingEditor = ({
                       </div>
                     )}
                   </td>
-                  <td className="p-1.5 text-right font-mono font-bold text-gray-800 pt-2.5 whitespace-nowrap">
+                  <td className="p-1.5 text-right font-mono tabular-nums font-bold text-gray-800 pt-2.5 whitespace-nowrap">
                     {lineTotal > 0 ? `Rp ${lineTotal.toLocaleString('id-ID')}` : '—'}
                   </td>
                   <td className="p-1.5 text-center pt-2">

@@ -47,7 +47,8 @@ const ensureBillingAuditColumns = async () => {
             ['override_tanpa_nota', { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false }],
             ['override_reason', { type: DataTypes.TEXT, allowNull: true }],
             ['override_by', { type: DataTypes.UUID, allowNull: true }],
-            ['override_at', { type: DataTypes.DATE, allowNull: true }]
+            ['override_at', { type: DataTypes.DATE, allowNull: true }],
+            ['is_rekap_historis', { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false }]
           ];
           for (const [col, def] of defs) {
             if (!Object.hasOwn(spkCols, col)) {
@@ -402,6 +403,39 @@ const normalizeNomorNota = (raw) => {
   return String(raw).trim().replace(/\s+/g, ' ').toUpperCase();
 };
 
+const OCR_HOMOGLYPH_MAP = {
+  '\u0391': 'A', '\u03B1': 'a', // Greek Alpha
+  '\u0392': 'B', '\u03B2': 'b', // Greek Beta
+  '\u0395': 'E', '\u03B5': 'e', // Greek Epsilon
+  '\u0396': 'Z', '\u03B6': 'z', // Greek Zeta
+  '\u0397': 'H', '\u03B7': 'h', // Greek Eta
+  '\u0399': 'I', '\u03B9': 'i', // Greek Iota
+  '\u039A': 'K', '\u03BA': 'k', // Greek Kappa
+  '\u039C': 'M', '\u03BC': 'm', // Greek Mu
+  '\u039D': 'N', '\u03BD': 'n', // Greek Nu
+  '\u039F': 'O', '\u03BF': 'o', // Greek Omicron
+  '\u03A1': 'P', '\u03C1': 'p', // Greek Rho
+  '\u03A4': 'T', '\u03C4': 't', // Greek Tau
+  '\u03A5': 'Y', '\u03C5': 'y', // Greek Upsilon
+  '\u03A7': 'X', '\u03C7': 'x', // Greek Chi (e.g. DD 1321 ΧΑΑ -> DD 1321 XAA)
+  '\u0410': 'A', '\u0430': 'a', // Cyrillic A
+  '\u0412': 'B', '\u0432': 'b', // Cyrillic Ve
+  '\u0415': 'E', '\u0435': 'e', // Cyrillic Ie
+  '\u041A': 'K', '\u043A': 'k', // Cyrillic Ka
+  '\u041C': 'M', '\u043C': 'm', // Cyrillic Em
+  '\u041D': 'H', '\u043D': 'h', // Cyrillic En
+  '\u041E': 'O', '\u043E': 'o', // Cyrillic O
+  '\u0420': 'P', '\u0440': 'p', // Cyrillic Er
+  '\u0421': 'C', '\u0441': 'c', // Cyrillic Es
+  '\u0422': 'T', '\u0442': 't', // Cyrillic Te
+  '\u0425': 'X', '\u0445': 'x'  // Cyrillic Ha
+};
+
+const normalizeOcrHomoglyphs = (raw) => {
+  if (raw === undefined || raw === null) return '';
+  return String(raw).replace(/[\u0391-\u03C9\u0410-\u044F]/g, (ch) => OCR_HOMOGLYPH_MAP[ch] || ch);
+};
+
 module.exports = {
   ISO_DATE_RE,
   ensureBillingAuditColumns,
@@ -413,5 +447,6 @@ module.exports = {
   computeWarranty,
   computeLeadTimeDays,
   normalizeNomorNota,
+  normalizeOcrHomoglyphs,
   formatDateShortId
 };

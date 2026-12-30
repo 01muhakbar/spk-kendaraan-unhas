@@ -465,3 +465,88 @@ test('Anti double billing blocks duplicate nomor_nota for VENDOR, supports ADMIN
   assert.match(csvOverride.text, /Nota fisik disimpan manual/);
   assert.ok(auditLogs.some((l) => l.detail_perubahan?.override_tanpa_nota === true));
 });
+
+test('is_rekap_historis excludes SPK from SLA metrics, 20-item PDF (Rp37.994.600 + Manual Jasa) renders multi-page cleanly, and OCR homoglyph normalizes Greek XAA', async () => {
+  const { normalizeOcrHomoglyphs } = require('../services/spkBillingService');
+  assert.equal(normalizeOcrHomoglyphs('DD 1321 \u03A7\u0391\u0391'), 'DD 1321 XAA');
+  assert.equal(normalizeOcrHomoglyphs('DD 1513 \u03A7\u0391\u0391'), 'DD 1513 XAA');
+
+  const items20 = [
+    {
+      tanggalBeli: '2026-01-06',
+      jenisPekerjaan: 'REPAIR SLIDING DOOR KIRI',
+      kuantitas: '1',
+      satuan: 'paket',
+      biayaSparepart: 37994600,
+      jasaManual: false
+    },
+    {
+      tanggalBeli: '2026-03-10',
+      jenisPekerjaan: 'Ganti Ban Luar',
+      kuantitas: '4',
+      satuan: 'pcs',
+      biayaSparepart: 14420000,
+      jasaManual: false
+    },
+    {
+      tanggalBeli: '2026-05-12',
+      jenisPekerjaan: 'Spooring & Balancing Khusus',
+      kuantitas: '1',
+      satuan: 'paket',
+      biayaSparepart: 0,
+      jasaService: 350000,
+      jasaManual: true
+    },
+    ...Array.from({ length: 17 }, (_, i) => ({
+      tanggalBeli: '2026-06-20',
+      jenisPekerjaan: `Komponen Historis #${i + 4}`,
+      kuantitas: '2',
+      satuan: 'pcs',
+      biayaSparepart: 250000,
+      jasaManual: false
+    }))
+  ];
+
+  const completedHist = await api('/spk/spk-1/transition', {
+    method: 'PATCH',
+    cookie: vendorCookie,
+    body: {
+      targetStatus: 'SELESAI',
+      tanggalMasukBengkel: '2026-01-06',
+      tanggalSelesaiBengkel: '2026-06-24',
+      is_rekap_historis: true,
+      garansiSatuan: 'TANPA_GARANSI',
+      nota_url: 'https://cdn.test/nota-20-items.pdf',
+      nomor_nota: 'INV/IBM/HIST/2026/01',
+      tanggal_nota: '2026-06-25',
+      tabelPekerjaan: items20
+    }
+  });
+  assert.equal(completedHist.status, 200);
+  assert.equal(completedHist.body.is_rekap_historis, true);
+  assert.equal(completedHist.body.masaGaransi, 'Tanpa Garansi');
+  assert.equal(completedHist.body.rincian_biaya.jumlahItem, 20);
+  assert.equal(completedHist.body.rincian_biaya.jumlahItemJasaManual, 1);
+  // 37994600 + 14420000 + (17 * 250000 = 4250000) = 56664600
+  assert.equal(completedHist.body.rincian_biaya.subtotalSparepart, 56664600);
+  // 3799460 + 1442000 + 350000 + (17 * 25000 = 425000) = 6016460
+  assert.equal(completedHist.body.rincian_biaya.subtotalJasa, 6016460);
+  assert.equal(completedHist.body.rincian_biaya.grandTotal, 62681060);
+
+  // CSV export marks Rekap Historis as Non-SLA so average SLA is not distorted
+  const csvRes = await api('/spk/export/csv', { cookie: adminCookie });
+  assert.equal(csvRes.status, 200);
+  assert.match(csvRes.text, /Rekap Historis \(Non-SLA\)/);
+  assert.match(csvRes.text, /Non-SLA/);
+
+  // Both 20-item Lembar 5 PDF and 20-item Lampiran 5B PDF render cleanly
+  const pdf5 = await api('/spk/spk-1/download-pdf', { cookie: adminCookie });
+  assert.equal(pdf5.status, 200);
+  assert.equal(pdf5.buffer.subarray(0, 5).toString('utf8'), '%PDF-');
+  assert.ok(pdf5.buffer.length > 4000);
+
+  const pdf5B = await api('/spk/spk-1/download-rincian-pdf', { cookie: adminCookie });
+  assert.equal(pdf5B.status, 200);
+  assert.equal(pdf5B.buffer.subarray(0, 5).toString('utf8'), '%PDF-');
+  assert.ok(pdf5B.buffer.length > 3000);
+});

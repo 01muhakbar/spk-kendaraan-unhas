@@ -856,7 +856,11 @@ const PrintSPK = ({ onReady }) => {
                 <td>:</td>
                 <td>
                   {spk.tanggalSelesaiBengkel ? formatDate(spk.tanggalSelesaiBengkel) : '—'}
-                  {leadTimeDays !== null ? ` (${formatLeadTimeLabel(leadTimeDays)})` : ''}
+                  {spk.is_rekap_historis
+                    ? ' (Rekap Historis / Non-SLA)'
+                    : leadTimeDays !== null
+                    ? ` (${formatLeadTimeLabel(leadTimeDays)})`
+                    : ''}
                 </td>
               </tr>
               <tr><td className="py-0.5">Garansi Perbaikan</td><td>:</td><td className="font-semibold">{spk.masaGaransi || '—'}</td></tr>
