@@ -1,12 +1,14 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import { API, useAuth } from '../context/AuthContext';
+import { formatSpkStatus } from '../constants/spkStatuses';
 
-/** Modal for viewing vendor progress/issue notes and (for VENDOR) submitting new notes without mutating SPK status. */
-const VendorNoteModal = ({ spk, onClose, onNoteAdded }) => {
+/** Native <dialog> modal for viewing vendor progress/issue notes and (for VENDOR) submitting new notes without mutating SPK status. */
+const VendorNoteModal = ({ spk, refreshKey = 0, onClose, onNoteAdded }) => {
   const { user } = useAuth();
   const isVendor = user?.role === 'VENDOR';
   const canAddNote = isVendor && ['SPK_TERBIT', 'DALAM_PERBAIKAN'].includes(spk?.status);
+  const dialogRef = useRef(null);
 
   const [notes, setNotes] = useState([]);
   const [loadingNotes, setLoadingNotes] = useState(true);
@@ -18,14 +20,27 @@ const VendorNoteModal = ({ spk, onClose, onNoteAdded }) => {
   const [success, setSuccess] = useState('');
 
   useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return undefined;
+    if (spk && !dialog.open) {
+      dialog.showModal();
+    }
+    return () => {
+      if (dialog.open) dialog.close();
+    };
+  }, [spk]);
+
+  useEffect(() => {
     if (!spk?.id) return undefined;
     let active = true;
 
     const loadNotes = async () => {
+      if (refreshKey === 0) setLoadingNotes(true);
       try {
         const { data } = await axios.get(`${API}/spk/${spk.id}/vendor-notes`);
         if (active) {
           setNotes(Array.isArray(data) ? data : []);
+          setError('');
         }
       } catch (err) {
         if (active) {
@@ -42,12 +57,13 @@ const VendorNoteModal = ({ spk, onClose, onNoteAdded }) => {
     return () => {
       active = false;
     };
-  }, [spk?.id]);
+  }, [spk?.id, refreshKey]);
 
   if (!spk) return null;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (submitting) return;
     setError('');
     setSuccess('');
     setSubmitting(true);
@@ -71,21 +87,39 @@ const VendorNoteModal = ({ spk, onClose, onNoteAdded }) => {
   };
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-      <div className="bg-white rounded-xl w-full max-w-lg p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
-        <div className="flex justify-between items-center pb-3 border-b mb-4">
-          <h3 className="text-lg font-bold text-gray-800">
-            Catatan Kendala & Estimasi Bengkel
-          </h3>
-          <button type="button" onClick={onClose} className="text-gray-400 hover:text-gray-700 font-bold text-lg">✕</button>
+    <dialog
+      ref={dialogRef}
+      aria-labelledby="vendor-note-modal-title"
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!submitting) onClose?.();
+      }}
+      className="m-auto p-0 rounded-xl w-[calc(100%-2rem)] max-w-lg shadow-2xl border border-gray-200 bg-white max-h-[90vh] overflow-y-auto backdrop:bg-black/50 backdrop:backdrop-blur-xs"
+    >
+      <div className="p-5 sm:p-6">
+        <div className="flex justify-between items-start gap-2 pb-3 border-b mb-4">
+          <h1 id="vendor-note-modal-title" className="text-lg font-bold text-gray-800">
+            Catatan Kendala &amp; Estimasi Bengkel
+          </h1>
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={onClose}
+            aria-label="Tutup catatan bengkel"
+            className="cursor-pointer p-1 text-gray-400 hover:text-gray-700 font-bold text-lg leading-none disabled:opacity-50"
+          >
+            ✕
+          </button>
         </div>
 
-        <p className="text-xs text-gray-500 mb-4">
-          No. SPK: <strong>{spk.nomorSPK || '-'}</strong> • No. Polisi: <strong>{spk.vehicle?.nomor_polisi || '-'}</strong> • Status: <strong>{spk.status}</strong>
+        <p className="text-xs text-gray-500 mb-4 leading-relaxed">
+          No. SPK: <strong className="text-gray-800">{spk.nomorSPK || 'Menunggu Terbit'}</strong> • No. Polisi:{' '}
+          <strong className="text-gray-800">{spk.vehicle?.nomor_polisi || '-'}</strong> • Status:{' '}
+          <strong className="text-gray-800">{formatSpkStatus(spk.status)}</strong>
         </p>
 
         {isVendor && (
-          <div className="bg-amber-50 border-l-4 border-amber-500 text-amber-900 p-3 rounded text-xs mb-4">
+          <div className="bg-amber-50 border-l-4 border-amber-500 text-amber-900 p-3 rounded text-xs mb-4 leading-relaxed">
             Catat temuan kerusakan tambahan, kendala suku cadang, atau perubahan estimasi di sini tanpa mengubah mundur status SPK. Jika ada kesalahan status atau pembatalan, hubungi Admin Rektorat.
           </div>
         )}
@@ -96,7 +130,7 @@ const VendorNoteModal = ({ spk, onClose, onNoteAdded }) => {
           </div>
         )}
         {success && (
-          <div className="bg-emerald-50 border-l-4 border-emerald-500 text-emerald-800 p-3 rounded text-sm mb-4">
+          <div role="status" className="bg-emerald-50 border-l-4 border-emerald-500 text-emerald-800 p-3 rounded text-sm mb-4">
             {success}
           </div>
         )}
@@ -104,36 +138,46 @@ const VendorNoteModal = ({ spk, onClose, onNoteAdded }) => {
         {canAddNote && (
           <form onSubmit={handleSubmit} className="space-y-3 mb-5 pb-5 border-b">
             <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">Catatan Kendala / Progres Bengkel *</label>
+              <label htmlFor="vendor-note-text" className="block text-xs font-semibold text-gray-700 mb-1">
+                Catatan Kendala / Progres Bengkel *
+              </label>
               <textarea
+                id="vendor-note-text"
+                autoFocus
                 required
                 rows={3}
                 maxLength={1000}
                 value={catatanKendala}
                 onChange={(e) => setCatatanKendala(e.target.value)}
                 placeholder="Contoh: Ditemukan kebocoran selang radiator, menunggu suku cadang 2 hari kerja..."
-                className="w-full p-2.5 border border-gray-300 rounded-lg text-sm"
+                className="w-full p-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">Estimasi Biaya Tambahan (Rp, Opsional)</label>
+                <label htmlFor="vendor-note-cost" className="block text-xs font-semibold text-gray-700 mb-1">
+                  Estimasi Biaya Tambahan (Rp, Opsional)
+                </label>
                 <input
+                  id="vendor-note-cost"
                   type="number"
                   min="0"
                   value={estimasiBiayaTambahan}
                   onChange={(e) => setEstimasiBiayaTambahan(e.target.value)}
                   placeholder="Contoh: 450000"
-                  className="w-full p-2 border border-gray-300 rounded-lg text-sm"
+                  className="w-full p-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">Estimasi Selesai (Opsional)</label>
+                <label htmlFor="vendor-note-est-date" className="block text-xs font-semibold text-gray-700 mb-1">
+                  Estimasi Selesai (Opsional)
+                </label>
                 <input
+                  id="vendor-note-est-date"
                   type="date"
                   value={estimasiSelesai}
                   onChange={(e) => setEstimasiSelesai(e.target.value)}
-                  className="w-full p-2 border border-gray-300 rounded-lg text-sm"
+                  className="w-full p-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
               </div>
             </div>
@@ -141,7 +185,7 @@ const VendorNoteModal = ({ spk, onClose, onNoteAdded }) => {
               <button
                 type="submit"
                 disabled={submitting}
-                className="bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold px-4 py-2 rounded-lg disabled:opacity-60"
+                className="cursor-pointer disabled:cursor-not-allowed bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold px-4 py-2 rounded-lg disabled:opacity-60"
               >
                 {submitting ? 'Mengirim...' : 'Kirim Catatan'}
               </button>
@@ -150,21 +194,23 @@ const VendorNoteModal = ({ spk, onClose, onNoteAdded }) => {
         )}
 
         <div>
-          <h4 className="text-xs font-bold uppercase tracking-wider text-gray-500 mb-2">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-gray-500 mb-2">
             Riwayat Catatan Bengkel ({notes.length})
-          </h4>
+          </h2>
           {loadingNotes ? (
             <p className="text-sm text-gray-500 animate-pulse">Memuat catatan...</p>
           ) : notes.length === 0 ? (
-            <p className="text-sm text-gray-500 bg-gray-50 p-3 rounded-lg">
-              Belum ada catatan kendala atau estimasi tambahan untuk SPK ini.
+            <p className="text-sm text-gray-500 bg-gray-50 p-3 rounded-lg border border-gray-200">
+              Belum ada catatan kendala atau estimasi tambahan dari bengkel untuk SPK ini.
             </p>
           ) : (
             <div className="space-y-2.5">
               {notes.map((n, idx) => (
                 <div key={n.id || idx} className="border border-gray-200 rounded-lg p-3 bg-gray-50 text-sm">
-                  <div className="flex justify-between items-center text-xs text-gray-500 mb-1">
-                    <span className="font-semibold text-gray-700">{n.penulis} ({n.status})</span>
+                  <div className="flex flex-wrap justify-between items-center gap-1 text-xs text-gray-500 mb-1">
+                    <span className="font-semibold text-gray-700">
+                      {n.penulis} ({formatSpkStatus(n.status)})
+                    </span>
                     <span>{n.created_at ? new Date(n.created_at).toLocaleString('id-ID') : '-'}</span>
                   </div>
                   <p className="text-gray-800 whitespace-pre-line">{n.catatan_kendala}</p>
@@ -185,12 +231,18 @@ const VendorNoteModal = ({ spk, onClose, onNoteAdded }) => {
         </div>
 
         <div className="flex justify-end mt-5 pt-3 border-t">
-          <button type="button" onClick={onClose} className="px-4 py-2 text-sm rounded-lg bg-gray-100 hover:bg-gray-200 font-medium">
+          <button
+            type="button"
+            autoFocus={!canAddNote}
+            disabled={submitting}
+            onClick={onClose}
+            className="cursor-pointer px-4 py-2 text-sm rounded-lg bg-gray-100 hover:bg-gray-200 font-medium text-gray-700"
+          >
             Tutup
           </button>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 };
 

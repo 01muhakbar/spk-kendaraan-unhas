@@ -4,6 +4,7 @@ import axios from 'axios';
 import { fetchLogo, fetchKop, resolveLogoUrl, fetchLembar } from '../settings';
 import { useAuth } from '../context/AuthContext';
 import TabelPekerjaanModal from '../components/TabelPekerjaanModal';
+import { formatSpkStatus } from '../constants/spkStatuses';
 
 const API_BASE = import.meta.env.VITE_API_BASE || (import.meta.env.PROD ? '' : 'http://localhost:5000');
 const API = import.meta.env.VITE_API_URL || `${API_BASE}/api/v1`;
@@ -118,6 +119,7 @@ const PrintSPK = ({ onReady }) => {
   const [retry, setRetry] = useState(0);
   const [pekerjaanModalTab, setPekerjaanModalTab] = useState(null);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [pdfError, setPdfError] = useState('');
   const [zoomMode, setZoomMode] = useState('fit');
   const [fitScale, setFitScale] = useState(1);
   const [contentHeight, setContentHeight] = useState(0);
@@ -245,6 +247,7 @@ const PrintSPK = ({ onReady }) => {
   const handleDownloadPDF = async () => {
     if (downloadingPdf) return;
     setDownloadingPdf(true);
+    setPdfError('');
     try {
       const response = await axios.get(`${API}/spk/${id}/download-pdf`, { responseType: 'blob' });
       const blobUrl = window.URL.createObjectURL(new Blob([response.data], { type: 'application/pdf' }));
@@ -257,8 +260,19 @@ const PrintSPK = ({ onReady }) => {
       link.remove();
       window.URL.revokeObjectURL(blobUrl);
     } catch (err) {
-      const msg = err?.response?.data?.message || err?.response?.data?.error || 'Gagal mengunduh PDF resmi. Pastikan status SPK minimal SPK_TERBIT.';
-      alert(msg);
+      let msg = 'Gagal mengunduh PDF resmi. Pastikan status SPK minimal SPK Terbit.';
+      const rawData = err?.response?.data;
+      if (rawData instanceof Blob) {
+        try {
+          const parsed = JSON.parse(await rawData.text());
+          msg = parsed?.message || parsed?.error || msg;
+        } catch {
+          // gunakan pesan default
+        }
+      } else if (rawData?.message || rawData?.error) {
+        msg = rawData.message || rawData.error;
+      }
+      setPdfError(msg);
     } finally {
       setDownloadingPdf(false);
     }
@@ -351,7 +365,7 @@ const PrintSPK = ({ onReady }) => {
                   </span>
                   {spk.status && (
                     <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-700 border border-gray-200">
-                      {spk.status}
+                      {formatSpkStatus(spk.status)}
                     </span>
                   )}
                 </div>
@@ -414,6 +428,19 @@ const PrintSPK = ({ onReady }) => {
               </button>
             </div>
           </div>
+          {pdfError && (
+            <div role="alert" className="max-w-6xl mx-auto mt-3 bg-red-50 border-l-4 border-red-500 text-red-700 px-3.5 py-2.5 rounded text-xs sm:text-sm flex items-center justify-between gap-2">
+              <span>{pdfError}</span>
+              <button
+                type="button"
+                onClick={() => setPdfError('')}
+                className="cursor-pointer font-bold text-red-700 hover:text-red-900 text-base leading-none shrink-0"
+                aria-label="Tutup pesan error unduh PDF"
+              >
+                &times;
+              </button>
+            </div>
+          )}
         </div>
       )}
 

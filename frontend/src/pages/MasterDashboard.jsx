@@ -11,6 +11,7 @@ import UserManagementPanel from '../components/UserManagementPanel';
 import SpkTransitionModal from '../components/SpkTransitionModal';
 import BulkStatusModal from '../components/BulkStatusModal';
 import VendorNoteModal from '../components/VendorNoteModal';
+import ClientSpkDetailModal from '../components/ClientSpkDetailModal';
 import TabelPekerjaanModal from '../components/TabelPekerjaanModal';
 import AuditLogPanel from '../components/AuditLogPanel';
 import Pagination from '../components/Pagination';
@@ -75,6 +76,14 @@ const IconEye = () => (
   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4" aria-hidden="true">
     <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
     <circle cx="12" cy="12" r="3" />
+  </svg>
+);
+
+const IconInfo = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4" aria-hidden="true">
+    <circle cx="12" cy="12" r="10" />
+    <line x1="12" y1="16" x2="12" y2="12" />
+    <line x1="12" y1="8" x2="12.01" y2="8" />
   </svg>
 );
 
@@ -176,7 +185,12 @@ const MasterDashboard = ({ onSettingsSaved }) => {
   // Bulk Download States
   const [selectedSpkIds, setSelectedSpkIds] = useState([]);
   const [isDownloading, setIsDownloading] = useState(false);
+  const [downloadingSpkId, setDownloadingSpkId] = useState(null);
   const [downloadProgress, setDownloadProgress] = useState({ current: 0, total: 0 });
+  const [detailSpkId, setDetailSpkId] = useState(null);
+  const [vendorNoteRefreshKey, setVendorNoteRefreshKey] = useState(0);
+  const [deletingSpk, setDeletingSpk] = useState(false);
+  const spkDeleteDialogRef = useRef(null);
   
   // Settings State
   const [settingsSubTab, setSettingsSubTab] = useState('users');
@@ -458,6 +472,16 @@ const MasterDashboard = ({ onSettingsSaved }) => {
     }
   }, [vendorToDelete]);
 
+  useEffect(() => {
+    const dialog = spkDeleteDialogRef.current;
+    if (!dialog) return;
+    if (spkToDelete) {
+      if (!dialog.open) dialog.showModal();
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [spkToDelete]);
+
   const handleSwitchTab = (nextTab) => {
     if (nextTab === activeTab) return;
     setErrorMsg('');
@@ -505,7 +529,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
             const label = data.spk.nomorSPK || data.spk.vehicle?.nomor_polisi || 'SPK';
             const noticeText = data.type === 'PEKERJAAN_UPDATED'
               ? `Update real-time: Tabel Pekerjaan (Lembar 5) ${label} disesuaikan${data.actorName ? ` (oleh ${data.actorName})` : ''}.`
-              : `Update real-time: ${label} berstatus ${data.spk.status}${data.actorName ? ` (oleh ${data.actorName})` : ''}.`;
+              : `Update real-time: ${label} berstatus ${formatSpkStatus(data.spk.status)}${data.actorName ? ` (oleh ${data.actorName})` : ''}.`;
             showLiveNotice(noticeText);
           }
         } else if (data.type === 'BULK_TRANSITIONED') {
@@ -545,12 +569,19 @@ const MasterDashboard = ({ onSettingsSaved }) => {
           showLiveNotice(`Update real-time: SPK ${data.nomorSPK || ''} dipindahkan ke status ${formatSpkStatus(data.status)} oleh Admin.`);
         } else if (data.type === 'VENDOR_NOTE') {
           const label = data.spk?.nomorSPK || data.spk?.vehicle?.nomor_polisi || 'SPK';
+          setVendorNoteRefreshKey((prev) => prev + 1);
           showLiveNotice(`Catatan bengkel baru pada ${label}${data.actorName ? ` (oleh ${data.actorName})` : ''}.`);
         } else if (data.type === 'DELETED') {
           setSpks((prev) => prev.filter((item) => item.id !== data.spkId));
           setSelectedSpkIds((prev) => prev.filter((id) => id !== data.spkId));
+          setDetailSpkId((prev) => (prev === data.spkId ? null : prev));
           if (isAdmin) loadTrashedSpks({ silent: true });
-          showLiveNotice(`Update real-time: SPK ${data.nomorSPK || ''} dipindahkan ke SPK Terhapus.`);
+          const deletedLabel = data.nomorSPK ? `SPK ${data.nomorSPK}` : 'Pengajuan SPK';
+          showLiveNotice(
+            isAdmin
+              ? `Update real-time: ${deletedLabel} dipindahkan ke SPK Terhapus.`
+              : `Update real-time: ${deletedLabel} telah dibatalkan.`
+          );
         } else if (data.type === 'BULK_DELETED' || data.type === 'IMPORTED') {
           if (data.type === 'BULK_DELETED') {
             setSelectedSpkIds([]);
@@ -698,7 +729,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
 
   // --- CRUD Handlers --- //
   
-  // Helper to extract error message
+  // Helper to extract error message (including JSON messages returned inside Blob responses)
   const getErrorMessage = (err) => {
     if (!err.response) return 'Gagal terhubung ke server (Network Error). Pastikan backend aktif.';
     if (err.response.status === 413) return 'Ukuran logo maksimal 4 MB.';
@@ -706,6 +737,21 @@ const MasterDashboard = ({ onSettingsSaved }) => {
     const dataErr = err.response?.data?.error || err.response?.data?.message;
     if (typeof dataErr === 'string') return dataErr;
     return err.message || 'Terjadi kesalahan sistem.';
+  };
+
+  const getBlobErrorMessage = async (err) => {
+    const rawData = err?.response?.data;
+    if (rawData instanceof Blob) {
+      try {
+        const text = await rawData.text();
+        const parsed = JSON.parse(text);
+        if (typeof parsed?.error === 'string' && parsed.error.trim()) return parsed.error.trim();
+        if (typeof parsed?.message === 'string' && parsed.message.trim()) return parsed.message.trim();
+      } catch {
+        // fallback ke pesan standar di bawah
+      }
+    }
+    return getErrorMessage(err);
   };
 
   // Vehicle
@@ -793,11 +839,13 @@ const MasterDashboard = ({ onSettingsSaved }) => {
 
   // SPK
   const handleDeleteSPK = async () => {
-    if (!spkToDelete) return;
+    if (!spkToDelete || deletingSpk) return;
+    setDeletingSpk(true);
     try {
       await axios.delete(`${API}/spk/${spkToDelete.id}`);
       setSpks(prev => prev.filter(spk => spk.id !== spkToDelete.id));
       setSelectedSpkIds(prev => prev.filter(id => id !== spkToDelete.id));
+      setDetailSpkId(prev => (prev === spkToDelete.id ? null : prev));
       if (isAdmin) loadTrashedSpks({ silent: true });
       setSuccessMsg(
         isAdmin
@@ -807,8 +855,10 @@ const MasterDashboard = ({ onSettingsSaved }) => {
       setSpkToDelete(null);
       setTimeout(() => setSuccessMsg(''), 6000);
     } catch (err) {
-      setErrorMsg(`Gagal menghapus SPK: ${getErrorMessage(err)}`);
+      setErrorMsg(`${isAdmin ? 'Gagal menghapus SPK' : 'Gagal membatalkan pengajuan SPK'}: ${getErrorMessage(err)}`);
       setSpkToDelete(null);
+    } finally {
+      setDeletingSpk(false);
     }
   };
 
@@ -844,11 +894,14 @@ const MasterDashboard = ({ onSettingsSaved }) => {
       link.remove();
       window.URL.revokeObjectURL(blobUrl);
     } catch (err) {
-      setErrorMsg(`Gagal mengekspor ${format.toUpperCase()}: ${getErrorMessage(err)}`);
+      const errMsg = await getBlobErrorMessage(err);
+      setErrorMsg(`Gagal mengekspor ${format.toUpperCase()}: ${errMsg}`);
     }
   };
 
   const handleDownloadProtectedPdf = async (spk) => {
+    if (!spk || downloadingSpkId === spk.id) return;
+    setDownloadingSpkId(spk.id);
     try {
       setErrorMsg('');
       const response = await axios.get(`${API}/spk/${spk.id}/download-pdf`, { responseType: 'blob' });
@@ -862,7 +915,10 @@ const MasterDashboard = ({ onSettingsSaved }) => {
       link.remove();
       window.URL.revokeObjectURL(blobUrl);
     } catch (err) {
-      setErrorMsg(`Gagal mengunduh PDF: ${getErrorMessage(err)}`);
+      const errMsg = await getBlobErrorMessage(err);
+      setErrorMsg(`Gagal mengunduh PDF: ${errMsg}`);
+    } finally {
+      setDownloadingSpkId(null);
     }
   };
 
@@ -942,7 +998,8 @@ const MasterDashboard = ({ onSettingsSaved }) => {
           zip.file(`SPK_${safeNum}_${safePlat}.pdf`, response.data);
         } catch (err) {
           failedCount += 1;
-          zip.file(`GAGAL_SPK_${safeNum}.txt`, `Gagal mengunduh PDF: ${getErrorMessage(err)}`);
+          const errMsg = await getBlobErrorMessage(err);
+          zip.file(`GAGAL_SPK_${safeNum}.txt`, `Gagal mengunduh PDF: ${errMsg}`);
         }
       }
 
@@ -1424,6 +1481,47 @@ const MasterDashboard = ({ onSettingsSaved }) => {
 
       {isAdmin && <BudgetWidget />}
 
+      {isClient && (
+        <div className="mb-5">
+          {user?.kendaraan ? (
+            <div className="bg-white border border-blue-200 rounded-xl p-4 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start sm:items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-lg bg-blue-50 border border-blue-200 flex items-center justify-center text-lg shrink-0" aria-hidden="true">
+                  🚗
+                </div>
+                <div className="min-w-0">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-blue-700 block">
+                    Kendaraan Dinas Terikat Anda
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                    <span className="font-extrabold text-base text-gray-900 uppercase">
+                      {user.kendaraan.nomor_polisi}
+                    </span>
+                    {user.kendaraan.merek_type && (
+                      <span className="text-xs sm:text-sm text-gray-600 truncate">
+                        • {user.kendaraan.merek_type}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="px-2.5 py-1 rounded-full bg-gray-100 text-gray-700 border border-gray-200 font-semibold">
+                  Total Pengajuan: {spks.length}
+                </span>
+                <span className="px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200 font-semibold">
+                  Proses Aktif: {spks.filter((s) => ['PENGAJUAN', 'SPK_TERBIT', 'DALAM_PERBAIKAN'].includes(s.status)).length}
+                </span>
+              </div>
+            </div>
+          ) : (
+            <div role="alert" className="bg-amber-50 border-l-4 border-amber-500 rounded-xl p-3.5 text-xs sm:text-sm text-amber-900 shadow-xs">
+              <strong>Kendaraan dinas belum terhubung:</strong> Akun Anda belum ditautkan ke kendaraan dinas tertentu. Silakan hubungi Admin Rektorat agar kendaraan dinas Anda ditautkan sebelum mengajukan perbaikan SPK.
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Tabs: Grid menu rapi di mobile agar tidak terpotong, horizontal underline bar di desktop */}
       <div
         role="tablist"
@@ -1508,6 +1606,12 @@ const MasterDashboard = ({ onSettingsSaved }) => {
               );
 
               const { items: currentSpks, currentPage: safeSpkPage } = paginateItems(filteredSpks, spkPage, ROWS_PER_PAGE);
+              const selectableFilteredSpks = isClient
+                ? filteredSpks.filter((s) => !['PENGAJUAN', 'DITOLAK'].includes(s.status))
+                : filteredSpks;
+              const allSelectableChecked =
+                selectableFilteredSpks.length > 0 &&
+                selectableFilteredSpks.every((s) => selectedSpkIds.includes(s.id));
 
               const renderStatusActionButtons = (spk, isMobile = false) => {
                 const btnBase = isMobile
@@ -1718,7 +1822,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                       <div className="relative flex-1 min-w-0">
                         <input 
                           type="text" 
-                          placeholder="Cari No. SPK, Plat, Bengkel, Sopir, atau Tanggal..." 
+                          placeholder={isClient ? 'Cari No. SPK, Bengkel, atau Tanggal...' : 'Cari No. SPK, Plat, Bengkel, Sopir, atau Tanggal...'} 
                           className="border border-gray-300 rounded-lg pl-8 pr-8 py-2 text-sm w-full focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
                           value={searchKeyword}
                           onChange={(e) => {
@@ -1783,6 +1887,12 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                     </div>
                   )}
 
+                  {isClient && (
+                    <div className="bg-slate-50 border border-slate-200 text-slate-700 rounded-lg px-3.5 py-2.5 mb-4 text-xs leading-relaxed">
+                      <strong>Alur Pengajuan SPK:</strong> <strong>Pengajuan</strong> (masih bisa diedit/dibatalkan) → <strong>SPK Terbit</strong> (dokumen resmi &amp; PDF siap diunduh) → <strong>Dalam Perbaikan</strong> → <strong>Selesai</strong> → <strong>Arsip</strong>. Daftar ini menampilkan riwayat SPK yang diajukan melalui akun Anda; klik <strong>Detail</strong> pada baris SPK untuk melihat daftar kerusakan, alasan penolakan, foto bukti, dan nota.
+                    </div>
+                  )}
+
                   {/* Contextual Bulk Action Bar */}
                   {selectedSpkIds.length > 0 && (
                     <div className="sticky top-2 z-30 bg-blue-50/95 backdrop-blur-md border border-blue-200 rounded-xl p-3 mb-4 shadow-sm flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 transition-all duration-200">
@@ -1793,17 +1903,17 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                         <span className="font-semibold text-sm text-blue-900">
                           SPK Terpilih
                         </span>
-                        {selectedSpkIds.length < filteredSpks.length ? (
+                        {selectedSpkIds.length < selectableFilteredSpks.length ? (
                           <button
                             type="button"
-                            onClick={() => setSelectedSpkIds(filteredSpks.map(s => s.id))}
+                            onClick={() => setSelectedSpkIds(selectableFilteredSpks.map(s => s.id))}
                             className="cursor-pointer text-xs text-blue-700 hover:text-blue-900 font-medium underline transition-colors"
                           >
-                            Pilih semua {filteredSpks.length} SPK
+                            Pilih semua {selectableFilteredSpks.length} SPK{isClient ? ' siap unduh' : ''}
                           </button>
                         ) : (
                           <span className="text-xs text-blue-700 font-medium">
-                            (Semua {filteredSpks.length} SPK terpilih)
+                            (Semua {selectableFilteredSpks.length} SPK{isClient ? ' siap unduh' : ''} terpilih)
                           </span>
                         )}
                       </div>
@@ -1864,21 +1974,22 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                   {/* Mobile Card List (< md) */}
                   <div className="md:hidden space-y-3">
                     {filteredSpks.length > 0 && (
-                      <label className="flex items-center justify-between bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 text-xs font-semibold text-gray-700 cursor-pointer">
+                      <label className={`flex items-center justify-between bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 text-xs font-semibold text-gray-700 ${selectableFilteredSpks.length > 0 ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed'}`}>
                         <span className="flex items-center gap-2">
                           <input
                             type="checkbox"
-                            className="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500"
-                            checked={filteredSpks.length > 0 && selectedSpkIds.length === filteredSpks.length}
+                            disabled={selectableFilteredSpks.length === 0}
+                            className="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500 disabled:opacity-40"
+                            checked={allSelectableChecked}
                             onChange={(e) => {
                               if (e.target.checked) {
-                                setSelectedSpkIds(filteredSpks.map(s => s.id));
+                                setSelectedSpkIds(selectableFilteredSpks.map(s => s.id));
                               } else {
                                 setSelectedSpkIds([]);
                               }
                             }}
                           />
-                          Pilih Semua SPK ({filteredSpks.length})
+                          Pilih Semua SPK{isClient ? ' Siap Unduh' : ''} ({selectableFilteredSpks.length})
                         </span>
                         <span className="text-gray-500 font-normal">Hal {safeSpkPage}</span>
                       </label>
@@ -1891,6 +2002,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                     ) : (
                       currentSpks.map(spk => {
                         const canDownloadPdf = !['PENGAJUAN', 'DITOLAK'].includes(spk.status);
+                        const canSelectRow = !isClient || canDownloadPdf;
                         const canEdit = (isAdmin && spk.status !== 'ARSIP') || (isClient && spk.status === 'PENGAJUAN');
                         const canDelete = (isAdmin && spk.status !== 'ARSIP') || (isClient && spk.status === 'PENGAJUAN');
                         const isChecked = selectedSpkIds.includes(spk.id);
@@ -1903,10 +2015,12 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                             }`}
                           >
                             <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-gray-100">
-                              <label className="flex items-start gap-2.5 min-w-0 cursor-pointer">
+                              <label className={`flex items-start gap-2.5 min-w-0 ${canSelectRow ? 'cursor-pointer' : ''}`}>
                                 <input
                                   type="checkbox"
-                                  className="mt-0.5 w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500 shrink-0"
+                                  disabled={!canSelectRow}
+                                  title={!canSelectRow ? 'PDF resmi hanya dapat diunduh setelah SPK Terbit' : undefined}
+                                  className="mt-0.5 w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500 shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
                                   checked={isChecked}
                                   onChange={(e) => {
                                     if (e.target.checked) {
@@ -1956,6 +2070,13 @@ const MasterDashboard = ({ onSettingsSaved }) => {
 
                             {/* Tombol Aksi Dokumen & Monitoring */}
                             <div className="flex flex-wrap gap-1.5 pt-2.5 border-t border-gray-100">
+                              <button
+                                type="button"
+                                onClick={() => setDetailSpkId(spk.id)}
+                                className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200"
+                              >
+                                <IconInfo /> Detail
+                              </button>
                               {(canDownloadPdf || isAdmin) && (
                                 <Link
                                   to={`/print/${spk.id}`}
@@ -1975,10 +2096,11 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                               {canDownloadPdf && (
                                 <button
                                   type="button"
+                                  disabled={downloadingSpkId === spk.id}
                                   onClick={() => handleDownloadProtectedPdf(spk)}
-                                  className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-gray-100 hover:bg-purple-50 text-gray-700 hover:text-purple-700 border border-gray-200"
+                                  className="cursor-pointer disabled:cursor-not-allowed inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-gray-100 hover:bg-purple-50 text-gray-700 hover:text-purple-700 border border-gray-200 disabled:opacity-60"
                                 >
-                                  <IconDownload /> PDF
+                                  <IconDownload /> {downloadingSpkId === spk.id ? 'Mengunduh...' : 'PDF'}
                                 </button>
                               )}
                               {!['PENGAJUAN', 'DITOLAK'].includes(spk.status) && (isAdmin || isVendor) && (
@@ -2005,7 +2127,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                                   onClick={() => setSpkToDelete(spk)}
                                   className="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 ml-auto"
                                 >
-                                  <IconTrash /> Hapus
+                                  <IconTrash /> {isAdmin ? 'Hapus' : 'Batalkan'}
                                 </button>
                               )}
                             </div>
@@ -2023,12 +2145,14 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                           <th className="p-3 text-center w-10">
                             <input 
                               type="checkbox" 
-                              aria-label="Pilih semua SPK yang tampil"
-                              className="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500 cursor-pointer"
-                              checked={filteredSpks.length > 0 && selectedSpkIds.length === filteredSpks.length}
+                              disabled={selectableFilteredSpks.length === 0}
+                              aria-label={isClient ? 'Pilih semua SPK siap unduh' : 'Pilih semua SPK yang tampil'}
+                              title={isClient && selectableFilteredSpks.length === 0 ? 'Belum ada SPK berstatus terbit untuk diunduh' : undefined}
+                              className="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                              checked={allSelectableChecked}
                               onChange={(e) => {
                                 if (e.target.checked) {
-                                  setSelectedSpkIds(filteredSpks.map(s => s.id));
+                                  setSelectedSpkIds(selectableFilteredSpks.map(s => s.id));
                                 } else {
                                   setSelectedSpkIds([]);
                                 }
@@ -2047,6 +2171,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                         {filteredSpks.length === 0 && <tr><td colSpan={7} className="p-4 text-center">Belum ada data SPK yang sesuai.</td></tr>}
                         {currentSpks.map(spk => {
                           const canDownloadPdf = !['PENGAJUAN', 'DITOLAK'].includes(spk.status);
+                          const canSelectRow = !isClient || canDownloadPdf;
                           const canEdit = (isAdmin && spk.status !== 'ARSIP') || (isClient && spk.status === 'PENGAJUAN');
                           const canDelete = (isAdmin && spk.status !== 'ARSIP') || (isClient && spk.status === 'PENGAJUAN');
                           const spkLabel = spk.nomorSPK || spk.vehicle?.nomor_polisi || 'SPK';
@@ -2055,8 +2180,10 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                             <td className="p-3 text-center">
                               <input 
                                 type="checkbox"
+                                disabled={!canSelectRow}
+                                title={!canSelectRow ? 'PDF resmi hanya dapat diunduh setelah SPK Terbit' : undefined}
                                 aria-label={`Pilih ${spkLabel}`}
-                                className="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500 cursor-pointer"
+                                className="w-4 h-4 text-blue-600 rounded border-gray-300 focus:ring-blue-500 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                                 checked={selectedSpkIds.includes(spk.id)}
                                 onChange={(e) => {
                                   if (e.target.checked) {
@@ -2067,7 +2194,16 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                                 }}
                               />
                             </td>
-                            <td className="p-3 font-semibold text-gray-900">{spk.nomorSPK || <span className="text-xs italic text-gray-400">Menunggu Terbit</span>}</td>
+                            <td className="p-3 font-semibold text-gray-900">
+                              <button
+                                type="button"
+                                onClick={() => setDetailSpkId(spk.id)}
+                                className="cursor-pointer text-left hover:text-blue-700 hover:underline focus-visible:outline-2 focus-visible:outline-blue-600 rounded"
+                                title="Klik untuk melihat detail & progres SPK"
+                              >
+                                {spk.nomorSPK || <span className="text-xs italic text-gray-500 font-normal">Menunggu Terbit</span>}
+                              </button>
+                            </td>
                             <td className="p-3 hidden md:table-cell">{spk.tanggalLaporan}</td>
                             <td className="p-3 font-medium text-gray-800">{spk.vehicle?.nomor_polisi || '-'}</td>
                             <td className="p-3">{spk.vendor?.nama_bengkel || <span className="text-xs italic text-gray-400">Belum ditetapkan</span>}</td>
@@ -2077,20 +2213,34 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                                   {formatSpkStatus(spk.status)}
                                 </span>
                                 {spk.status === 'DITOLAK' && spk.alasan_penolakan && (
-                                  <span className="text-[11px] text-red-600 max-w-[160px] truncate" title={spk.alasan_penolakan}>
+                                  <button
+                                    type="button"
+                                    onClick={() => setDetailSpkId(spk.id)}
+                                    className="cursor-pointer text-[11px] text-red-600 hover:underline max-w-[160px] truncate"
+                                    title={`Klik untuk membaca lengkap: ${spk.alasan_penolakan}`}
+                                  >
                                     Alasan: {spk.alasan_penolakan}
-                                  </span>
+                                  </button>
                                 )}
                                 {renderStatusActionButtons(spk, false)}
                               </div>
                             </td>
                             <td className="p-3 text-center whitespace-nowrap">
                               <div className="inline-flex items-center justify-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => setDetailSpkId(spk.id)}
+                                  className="cursor-pointer p-1.5 rounded-md text-gray-600 hover:text-blue-700 hover:bg-blue-50 transition-colors"
+                                  title="Detail Progres, Kerusakan & Bukti SPK"
+                                  aria-label={`Detail ${spkLabel}`}
+                                >
+                                  <IconInfo />
+                                </button>
                                 {(canDownloadPdf || isAdmin) && (
                                   <Link
                                     to={`/print/${spk.id}`}
                                     className="p-1.5 rounded-md text-gray-600 hover:text-blue-700 hover:bg-blue-50 transition-colors"
-                                    title="Pratinjau Dokumen SPK"
+                                    title="Pratinjau Dokumen SPK (5 Lembar)"
                                     aria-label={`Pratinjau Dokumen ${spkLabel}`}
                                   >
                                     <IconEye />
@@ -2100,7 +2250,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                                   <Link
                                     to={`/edit-spk/${spk.id}`}
                                     className="p-1.5 rounded-md text-gray-600 hover:text-green-700 hover:bg-green-50 transition-colors"
-                                    title="Edit Data SPK"
+                                    title={isClient ? 'Edit Pengajuan SPK' : 'Edit Data SPK'}
                                     aria-label={`Edit ${spkLabel}`}
                                   >
                                     <IconEdit />
@@ -2109,12 +2259,17 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                                 {canDownloadPdf && (
                                   <button
                                     type="button"
+                                    disabled={downloadingSpkId === spk.id}
                                     onClick={() => handleDownloadProtectedPdf(spk)}
-                                    className="cursor-pointer p-1.5 rounded-md text-gray-600 hover:text-purple-700 hover:bg-purple-50 transition-colors"
-                                    title="Unduh PDF Resmi"
+                                    className="cursor-pointer disabled:cursor-not-allowed p-1.5 rounded-md text-gray-600 hover:text-purple-700 hover:bg-purple-50 transition-colors disabled:opacity-50"
+                                    title={downloadingSpkId === spk.id ? 'Sedang menyiapkan PDF...' : 'Unduh PDF Resmi'}
                                     aria-label={`Unduh PDF ${spkLabel}`}
                                   >
-                                    <IconDownload />
+                                    {downloadingSpkId === spk.id ? (
+                                      <span className="inline-block w-4 h-4 border-2 border-purple-600 border-t-transparent rounded-full animate-spin" aria-hidden="true" />
+                                    ) : (
+                                      <IconDownload />
+                                    )}
                                   </button>
                                 )}
                                 {!['PENGAJUAN', 'DITOLAK'].includes(spk.status) && (isAdmin || isVendor) && (
@@ -2144,8 +2299,8 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                                     type="button"
                                     onClick={() => setSpkToDelete(spk)}
                                     className="cursor-pointer p-1.5 rounded-md text-gray-500 hover:text-red-700 hover:bg-red-50 transition-colors"
-                                    title="Pindahkan ke SPK Terhapus (Soft Delete)"
-                                    aria-label={`Hapus ${spkLabel}`}
+                                    title={isAdmin ? 'Pindahkan ke SPK Terhapus (Soft Delete)' : 'Batalkan Pengajuan SPK'}
+                                    aria-label={`${isAdmin ? 'Hapus' : 'Batalkan'} ${spkLabel}`}
                                   >
                                     <IconTrash />
                                   </button>
@@ -3523,10 +3678,32 @@ const MasterDashboard = ({ onSettingsSaved }) => {
         />
       )}
 
+      {/* Modal Detail & Progres SPK (Read-Only, Real-Time Synced, Native Dialog) */}
+      {detailSpkId && (() => {
+        const activeDetailSpk = spks.find((item) => item.id === detailSpkId);
+        if (!activeDetailSpk) return null;
+        const canDownloadDetailPdf = !['PENGAJUAN', 'DITOLAK'].includes(activeDetailSpk.status);
+        const canEditDetailSpk =
+          (isAdmin && activeDetailSpk.status !== 'ARSIP') ||
+          (isClient && activeDetailSpk.status === 'PENGAJUAN');
+        return (
+          <ClientSpkDetailModal
+            spk={activeDetailSpk}
+            canEdit={canEditDetailSpk}
+            canDownloadPdf={canDownloadDetailPdf}
+            downloadingPdf={downloadingSpkId === activeDetailSpk.id}
+            onDownloadPdf={handleDownloadProtectedPdf}
+            onOpenVendorNotes={(targetSpk) => setVendorNoteSpk(targetSpk)}
+            onClose={() => setDetailSpkId(null)}
+          />
+        );
+      })()}
+
       {/* Modal Catatan Kendala & Estimasi Bengkel */}
       {vendorNoteSpk && (
         <VendorNoteModal
-          spk={vendorNoteSpk}
+          spk={spks.find((item) => item.id === vendorNoteSpk.id) || vendorNoteSpk}
+          refreshKey={vendorNoteRefreshKey}
           onClose={() => setVendorNoteSpk(null)}
           onNoteAdded={() => {
             setSuccessMsg('Catatan kendala / estimasi bengkel berhasil disimpan.');
@@ -3535,31 +3712,55 @@ const MasterDashboard = ({ onSettingsSaved }) => {
         />
       )}
 
-      {/* Modal Hapus SPK Tunggal (Soft Delete) */}
-      {spkToDelete && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="bg-white p-5 sm:p-6 rounded-xl w-full max-w-md shadow-xl text-center max-h-[90vh] overflow-y-auto">
-            <div className="text-amber-500 text-4xl mb-3">⚠️</div>
-            <h3 className="text-lg font-bold text-gray-800 mb-2">
+      {/* Modal Hapus / Batalkan SPK Tunggal (Native Dialog + Soft Delete) */}
+      <dialog
+        ref={spkDeleteDialogRef}
+        aria-labelledby="spk-delete-modal-title"
+        onCancel={(e) => {
+          if (deletingSpk) {
+            e.preventDefault();
+            return;
+          }
+          setSpkToDelete(null);
+        }}
+        className="m-auto p-0 rounded-xl w-[calc(100%-2rem)] max-w-md shadow-2xl border border-gray-200 bg-white max-h-[90vh] overflow-y-auto backdrop:bg-black/50 backdrop:backdrop-blur-xs"
+      >
+        {spkToDelete && (
+          <div className="p-5 sm:p-6 text-center">
+            <div className="text-amber-500 text-4xl mb-3" aria-hidden="true">⚠️</div>
+            <h1 id="spk-delete-modal-title" className="text-lg font-bold text-gray-800 mb-2">
               {isAdmin ? 'Pindahkan ke SPK Terhapus?' : 'Batalkan Pengajuan SPK?'}
-            </h3>
+            </h1>
             <p className="text-gray-600 text-sm mb-3">
               SPK: <span className="font-bold text-gray-900">{spkToDelete.nomorSPK || `Pengajuan (${spkToDelete.vehicle?.nomor_polisi || '-'})`}</span>
             </p>
             <p className="text-xs text-gray-500 bg-gray-50 border border-gray-200 rounded-lg p-3 mb-5 leading-relaxed">
               {isAdmin
                 ? 'Data tidak dihapus permanen (Soft Delete). Anda masih dapat melihat dan memulihkan SPK ini kapan saja melalui tombol "SPK Terhapus".'
-                : 'Pengajuan yang belum diterbitkan ini akan dibatalkan dari daftar Anda.'}
+                : 'Pengajuan yang belum diterbitkan ini akan dibatalkan dari daftar Anda. SPK yang sudah terbit tidak dapat dibatalkan oleh pengemudi.'}
             </p>
             <div className="flex flex-col-reverse sm:flex-row justify-center gap-2.5 sm:gap-3">
-              <button type="button" onClick={() => setSpkToDelete(null)} className="cursor-pointer w-full sm:w-auto px-5 py-2.5 text-gray-700 bg-gray-100 hover:bg-gray-200 font-semibold rounded-lg transition-colors">Batal</button>
-              <button type="button" onClick={handleDeleteSPK} className="cursor-pointer w-full sm:w-auto px-5 py-2.5 text-white bg-red-600 hover:bg-red-700 font-semibold rounded-lg transition-colors shadow">
-                {isAdmin ? 'Ya, Pindahkan ke Terhapus' : 'Ya, Batalkan'}
+              <button
+                type="button"
+                autoFocus
+                disabled={deletingSpk}
+                onClick={() => setSpkToDelete(null)}
+                className="cursor-pointer disabled:cursor-not-allowed w-full sm:w-auto px-5 py-2.5 text-gray-700 bg-gray-100 hover:bg-gray-200 font-semibold rounded-lg transition-colors disabled:opacity-50"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={deletingSpk}
+                onClick={handleDeleteSPK}
+                className="cursor-pointer disabled:cursor-not-allowed w-full sm:w-auto px-5 py-2.5 text-white bg-red-600 hover:bg-red-700 font-semibold rounded-lg transition-colors shadow disabled:opacity-60"
+              >
+                {deletingSpk ? 'Memproses...' : (isAdmin ? 'Ya, Pindahkan ke Terhapus' : 'Ya, Batalkan Pengajuan')}
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </dialog>
 
       {/* Modal Konfirmasi Hapus Massal SPK (Pengaman Ketik "HAPUS") */}
       {showBulkDeleteModal && isAdmin && (() => {

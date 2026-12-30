@@ -1266,6 +1266,30 @@ router.post('/import', authorizeRoles('ADMIN'), async (req, res) => {
   }
 });
 
+const CLIENT_RESTRICTED_PUT_FIELDS = new Set([
+  'vehicleId',
+  'vendorId',
+  'tanggalPersetujuan',
+  'tanggalMasukBengkel',
+  'masaGaransi',
+  'foto_hasil_perbaikan',
+  'nota_url',
+  'rincian_biaya'
+]);
+
+const isValidSafeUrl = (value) => {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return true;
+  try {
+    const parsedUrl = new URL(trimmed);
+    return parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:';
+  } catch {
+    return false;
+  }
+};
+
 // PUT — update data SPK (dilarang mengubah status atau menyentuh SPK berstatus ARSIP)
 router.put('/:id', authorizeRoles('ADMIN', 'CLIENT'), async (req, res) => {
   try {
@@ -1290,6 +1314,16 @@ router.put('/:id', authorizeRoles('ADMIN', 'CLIENT'), async (req, res) => {
             body: { message: 'Akses ditolak: CLIENT hanya dapat mengedit pengajuan miliknya saat status masih PENGAJUAN.', error: 'Akses ditolak: CLIENT hanya dapat mengedit pengajuan miliknya saat status masih PENGAJUAN.' }
           };
         }
+        if (
+          Object.hasOwn(req.body || {}, 'vehicleId') &&
+          req.body.vehicleId &&
+          String(req.body.vehicleId) !== String(data.vehicleId)
+        ) {
+          return {
+            status: 403,
+            body: { message: 'Akses ditolak: Pengemudi tidak dapat mengganti kendaraan pada pengajuan SPK.', error: 'Akses ditolak: Pengemudi tidak dapat mengganti kendaraan pada pengajuan SPK.' }
+          };
+        }
       }
 
       if (Object.hasOwn(req.body || {}, 'status')) {
@@ -1299,15 +1333,90 @@ router.put('/:id', authorizeRoles('ADMIN', 'CLIENT'), async (req, res) => {
         };
       }
 
+      const VALID_FILL_TYPES = new Set(['Otomatis', 'Manual']);
       const sanitizedUpdates = {};
       for (const field of EDITABLE_FIELDS) {
-        if (Object.hasOwn(req.body || {}, field)) {
-          if (req.user.role === 'CLIENT' && ['vendorId', 'tanggalPersetujuan'].includes(field)) {
-            continue;
+        if (!Object.hasOwn(req.body || {}, field)) continue;
+        if (req.user.role === 'CLIENT' && CLIENT_RESTRICTED_PUT_FIELDS.has(field)) {
+          continue;
+        }
+        sanitizedUpdates[field] = req.body[field];
+      }
+
+      if (Object.hasOwn(sanitizedUpdates, 'daftarKerusakan')) {
+        if (!Array.isArray(sanitizedUpdates.daftarKerusakan)) {
+          return { status: 400, body: { error: 'Daftar keluhan/kerusakan harus berupa daftar teks.' } };
+        }
+        const cleanedKerusakan = sanitizedUpdates.daftarKerusakan
+          .map((item) => (typeof item === 'string' ? item.trim() : ''))
+          .filter((item) => item.length > 0);
+        if (cleanedKerusakan.length === 0) {
+          return { status: 400, body: { error: 'Daftar keluhan/kerusakan wajib diisi minimal 1 item.' } };
+        }
+        if (cleanedKerusakan.length > 30) {
+          return { status: 400, body: { error: 'Daftar kerusakan maksimal 30 item.' } };
+        }
+        sanitizedUpdates.daftarKerusakan = cleanedKerusakan;
+      }
+
+      if (Object.hasOwn(sanitizedUpdates, 'tanggalLaporan')) {
+        const tgl = typeof sanitizedUpdates.tanggalLaporan === 'string' ? sanitizedUpdates.tanggalLaporan.trim() : '';
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(tgl)) {
+          return { status: 400, body: { error: 'Format Tanggal Laporan harus YYYY-MM-DD.' } };
+        }
+        sanitizedUpdates.tanggalLaporan = tgl;
+        if (!data.nomorSPK) {
+          const parsedYear = Number(tgl.slice(0, 4));
+          if (Number.isInteger(parsedYear) && parsedYear >= 2000 && parsedYear <= 2100) {
+            sanitizedUpdates.tahun = parsedYear;
           }
-          sanitizedUpdates[field] = req.body[field];
         }
       }
+
+      if (Object.hasOwn(sanitizedUpdates, 'tanggalPengecekan')) {
+        const tglCek = typeof sanitizedUpdates.tanggalPengecekan === 'string' ? sanitizedUpdates.tanggalPengecekan.trim() : '';
+        if (tglCek && !/^\d{4}-\d{2}-\d{2}$/.test(tglCek)) {
+          return { status: 400, body: { error: 'Format Tanggal Pemeriksaan harus YYYY-MM-DD.' } };
+        }
+        sanitizedUpdates.tanggalPengecekan = tglCek || null;
+      }
+
+      for (const modeField of ['penerimaType', 'pelaporType', 'tabelPekerjaanType']) {
+        if (Object.hasOwn(sanitizedUpdates, modeField) && sanitizedUpdates[modeField] && !VALID_FILL_TYPES.has(sanitizedUpdates[modeField])) {
+          return { status: 400, body: { error: 'Mode pengisian harus bernilai Otomatis atau Manual.' } };
+        }
+      }
+
+      if (Object.hasOwn(sanitizedUpdates, 'foto_kondisi_awal')) {
+        const rawPhoto = typeof sanitizedUpdates.foto_kondisi_awal === 'string' ? sanitizedUpdates.foto_kondisi_awal.trim() : '';
+        if (rawPhoto && !isValidSafeUrl(rawPhoto)) {
+          return { status: 400, body: { error: 'URL foto kondisi awal tidak valid.' } };
+        }
+        sanitizedUpdates.foto_kondisi_awal = rawPhoto || null;
+      }
+
+      if (Object.hasOwn(sanitizedUpdates, 'tabelPengecekan') && Array.isArray(sanitizedUpdates.tabelPengecekan)) {
+        sanitizedUpdates.tabelPengecekan = sanitizedUpdates.tabelPengecekan
+          .filter((row) => row && typeof row === 'object')
+          .map((row) => ({
+            komponenRusak: typeof row.komponenRusak === 'string' ? row.komponenRusak.trim() : '',
+            rekomendasi: typeof row.rekomendasi === 'string' ? row.rekomendasi.trim() : '',
+            keterangan: typeof row.keterangan === 'string' ? row.keterangan.trim() : ''
+          }))
+          .filter((row) => row.komponenRusak || row.rekomendasi || row.keterangan);
+      }
+
+      if (Object.hasOwn(sanitizedUpdates, 'tabelPekerjaan') && Array.isArray(sanitizedUpdates.tabelPekerjaan)) {
+        sanitizedUpdates.tabelPekerjaan = sanitizedUpdates.tabelPekerjaan
+          .filter((row) => row && typeof row === 'object')
+          .map((row) => ({
+            jenisPekerjaan: typeof row.jenisPekerjaan === 'string' ? row.jenisPekerjaan.trim() : '',
+            satuan: row.satuan !== undefined && row.satuan !== null ? String(row.satuan).trim() : '',
+            kuantitas: row.kuantitas !== undefined && row.kuantitas !== null ? String(row.kuantitas).trim() : ''
+          }))
+          .filter((row) => row.jenisPekerjaan || row.satuan || row.kuantitas);
+      }
+
       sanitizedUpdates.updated_by = req.user.id;
 
       await data.update(sanitizedUpdates, { transaction });
