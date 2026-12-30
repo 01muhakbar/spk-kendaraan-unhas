@@ -130,7 +130,7 @@ function upload({ type = 'image/png', size = 32, field = 'logo' } = {}) {
 }
 
 test('all models are registered before schema preparation', async () => {
-  assert.deepEqual(Object.keys(sequelize.models).sort(), ['AuditLog', 'RiwayatLegalitas', 'SPK', 'Signatory', 'SystemSetting', 'User', 'Vehicle', 'VendorMaster']);
+  assert.deepEqual(Object.keys(sequelize.models).sort(), ['AuditLog', 'InvoiceBatch', 'RiwayatLegalitas', 'SPK', 'Signatory', 'SystemSetting', 'User', 'Vehicle', 'VendorMaster']);
   const sync = mock.method(sequelize, 'sync', async (...args) => assert.deepEqual(args, [{ alter: true }]));
   await models.syncDatabase();
   assert.equal(sync.mock.callCount(), 1);

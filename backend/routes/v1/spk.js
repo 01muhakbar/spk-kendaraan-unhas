@@ -287,6 +287,8 @@ const buildExportRows = (list) => list.map((spk) => {
     etaPart: indentObj?.eta_part || '',
     coPendingCount,
     coApprovedTotal,
+    statusPembayaran: spk.is_warranty_claim ? 'Klaim Garansi (Rp 0)' : (spk.status_pembayaran || (spk.status === 'ARSIP' ? 'SIAP_DITAGIH' : '')),
+    klaimGaransi: spk.is_warranty_claim ? 'Ya' : 'Tidak',
     nomorPolisi: spk.vehicle?.nomor_polisi || '-',
     merekType: spk.vehicle?.merek_type || '-',
     namaBengkel: spk.vendor?.nama_bengkel || '-',
@@ -443,6 +445,7 @@ router.get('/export/csv', authorizeRoles('ADMIN', 'VENDOR'), async (req, res) =>
       'Tanggal Laporan', 'Tanggal Persetujuan', 'Tanggal Masuk Bengkel', 'Tanggal Selesai Bengkel',
       'Rekap Historis (Non-SLA)', 'Total Downtime (Hari)', 'Durasi Tunggu Part (Hari)', 'Active Repair Time (Hari)',
       'Status Fisik Kendaraan', 'ETA Part', 'Pengajuan Tambahan Pending', 'Biaya Tambahan Disetujui (Rp)',
+      'Status Pembayaran', 'Klaim Garansi',
       'No. Polisi', 'Merek/Type', 'Bengkel', 'Nomor Nota', 'Tanggal Nota',
       'Subtotal Sparepart (Rp)', 'Subtotal Jasa Service (Rp)', 'Grand Total (Rp)', 'Item Jasa Manual',
       'Daftar Kerusakan', 'Masa Garansi', 'Berakhir Garansi', 'Alasan Override Tanpa Nota', 'Override Oleh (ID)', 'Override Pada'
@@ -454,6 +457,7 @@ router.get('/export/csv', authorizeRoles('ADMIN', 'VENDOR'), async (req, res) =>
         r.tanggalLaporan, r.tanggalPersetujuan, r.tanggalMasukBengkel, r.tanggalSelesaiBengkel,
         r.rekapHistorisNonSla, r.totalDowntimeHari, r.durasiTungguPartHari, r.activeRepairHari,
         r.statusFisikKendaraan, r.etaPart, r.coPendingCount, r.coApprovedTotal,
+        r.statusPembayaran, r.klaimGaransi,
         r.nomorPolisi, r.merekType, r.namaBengkel, r.nomorNota, r.tanggalNota,
         r.subtotalSparepart, r.subtotalJasa, r.grandTotal, r.jumlahItemJasaManual,
         r.daftarKerusakan, r.masaGaransi, r.tanggalBerakhirGaransi, r.overrideReason, r.overrideBy, r.overrideAt
@@ -522,6 +526,193 @@ router.get('/events', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), (req, res) =>
   req.on('close', () => {
     removeClient(clientId);
   });
+});
+
+// GET /api/v1/spk/active-warranties — Daftar seluruh SPK bergaransi aktif + riwayat klaim garansi (ADMIN & VENDOR)
+router.get('/active-warranties', authorizeRoles('ADMIN', 'VENDOR'), async (req, res) => {
+  try {
+    if (req.user.role === 'VENDOR' && !req.user.bengkel_id) {
+      return res.status(403).json({ error: 'Akun bengkel belum terhubung dengan Master Bengkel.' });
+    }
+    const today = todayISO();
+    const vendorScope = req.user.role === 'VENDOR' ? { vendorId: req.user.bengkel_id } : {};
+
+    const [activeList, claimRows] = await Promise.all([
+      SPK.findAll({
+        where: {
+          ...vendorScope,
+          status: { [Op.in]: ['SELESAI', 'ARSIP'] },
+          tanggalBerakhirGaransi: { [Op.gte]: today }
+        },
+        include: SPK_INCLUDES,
+        order: [['tanggalBerakhirGaransi', 'ASC']]
+      }),
+      SPK.findAll({
+        where: {
+          ...vendorScope,
+          is_warranty_claim: true
+        },
+        include: SPK_INCLUDES,
+        order: [['createdAt', 'DESC']]
+      })
+    ]);
+
+    const claimsByParent = new Map();
+    for (const c of (claimRows || [])) {
+      const plain = toPlainSpk(c);
+      if (!plain.parent_spk_id) continue;
+      const key = String(plain.parent_spk_id);
+      if (!claimsByParent.has(key)) claimsByParent.set(key, []);
+      claimsByParent.get(key).push({
+        id: plain.id,
+        nomorSPK: plain.nomorSPK || '-',
+        status: plain.status,
+        tanggalLaporan: plain.tanggalLaporan || null,
+        warranty_claim_reason: plain.warranty_claim_reason || '',
+        daftarKerusakan: parseJSONArray(plain.daftarKerusakan)
+      });
+    }
+
+    const result = (activeList || []).map((item) => {
+      const plain = toPlainSpk(item);
+      const pek = parseJSONArray(plain.tabelPekerjaan)
+        .map((r) => (typeof r?.jenisPekerjaan === 'string' ? r.jenisPekerjaan.trim() : ''))
+        .filter(Boolean);
+      const daysRemaining = computeLeadTimeDays(today, plain.tanggalBerakhirGaransi);
+      const claims = claimsByParent.get(String(plain.id)) || [];
+      return {
+        id: plain.id,
+        nomorSPK: plain.nomorSPK || '-',
+        status: plain.status,
+        vehicleId: plain.vehicleId,
+        vendorId: plain.vendorId,
+        vehicle: plain.vehicle || null,
+        vendor: plain.vendor || null,
+        tanggalSelesaiBengkel: plain.tanggalSelesaiBengkel || null,
+        masaGaransi: plain.masaGaransi || null,
+        tanggalBerakhirGaransi: plain.tanggalBerakhirGaransi || null,
+        daysRemaining: daysRemaining !== null ? daysRemaining : 0,
+        items: pek.length > 0 ? pek : parseJSONArray(plain.daftarKerusakan).filter(Boolean),
+        claimCount: claims.length,
+        claims
+      };
+    });
+
+    return res.json(result);
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
+// POST /api/v1/spk/:id/warranty-claim — Buat SPK Klaim Garansi (Rp 0 / Non-Tagih) terhubung ke SPK Induk [Khusus ADMIN]
+router.post('/:id/warranty-claim', authorizeRoles('ADMIN'), async (req, res) => {
+  try {
+    const { daftarKerusakan, warranty_claim_reason, tanggalLaporan } = req.body || {};
+    const cleanReason = typeof warranty_claim_reason === 'string' ? warranty_claim_reason.trim() : '';
+    if (cleanReason.length < 3) {
+      return res.status(400).json({ error: 'Alasan / kronologi keluhan berulang untuk Klaim Garansi wajib diisi (minimal 3 karakter).' });
+    }
+    if (cleanReason.length > 1000) {
+      return res.status(400).json({ error: 'Alasan klaim garansi maksimal 1000 karakter.' });
+    }
+    if (!hasNonEmptyDamageList(daftarKerusakan)) {
+      return res.status(400).json({ error: 'Daftar keluhan/item yang diklaim garansi wajib diisi minimal 1 item.' });
+    }
+    const cleanedKerusakan = daftarKerusakan
+      .map((item) => (typeof item === 'string' ? item.trim() : ''))
+      .filter((item) => item.length > 0)
+      .slice(0, 30);
+
+    const resolvedDate = typeof tanggalLaporan === 'string' && ISO_DATE_RE.test(tanggalLaporan.trim())
+      ? tanggalLaporan.trim()
+      : todayISO();
+
+    const result = await sequelize.transaction(async (transaction) => {
+      const parentSpk = await SPK.findByPk(req.params.id, { include: SPK_INCLUDES, transaction });
+      if (!parentSpk) {
+        return { status: 404, body: { error: 'SPK induk tidak ditemukan.' } };
+      }
+      if (!['SELESAI', 'ARSIP'].includes(parentSpk.status)) {
+        return { status: 400, body: { error: 'Klaim garansi hanya dapat diajukan dari SPK yang sudah Selesai atau Arsip.' } };
+      }
+      const today = todayISO();
+      if (!parentSpk.tanggalBerakhirGaransi || String(parentSpk.tanggalBerakhirGaransi).slice(0, 10) < today) {
+        return { status: 400, body: { error: 'Masa garansi pada SPK induk sudah berakhir atau tidak bergaransi.' } };
+      }
+      if (!parentSpk.vendorId) {
+        return { status: 400, body: { error: 'SPK induk tidak memiliki bengkel pelaksana.' } };
+      }
+
+      const numberInfo = await allocateSPKNumber(transaction, { tanggalLaporan: resolvedDate });
+      const created = await SPK.create({
+        nomorSPK: numberInfo.nomorSPK,
+        nomorUrut: numberInfo.nomorUrut,
+        tahun: numberInfo.tahun,
+        tanggalLaporan: resolvedDate,
+        tanggalPersetujuan: resolvedDate,
+        daftarKerusakan: cleanedKerusakan,
+        tabelPengecekan: cleanedKerusakan.map((item) => ({
+          komponenRusak: item,
+          rekomendasi: `Klaim Garansi (SPK Induk: ${parentSpk.nomorSPK || parentSpk.id})`,
+          keterangan: cleanReason
+        })),
+        tabelPekerjaan: cleanedKerusakan.map((item) => ({
+          jenisPekerjaan: `[KLAIM GARANSI] ${item}`,
+          satuan: 'paket',
+          kuantitas: '1',
+          biayaSparepart: 0,
+          jasaService: 0,
+          jumlah: 0
+        })),
+        penerimaType: 'Otomatis',
+        pelaporType: 'Otomatis',
+        tabelPekerjaanType: 'Otomatis',
+        vehicleId: parentSpk.vehicleId,
+        vendorId: parentSpk.vendorId,
+        status: 'SPK_TERBIT',
+        tahap_perbaikan: 'DIKERJAKAN',
+        parent_spk_id: parentSpk.id,
+        is_warranty_claim: true,
+        warranty_claim_reason: cleanReason,
+        status_pembayaran: 'KLAIM_GARANSI',
+        created_by: req.user.id,
+        approved_by: req.user.id,
+        updated_by: req.user.id
+      }, { transaction });
+
+      await logAudit({
+        userId: req.user.id,
+        aksi: 'CREATE_WARRANTY_CLAIM',
+        entitas: 'SPK',
+        entitasId: created.id,
+        detailPerubahan: {
+          nomorSPK: created.nomorSPK,
+          parent_spk_id: parentSpk.id,
+          parent_nomorSPK: parentSpk.nomorSPK || null,
+          vehicleId: parentSpk.vehicleId,
+          vendorId: parentSpk.vendorId,
+          warranty_claim_reason: cleanReason
+        },
+        ipAddress: getClientIp(req),
+        transaction
+      });
+
+      const reloaded = await SPK.findByPk(created.id, { include: SPK_INCLUDES, transaction });
+      return { status: 201, body: reloaded || created };
+    });
+
+    if (result.status === 201) {
+      broadcastSpkEvent({
+        type: 'CREATED',
+        spk: toPlainSpk(result.body),
+        actorName: req.user.nama_lengkap,
+        actorRole: req.user.role
+      });
+    }
+    return res.status(result.status).json(result.body);
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
 });
 
 // GET /api/v1/spk/active-warranty/:vehicleId — Cek garansi aktif sebelumnya untuk kendaraan (Cost Avoidance)
@@ -2732,8 +2923,9 @@ const applySpkTransition = async ({
       )
     );
     const hasAdminOverrideNote = isAdmin && trimmedAdminNote !== '';
+    const isWarrantyClaim = Boolean(spk.is_warranty_claim);
 
-    if (!hasAdminOverrideNote) {
+    if (!hasAdminOverrideNote && !isWarrantyClaim) {
       if ((!finalNota || String(finalNota).trim() === '') && !hasBiaya) {
         return {
           status: 400,
@@ -2796,7 +2988,10 @@ const applySpkTransition = async ({
       return { status: 400, body: { error: 'Konfirmasi serah terima sopir/pengguna wajib dicentang sebelum mengarsipkan SPK.' } };
     }
     const finalNotaForArchive = (nota_url && String(nota_url).trim()) || (spk.nota_url && String(spk.nota_url).trim()) || '';
-    if (!finalNotaForArchive) {
+    if (spk.is_warranty_claim) {
+      updates.override_tanpa_nota = false;
+      updates.status_pembayaran = 'KLAIM_GARANSI';
+    } else if (!finalNotaForArchive) {
       if (!allowAdminFullOverride) {
         return {
           status: 400,

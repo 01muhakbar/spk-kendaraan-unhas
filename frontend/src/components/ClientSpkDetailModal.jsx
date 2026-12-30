@@ -192,6 +192,33 @@ const ClientSpkDetailModal = ({
             </p>
           </div>
         ) : (
+          <div className="space-y-2.5">
+          {spk.is_warranty_claim && (
+            <div className="bg-indigo-50 border-l-4 border-indigo-600 rounded-r-lg p-3 text-xs text-indigo-950 space-y-1">
+              <p className="font-bold">🛡 SPK Klaim Garansi (Rp 0 — Tidak Ditagihkan Ulang)</p>
+              {spk.warranty_claim_reason && (
+                <p><strong>Alasan Klaim:</strong> {spk.warranty_claim_reason}</p>
+              )}
+            </div>
+          )}
+          {canViewFinancials && spk.status === 'ARSIP' && !spk.is_warranty_claim && spk.status_pembayaran && (
+            <div className={`rounded-lg px-3 py-2 text-xs border font-semibold ${
+              spk.status_pembayaran === 'LUNAS'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                : spk.status_pembayaran === 'VERIFIKASI_KEUANGAN'
+                ? 'bg-amber-50 border-amber-200 text-amber-900'
+                : 'bg-blue-50 border-blue-200 text-blue-900'
+            }`}>
+              Status Pembayaran Tagihan:{' '}
+              <strong>
+                {spk.status_pembayaran === 'LUNAS'
+                  ? 'Lunas / Dibayar'
+                  : spk.status_pembayaran === 'VERIFIKASI_KEUANGAN'
+                  ? 'Dalam Verifikasi Bagian Keuangan'
+                  : 'Sudah Diajukan dalam Rekap Invoice'}
+              </strong>
+            </div>
+          )}
           <div className="bg-gray-50 border border-gray-200 rounded-xl p-3.5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-[11px] font-bold uppercase tracking-wider text-gray-500">
@@ -290,6 +317,7 @@ const ClientSpkDetailModal = ({
                 <strong>Catatan Antrean:</strong> {spk.catatan_antrean}
               </p>
             )}
+          </div>
           </div>
         )}
 

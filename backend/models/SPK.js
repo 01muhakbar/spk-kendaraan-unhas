@@ -110,6 +110,27 @@ const SPK = sequelize.define('SPK', {
     type: DataTypes.JSON,
     allowNull: true
   },
+  invoice_batch_id: {
+    type: DataTypes.UUID,
+    allowNull: true
+  },
+  status_pembayaran: {
+    type: DataTypes.STRING(30),
+    allowNull: true
+  },
+  parent_spk_id: {
+    type: DataTypes.UUID,
+    allowNull: true
+  },
+  is_warranty_claim: {
+    type: DataTypes.BOOLEAN,
+    allowNull: false,
+    defaultValue: false
+  },
+  warranty_claim_reason: {
+    type: DataTypes.TEXT,
+    allowNull: true
+  },
   status: {
     type: DataTypes.ENUM('PENGAJUAN', 'SPK_TERBIT', 'DALAM_PERBAIKAN', 'SELESAI', 'ARSIP', 'DITOLAK'),
     allowNull: false,

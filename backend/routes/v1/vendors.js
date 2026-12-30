@@ -58,6 +58,8 @@ const findDuplicateVendorName = async (rawName, excludeId = null) => {
   }) || null;
 };
 
+const todayWitaIso = () => new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
 const attachVendorUsageCounts = async (vendors) => {
   const plainList = vendors.map((v) => toPlain(v));
   if (plainList.length === 0) return [];
@@ -65,11 +67,28 @@ const attachVendorUsageCounts = async (vendors) => {
   const vendorIds = plainList.map((v) => v.id).filter(Boolean);
   const spkCountMap = new Map();
   const userCountMap = new Map();
+  const workloadMap = new Map();
+  const todayIso = todayWitaIso();
+
+  const ensureWorkload = (key) => {
+    if (!workloadMap.has(key)) {
+      workloadMap.set(key, {
+        waiting_entry: 0,
+        in_progress: 0,
+        waiting_parts: 0,
+        waiting_approval: 0,
+        ready_pickup: 0,
+        active_total: 0,
+        active_warranty_count: 0
+      });
+    }
+    return workloadMap.get(key);
+  };
 
   try {
     const [spkRows, userRows] = await Promise.all([
       SPK.findAll({
-        attributes: ['vendorId'],
+        attributes: ['vendorId', 'status', 'tahap_perbaikan', 'tanggalBerakhirGaransi', 'deletedAt'],
         where: { vendorId: { [Op.in]: vendorIds } },
         paranoid: false
       }),
@@ -84,6 +103,26 @@ const attachVendorUsageCounts = async (vendors) => {
         if (!row?.vendorId) continue;
         const key = String(row.vendorId);
         spkCountMap.set(key, (spkCountMap.get(key) || 0) + 1);
+
+        if (row.deletedAt) continue;
+        const w = ensureWorkload(key);
+        if (row.status === 'SPK_TERBIT') {
+          w.waiting_entry += 1;
+        } else if (row.status === 'DALAM_PERBAIKAN') {
+          w.active_total += 1;
+          const stage = row.tahap_perbaikan || 'DIKERJAKAN';
+          if (stage === 'MENUNGGU_SPAREPART') w.waiting_parts += 1;
+          else if (stage === 'MENUNGGU_PERSETUJUAN') w.waiting_approval += 1;
+          else if (stage === 'SIAP_DIAMBIL') w.ready_pickup += 1;
+          else w.in_progress += 1;
+        }
+        if (
+          ['SELESAI', 'ARSIP'].includes(row.status) &&
+          row.tanggalBerakhirGaransi &&
+          String(row.tanggalBerakhirGaransi).slice(0, 10) >= todayIso
+        ) {
+          w.active_warranty_count += 1;
+        }
       }
     }
 
@@ -101,7 +140,8 @@ const attachVendorUsageCounts = async (vendors) => {
   return plainList.map((v) => ({
     ...v,
     spk_count: spkCountMap.get(String(v.id)) || 0,
-    user_count: userCountMap.get(String(v.id)) || 0
+    user_count: userCountMap.get(String(v.id)) || 0,
+    workload: ensureWorkload(String(v.id))
   }));
 };
 

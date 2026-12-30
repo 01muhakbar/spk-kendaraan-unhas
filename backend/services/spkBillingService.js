@@ -55,7 +55,12 @@ const ensureBillingAuditColumns = async () => {
             ['status_antrean', { type: DataTypes.STRING(30), allowNull: true }],
             ['catatan_antrean', { type: DataTypes.STRING(250), allowNull: true }],
             ['change_orders', { type: DataTypes.JSON, allowNull: true }],
-            ['chat_meta', { type: DataTypes.JSON, allowNull: true }]
+            ['chat_meta', { type: DataTypes.JSON, allowNull: true }],
+            ['invoice_batch_id', { type: DataTypes.UUID, allowNull: true }],
+            ['status_pembayaran', { type: DataTypes.STRING(30), allowNull: true }],
+            ['parent_spk_id', { type: DataTypes.UUID, allowNull: true }],
+            ['is_warranty_claim', { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false }],
+            ['warranty_claim_reason', { type: DataTypes.TEXT, allowNull: true }]
           ];
           for (const [col, def] of defs) {
             if (!Object.hasOwn(spkCols, col)) {
@@ -65,6 +70,19 @@ const ensureBillingAuditColumns = async () => {
         }
       } catch {
         // Ignore when running mocked unit tests without real table
+      }
+
+      try {
+        const rawTables = await qi.showAllTables();
+        const existingTables = new Set(
+          (Array.isArray(rawTables) ? rawTables : []).map((t) => (typeof t === 'string' ? t : t.tableName || t.name || String(t)))
+        );
+        if (!existingTables.has('invoice_batches')) {
+          const InvoiceBatch = require('../models/InvoiceBatch');
+          await InvoiceBatch.sync();
+        }
+      } catch {
+        // Ignore in mocked test environments
       }
     } catch {
       // Non-fatal in mocked environments

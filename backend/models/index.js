@@ -7,6 +7,7 @@ const SystemSetting = require('./SystemSetting');
 const RiwayatLegalitas = require('./RiwayatLegalitas');
 const User = require('./User');
 const AuditLog = require('./AuditLog');
+const InvoiceBatch = require('./InvoiceBatch');
 
 // Register every model before schema preparation or request handling.
 const syncDatabase = async () => {
@@ -23,3 +24,4 @@ module.exports.SystemSetting = SystemSetting;
 module.exports.RiwayatLegalitas = RiwayatLegalitas;
 module.exports.User = User;
 module.exports.AuditLog = AuditLog;
+module.exports.InvoiceBatch = InvoiceBatch;

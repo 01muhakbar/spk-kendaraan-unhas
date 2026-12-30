@@ -17,6 +17,8 @@ import UploadNotaModal from '../components/UploadNotaModal';
 import RepairStageModal from '../components/RepairStageModal';
 import QueueStatusModal from '../components/QueueStatusModal';
 import ChangeOrderModal from '../components/ChangeOrderModal';
+import InvoiceBatchPanel from '../components/InvoiceBatchPanel';
+import ActiveWarrantyPanel from '../components/ActiveWarrantyPanel';
 import AuditLogPanel from '../components/AuditLogPanel';
 import Pagination from '../components/Pagination';
 import { ROWS_PER_PAGE, paginateItems } from '../utils/pagination';
@@ -171,6 +173,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
   const [bulkArchiving, setBulkArchiving] = useState(false);
   const [vendorNoteSpk, setVendorNoteSpk] = useState(null);
   const [changeOrderSpk, setChangeOrderSpk] = useState(null);
+  const [invoicePreselectIds, setInvoicePreselectIds] = useState([]);
   const [pekerjaanModalState, setPekerjaanModalState] = useState({ spk: null, tab: 'editor' });
   const [liveConnected, setLiveConnected] = useState(false);
   const [liveNotice, setLiveNotice] = useState('');
@@ -1000,6 +1003,10 @@ const MasterDashboard = ({ onSettingsSaved }) => {
 
   const handleMarkNotesRead = useCallback((spkId, chatMeta) => {
     setSpks((prev) => prev.map((item) => (item.id === spkId ? { ...item, chat_meta: chatMeta } : item)));
+  }, []);
+
+  const handleConsumePreselectedInvoices = useCallback(() => {
+    setInvoicePreselectIds([]);
   }, []);
 
   const handleBulkArchiveSPK = async () => {
@@ -1850,6 +1857,18 @@ const MasterDashboard = ({ onSettingsSaved }) => {
           <span>📋</span>
           <span>Riwayat SPK</span>
         </button>
+        {(isAdmin || isVendor) && (
+          <>
+            <button type="button" role="tab" aria-selected={activeTab === 'invoices'} onClick={() => handleSwitchTab('invoices')} className={tabClass('invoices')}>
+              <span>🧾</span>
+              <span>Tagihan &amp; Pembayaran</span>
+            </button>
+            <button type="button" role="tab" aria-selected={activeTab === 'warranties'} onClick={() => handleSwitchTab('warranties')} className={tabClass('warranties')}>
+              <span>🛡</span>
+              <span>Garansi Aktif</span>
+            </button>
+          </>
+        )}
         {isAdmin && (
           <>
             <button type="button" role="tab" aria-selected={activeTab === 'vehicles'} onClick={() => handleSwitchTab('vehicles')} className={tabClass('vehicles')}>
@@ -2587,6 +2606,9 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                     const archiveBlockedCount = selectedRecords.length - selectedRecords.filter(
                       (s) => s.status === 'SELESAI' && Boolean(s.nota_url && String(s.nota_url).trim())
                     ).length;
+                    const eligibleInvoiceRecords = selectedRecords.filter(
+                      (s) => s.status === 'ARSIP' && !s.invoice_batch_id && !s.is_warranty_claim && extractSpkBillingTotals(s).grandTotal > 0
+                    );
 
                     return (
                     <div className="sticky top-2 z-30 bg-blue-50/95 backdrop-blur-md border border-blue-200 rounded-xl p-3 mb-4 shadow-sm flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 transition-all duration-200">
@@ -2612,6 +2634,20 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                         )}
                       </div>
                       <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto">
+                        {(isAdmin || isVendor) && eligibleInvoiceRecords.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setInvoicePreselectIds(eligibleInvoiceRecords.map((s) => s.id));
+                              setSelectedSpkIds([]);
+                              handleSwitchTab('invoices');
+                            }}
+                            className="cursor-pointer bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 shadow-sm transition-all"
+                            title="Gabungkan SPK Arsip terpilih ke Rekap Tagihan / Invoice"
+                          >
+                            <span>🧾</span> Buat Rekap Tagihan ({eligibleInvoiceRecords.length})
+                          </button>
+                        )}
                         {isAdmin && (
                           <button
                             type="button"
@@ -2755,8 +2791,13 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                                   }}
                                 />
                                 <div className="min-w-0">
-                                  <div className="font-bold text-sm text-gray-900 break-words">
-                                    {spk.nomorSPK || <span className="text-xs italic text-gray-400 font-normal">Menunggu Terbit</span>}
+                                  <div className="font-bold text-sm text-gray-900 break-words flex flex-wrap items-center gap-1.5">
+                                    <span>{spk.nomorSPK || <span className="text-xs italic text-gray-400 font-normal">Menunggu Terbit</span>}</span>
+                                    {spk.is_warranty_claim && (
+                                      <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 border border-indigo-200 text-[10px] font-bold">
+                                        🛡 Klaim Garansi
+                                      </span>
+                                    )}
                                   </div>
                                   <div className="text-xs text-gray-500 mt-0.5">
                                     Tgl: {spk.tanggalLaporan || '-'}
@@ -3129,6 +3170,26 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                                     </span>
                                   );
                                 })()}
+                                {spk.is_warranty_claim && (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200 whitespace-nowrap">
+                                    🛡 Klaim Garansi (Rp 0)
+                                  </span>
+                                )}
+                                {(isAdmin || isVendor) && spk.status === 'ARSIP' && !spk.is_warranty_claim && spk.status_pembayaran && (
+                                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border whitespace-nowrap ${
+                                    spk.status_pembayaran === 'LUNAS'
+                                      ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                                      : spk.status_pembayaran === 'VERIFIKASI_KEUANGAN'
+                                      ? 'bg-amber-100 text-amber-900 border-amber-300'
+                                      : 'bg-blue-100 text-blue-800 border-blue-200'
+                                  }`}>
+                                    {spk.status_pembayaran === 'LUNAS'
+                                      ? '✅ Lunas'
+                                      : spk.status_pembayaran === 'VERIFIKASI_KEUANGAN'
+                                      ? '🔍 Verifikasi Keu.'
+                                      : '🧾 Diajukan Tagihan'}
+                                  </span>
+                                )}
                                 {/* Sub-status Dalam Perbaikan: Menunggu Sparepart / Siap Diambil */}
                                 {spk.status === 'DALAM_PERBAIKAN' && spk.tahap_perbaikan === 'MENUNGGU_SPAREPART' && (() => {
                                   const indentSt = getIndentAlertStatus(spk, todayLocalIso);
@@ -4190,17 +4251,32 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                       const spkCount = Number(v.spk_count || 0);
                       const userCount = Number(v.user_count || 0);
                       const isLinked = spkCount > 0 || userCount > 0;
+                      const wl = v.workload || {};
+                      const activeTotal = Number(wl.active_total || 0);
+                      const loadMeta = activeTotal >= 7
+                        ? { label: 'Padat', cls: 'bg-red-100 text-red-800 border-red-300' }
+                        : activeTotal >= 3
+                        ? { label: 'Normal', cls: 'bg-amber-100 text-amber-900 border-amber-300' }
+                        : { label: 'Ringan', cls: 'bg-emerald-100 text-emerald-800 border-emerald-300' };
                       return (
                         <div key={v.id} className="bg-white border border-gray-200 rounded-xl p-3.5 shadow-2xs space-y-2.5">
                           <div className="flex items-start justify-between gap-2">
                             <div className="font-bold text-sm text-gray-900">{v.nama_bengkel}</div>
-                            {isLinked && (
-                              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 shrink-0">
-                                Aktif Dipakai
-                              </span>
-                            )}
+                            <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border shrink-0 ${loadMeta.cls}`}>
+                              Beban {loadMeta.label} ({activeTotal} aktif)
+                            </span>
                           </div>
                           <div className="text-xs text-gray-600 whitespace-pre-line leading-relaxed">{v.alamat_kontak || '-'}</div>
+                          {/* Beban Kapasitas Aktif (Mobile) */}
+                          <div className="bg-slate-50 border border-slate-200 rounded-lg p-2 flex flex-wrap gap-1.5 text-[11px]">
+                            <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold">Dikerjakan: {wl.in_progress || 0}</span>
+                            <span className="px-2 py-0.5 rounded bg-yellow-50 text-yellow-900 border border-yellow-300 font-semibold">Tunggu Part: {wl.waiting_parts || 0}</span>
+                            <span className="px-2 py-0.5 rounded bg-teal-50 text-teal-800 border border-teal-200 font-semibold">Siap Diambil: {wl.ready_pickup || 0}</span>
+                            <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-semibold">Antre Masuk: {wl.waiting_entry || 0}</span>
+                            {(wl.active_warranty_count || 0) > 0 && (
+                              <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-semibold">🛡 Garansi: {wl.active_warranty_count}</span>
+                            )}
+                          </div>
                           <div className="flex flex-wrap gap-1.5 pt-1">
                             <span className="px-2 py-0.5 rounded-full text-[11px] font-bold border bg-emerald-50 text-emerald-800 border-emerald-200">
                               Jasa Service: {resolveVendorRate(v)}%
@@ -4211,6 +4287,11 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                             <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${userCount > 0 ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : 'bg-gray-50 text-gray-500 border-gray-200'}`}>
                               {userCount} Akun Vendor
                             </span>
+                            {isLinked && (
+                              <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                                Aktif Dipakai
+                              </span>
+                            )}
                           </div>
                           <div className="flex gap-2 pt-2 border-t border-gray-100">
                             <button
@@ -4244,6 +4325,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                         <th scope="col" className="p-3 whitespace-nowrap">Nama Bengkel</th>
                         <th scope="col" className="p-3 whitespace-nowrap">Alamat &amp; Kontak</th>
                         <th scope="col" className="p-3 whitespace-nowrap text-center">Tarif Jasa</th>
+                        <th scope="col" className="p-3 whitespace-nowrap">Beban Kapasitas Aktif</th>
                         <th scope="col" className="p-3 whitespace-nowrap">Keterkaitan</th>
                         <th scope="col" className="p-3 text-center whitespace-nowrap">Aksi</th>
                       </tr>
@@ -4251,7 +4333,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                     <tbody>
                       {filteredVendors.length === 0 ? (
                         <tr>
-                          <td colSpan={5} className="p-8 text-center text-gray-500">
+                          <td colSpan={6} className="p-8 text-center text-gray-500">
                             {hasVendorFilter ? (
                               <div className="space-y-2">
                                 <p className="font-medium text-gray-700">Tidak ada bengkel yang sesuai dengan pencarian.</p>
@@ -4273,6 +4355,13 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                           const spkCount = Number(v.spk_count || 0);
                           const userCount = Number(v.user_count || 0);
                           const isLinked = spkCount > 0 || userCount > 0;
+                          const wl = v.workload || {};
+                          const activeTotal = Number(wl.active_total || 0);
+                          const loadMeta = activeTotal >= 7
+                            ? { label: 'Padat', cls: 'bg-red-100 text-red-800 border-red-300' }
+                            : activeTotal >= 3
+                            ? { label: 'Normal', cls: 'bg-amber-100 text-amber-900 border-amber-300' }
+                            : { label: 'Ringan', cls: 'bg-emerald-100 text-emerald-800 border-emerald-300' };
                           return (
                             <tr key={v.id} className="border-b hover:bg-gray-50">
                               <td className="p-3 font-bold text-gray-900 align-top whitespace-nowrap">{v.nama_bengkel}</td>
@@ -4281,6 +4370,22 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                                 <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
                                   {resolveVendorRate(v)}%
                                 </span>
+                              </td>
+                              <td className="p-3 align-top">
+                                <div className="space-y-1.5">
+                                  <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border ${loadMeta.cls}`}>
+                                    {loadMeta.label} • {activeTotal} unit aktif
+                                  </span>
+                                  <div className="flex flex-wrap gap-1 text-[11px]">
+                                    <span className="px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold">Dikerjakan: {wl.in_progress || 0}</span>
+                                    <span className="px-1.5 py-0.2 rounded bg-yellow-50 text-yellow-900 border border-yellow-300 font-semibold">Tunggu Part: {wl.waiting_parts || 0}</span>
+                                    <span className="px-1.5 py-0.2 rounded bg-teal-50 text-teal-800 border border-teal-200 font-semibold">Siap Diambil: {wl.ready_pickup || 0}</span>
+                                    <span className="px-1.5 py-0.2 rounded bg-blue-50 text-blue-700 border border-blue-200 font-semibold">Antre Masuk: {wl.waiting_entry || 0}</span>
+                                    {(wl.active_warranty_count || 0) > 0 && (
+                                      <span className="px-1.5 py-0.2 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-semibold">🛡 Garansi: {wl.active_warranty_count}</span>
+                                    )}
+                                  </div>
+                                </div>
                               </td>
                               <td className="p-3 align-top whitespace-nowrap">
                                 <div className="flex flex-wrap gap-1.5">
@@ -4946,6 +5051,26 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                   );
                 })()}
               </div>
+            )}
+
+            {/* TAB: TAGIHAN & PEMBAYARAN (INVOICE BATCHING — ADMIN & VENDOR) */}
+            {activeTab === 'invoices' && (isAdmin || isVendor) && (
+              <InvoiceBatchPanel
+                preselectedSpkIds={invoicePreselectIds}
+                onConsumePreselected={handleConsumePreselectedInvoices}
+                onSpksMutated={() => fetchData('spk')}
+              />
+            )}
+
+            {/* TAB: GARANSI AKTIF & KLAIM GARANSI (ADMIN & VENDOR) */}
+            {activeTab === 'warranties' && (isAdmin || isVendor) && (
+              <ActiveWarrantyPanel
+                onWarrantyClaimCreated={(newClaimSpk) => {
+                  if (newClaimSpk) {
+                    setSpks((prev) => [newClaimSpk, ...prev.filter((x) => x.id !== newClaimSpk.id)]);
+                  }
+                }}
+              />
             )}
 
             {/* TAB: AUDIT LOGS */}
