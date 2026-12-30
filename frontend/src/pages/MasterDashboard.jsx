@@ -31,6 +31,29 @@ const SPK_STATUS_BADGE = {
   DITOLAK: 'bg-red-100 text-red-800 border-red-300'
 };
 
+const SIGNATORY_ROLE_META = {
+  DIREKTUR: {
+    label: 'Direktur',
+    badge: 'bg-purple-100 text-purple-800 border-purple-200',
+    usage: 'Pimpinan / Referensi'
+  },
+  KASUBDIT: {
+    label: 'Kepala Subdit',
+    badge: 'bg-blue-100 text-blue-800 border-blue-200',
+    usage: 'Lembar 4, 5 & SAMSAT'
+  },
+  KASI_TU: {
+    label: 'Kepala Seksi TU',
+    badge: 'bg-indigo-100 text-indigo-800 border-indigo-200',
+    usage: 'Lembar 2 SPK'
+  },
+  TEKNISI: {
+    label: 'Teknisi Otomotif',
+    badge: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+    usage: 'Lembar 3, 5 & Staf SAMSAT'
+  }
+};
+
 const ErrorAlert = ({ message }) => message ? (
   <div role="alert" className="bg-red-50 border-l-4 border-red-500 p-3 mb-4 text-sm text-red-700 rounded shadow-sm">
     <p className="font-bold">Perhatian</p>
@@ -126,6 +149,15 @@ const MasterDashboard = ({ onSettingsSaved }) => {
   const [vehicleLiveConnected, setVehicleLiveConnected] = useState(false);
   const [savingVehicle, setSavingVehicle] = useState(false);
   const vehicleSaveLock = useRef(false);
+  const [signatorySearchQuery, setSignatorySearchQuery] = useState('');
+  const [signatoryRoleFilter, setSignatoryRoleFilter] = useState('');
+  const [signatoryLiveConnected, setSignatoryLiveConnected] = useState(false);
+  const [savingSignatory, setSavingSignatory] = useState(false);
+  const signatorySaveLock = useRef(false);
+  const [signatoryToDelete, setSignatoryToDelete] = useState(null);
+  const [signatoryDeleteConfirmText, setSignatoryDeleteConfirmText] = useState('');
+  const [deletingSignatory, setDeletingSignatory] = useState(false);
+  const [signatoryDeleteError, setSignatoryDeleteError] = useState('');
   
   // Pagination State
   const [spkPage, setSpkPage] = useState(1);
@@ -261,6 +293,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
     if (typeof EventSource === 'undefined') return undefined;
     let userEs = null;
     let vehicleEs = null;
+    let signatoryEs = null;
     try {
       userEs = new EventSource(`${API}/admin/users/events`, { withCredentials: true });
       userEs.addEventListener('user_update', () => {
@@ -307,10 +340,32 @@ const MasterDashboard = ({ onSettingsSaved }) => {
       // fallback ignore
     }
 
+    const silentRefreshSignatories = async () => {
+      try {
+        const res = await axios.get(`${API}/signatories`);
+        setSignatories(Array.isArray(res.data) ? res.data : []);
+      } catch {
+        // silent ignore
+      }
+    };
+
+    try {
+      signatoryEs = new EventSource(`${API}/signatories/events`, { withCredentials: true });
+      signatoryEs.addEventListener('connected', () => setSignatoryLiveConnected(true));
+      signatoryEs.addEventListener('signatory_update', () => {
+        silentRefreshSignatories();
+      });
+      signatoryEs.onerror = () => setSignatoryLiveConnected(false);
+    } catch {
+      // fallback ignore
+    }
+
     return () => {
       if (userEs) userEs.close();
       if (vehicleEs) vehicleEs.close();
+      if (signatoryEs) signatoryEs.close();
       setVehicleLiveConnected(false);
+      setSignatoryLiveConnected(false);
     };
   }, [isAdmin, loadPendingUsersCount, loadTrashedSpks]);
 
@@ -970,23 +1025,61 @@ const MasterDashboard = ({ onSettingsSaved }) => {
   // Signatory
   const handleSaveSignatory = async (e) => {
     e.preventDefault();
+    if (signatorySaveLock.current) return;
+    signatorySaveLock.current = true;
+    setSavingSignatory(true);
     setErrorMsg('');
     try {
+      const payload = {
+        nama_lengkap: (signatoryForm.nama_lengkap || '').trim(),
+        nip_nik: (signatoryForm.nip_nik || '').trim(),
+        jabatan: (signatoryForm.jabatan || '').trim(),
+        kategori_peran: signatoryForm.kategori_peran || 'TEKNISI'
+      };
       if (editData) {
-        await axios.put(`${API}/signatories/${editData.id}`, signatoryForm);
+        await axios.put(`${API}/signatories/${editData.id}`, payload);
       } else {
-        await axios.post(`${API}/signatories`, signatoryForm);
+        await axios.post(`${API}/signatories`, payload);
       }
       setShowSignatoryModal(false);
+      setSuccessMsg(
+        editData
+          ? `Data pejabat/teknisi "${payload.nama_lengkap}" berhasil diperbarui.`
+          : `Data pejabat/teknisi "${payload.nama_lengkap}" berhasil ditambahkan.`
+      );
+      setTimeout(() => setSuccessMsg(''), 5000);
       fetchData('signatories');
-    } catch (err) { 
-      setErrorMsg(`Gagal menyimpan data pejabat: ${getErrorMessage(err)}`);
+    } catch (err) {
+      const errMsg = getErrorMessage(err);
+      setErrorMsg(errMsg.startsWith('NIP') || errMsg.startsWith('Peran') ? errMsg : `Gagal menyimpan data pejabat: ${errMsg}`);
+    } finally {
+      signatorySaveLock.current = false;
+      setSavingSignatory(false);
     }
   };
-  const handleDeleteSignatory = async (id) => {
-    if (window.confirm('Yakin hapus pejabat/teknisi ini?')) {
-      await axios.delete(`${API}/signatories/${id}`);
-      fetchData('signatories');
+
+  const openDeleteSignatoryModal = (signatory) => {
+    setSignatoryToDelete(signatory);
+    setSignatoryDeleteConfirmText('');
+    setSignatoryDeleteError('');
+  };
+
+  const handleConfirmDeleteSignatory = async () => {
+    if (!signatoryToDelete || deletingSignatory) return;
+    if (signatoryDeleteConfirmText.trim().toUpperCase() !== 'HAPUS') return;
+    setDeletingSignatory(true);
+    setSignatoryDeleteError('');
+    try {
+      await axios.delete(`${API}/signatories/${signatoryToDelete.id}`);
+      setSignatories((prev) => prev.filter((s) => s.id !== signatoryToDelete.id));
+      setSuccessMsg(`Data pejabat/teknisi "${signatoryToDelete.nama_lengkap}" berhasil dihapus.`);
+      setSignatoryToDelete(null);
+      setSignatoryDeleteConfirmText('');
+      setTimeout(() => setSuccessMsg(''), 5000);
+    } catch (err) {
+      setSignatoryDeleteError(getErrorMessage(err));
+    } finally {
+      setDeletingSignatory(false);
     }
   };
 
@@ -2265,88 +2358,255 @@ const MasterDashboard = ({ onSettingsSaved }) => {
             })()}
 
             {/* TAB: SIGNATORIES */}
-            {activeTab === 'signatories' && (
+            {activeTab === 'signatories' && (() => {
+              const roleCounts = signatories.reduce((acc, s) => {
+                if (s.kategori_peran) acc[s.kategori_peran] = (acc[s.kategori_peran] || 0) + 1;
+                return acc;
+              }, {});
+              const orderedRoles = ['DIREKTUR', 'KASUBDIT', 'KASI_TU', 'TEKNISI'];
+              const missingRequiredRoles = ['KASUBDIT', 'KASI_TU', 'TEKNISI'].filter((r) => !roleCounts[r]);
+
+              const q = (signatorySearchQuery || '').trim().toLowerCase();
+              const filteredSignatories = signatories.filter((s) => {
+                if (signatoryRoleFilter && s.kategori_peran !== signatoryRoleFilter) return false;
+                if (!q) return true;
+                return [s.nama_lengkap, s.nip_nik, s.jabatan, SIGNATORY_ROLE_META[s.kategori_peran]?.label]
+                  .some((val) => val && String(val).toLowerCase().includes(q));
+              });
+              const hasSignatoryFilter = Boolean(signatorySearchQuery || signatoryRoleFilter);
+
+              return (
               <div>
-                <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3 mb-4">
-                  <h2 className="text-lg sm:text-xl font-bold text-gray-800">Data Pejabat &amp; Teknisi</h2>
-                  <button type="button" onClick={() => openModal('signatory')} className={`${btnClass} w-full sm:w-auto text-center py-2.5 sm:py-2`}>
-                    + Tambah Pejabat
-                  </button>
+                <SuccessAlert message={successMsg} onClose={() => setSuccessMsg('')} />
+                <div className="flex flex-col gap-3 mb-4">
+                  <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3">
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                      <h2 className="text-lg sm:text-xl font-bold text-gray-800">Data Pejabat &amp; Teknisi</h2>
+                      <span
+                        className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full border whitespace-nowrap shrink-0 ${
+                          signatoryLiveConnected
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-gray-100 text-gray-500 border-gray-200'
+                        }`}
+                        title={signatoryLiveConnected ? 'Terhubung ke sinkronisasi real-time Pejabat & Teknisi (SSE)' : 'Menyambungkan pembaruan otomatis...'}
+                      >
+                        <span className={`w-2 h-2 rounded-full shrink-0 ${signatoryLiveConnected ? 'bg-emerald-500 animate-pulse' : 'bg-gray-400'}`}></span>
+                        {signatoryLiveConnected ? 'Live Sync' : 'Connecting...'}
+                      </span>
+                    </div>
+                    <button type="button" onClick={() => openModal('signatory')} className={`${btnClass} w-full sm:w-auto text-center py-2.5 sm:py-2`}>
+                      + Tambah Pejabat
+                    </button>
+                  </div>
+
+                  {missingRequiredRoles.length > 0 && (
+                    <div role="status" className="bg-amber-50 border-l-4 border-amber-500 text-amber-900 p-3 rounded text-xs leading-relaxed">
+                      <strong>Perhatian Cetak Dokumen:</strong> Peran wajib penandatangan SPK/SAMSAT yang belum terisi:{' '}
+                      <strong>{missingRequiredRoles.map((r) => SIGNATORY_ROLE_META[r]?.label || r).join(', ')}</strong>.
+                    </div>
+                  )}
+
+                  {/* Strip Ringkasan & Filter Cepat Peran */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setSignatoryRoleFilter('')}
+                        className={`cursor-pointer px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors ${
+                          !signatoryRoleFilter
+                            ? 'bg-blue-700 text-white border-blue-700 shadow-2xs'
+                            : 'bg-gray-50 hover:bg-gray-100 text-gray-700 border-gray-200'
+                        }`}
+                      >
+                        Semua ({signatories.length})
+                      </button>
+                      {orderedRoles.map((roleKey) => {
+                        const meta = SIGNATORY_ROLE_META[roleKey];
+                        const count = roleCounts[roleKey] || 0;
+                        const active = signatoryRoleFilter === roleKey;
+                        return (
+                          <button
+                            key={roleKey}
+                            type="button"
+                            onClick={() => setSignatoryRoleFilter(active ? '' : roleKey)}
+                            className={`cursor-pointer px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors ${
+                              active
+                                ? 'bg-blue-700 text-white border-blue-700 shadow-2xs'
+                                : 'bg-white hover:bg-gray-100 text-gray-700 border-gray-200'
+                            }`}
+                            title={meta.usage}
+                          >
+                            {meta.label} ({count})
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="relative w-full sm:w-64">
+                      <input
+                        type="text"
+                        aria-label="Cari pejabat atau teknisi"
+                        placeholder="Cari nama, NIP/NIK, jabatan..."
+                        className="border border-gray-300 rounded-lg pl-8 pr-8 py-1.5 text-sm w-full focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+                        value={signatorySearchQuery}
+                        onChange={(e) => setSignatorySearchQuery(e.target.value)}
+                      />
+                      <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400 text-xs pointer-events-none">🔍</span>
+                      {signatorySearchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setSignatorySearchQuery('')}
+                          className="cursor-pointer absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-0.5 rounded-full hover:bg-gray-100"
+                          title="Hapus pencarian"
+                          aria-label="Hapus pencarian"
+                        >
+                          ✕
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 </div>
 
                 {/* Mobile Card List (< md) */}
                 <div className="md:hidden space-y-3">
-                  {signatories.length === 0 ? (
+                  {filteredSignatories.length === 0 ? (
                     <div className="p-6 text-center text-sm text-gray-500 bg-gray-50 rounded-xl border border-gray-200">
-                      Belum ada data pejabat / teknisi.
+                      {hasSignatoryFilter ? (
+                        <div className="space-y-2">
+                          <p>Tidak ada pejabat/teknisi yang sesuai filter.</p>
+                          <button
+                            type="button"
+                            onClick={() => { setSignatorySearchQuery(''); setSignatoryRoleFilter(''); }}
+                            className="cursor-pointer text-xs font-semibold text-blue-600 underline"
+                          >
+                            Reset Filter
+                          </button>
+                        </div>
+                      ) : (
+                        'Belum ada data pejabat / teknisi.'
+                      )}
                     </div>
                   ) : (
-                    signatories.map(s => (
-                      <div key={s.id} className="bg-white border border-gray-200 rounded-xl p-3.5 shadow-2xs space-y-2">
-                        <div className="flex items-start justify-between gap-2 pb-2 border-b border-gray-100">
-                          <div>
-                            <div className="font-bold text-sm text-gray-900">{s.nama_lengkap}</div>
-                            <div className="text-xs text-gray-500 font-mono mt-0.5">NIP/NIK: {s.nip_nik || '-'}</div>
+                    filteredSignatories.map(s => {
+                      const meta = SIGNATORY_ROLE_META[s.kategori_peran] || { label: s.kategori_peran, badge: 'bg-gray-100 text-gray-700 border-gray-200', usage: '' };
+                      return (
+                        <div key={s.id} className="bg-white border border-gray-200 rounded-xl p-3.5 shadow-2xs space-y-2">
+                          <div className="flex items-start justify-between gap-2 pb-2 border-b border-gray-100">
+                            <div>
+                              <div className="font-bold text-sm text-gray-900">{s.nama_lengkap}</div>
+                              <div className="text-xs text-gray-500 font-mono mt-0.5">NIP/NIK: {s.nip_nik || '-'}</div>
+                            </div>
+                            <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border shrink-0 ${meta.badge}`}>
+                              {meta.label}
+                            </span>
                           </div>
-                          <span className="bg-gray-100 border border-gray-200 text-gray-700 px-2 py-0.5 rounded-full text-[11px] font-semibold shrink-0">
-                            {s.kategori_peran}
-                          </span>
+                          <div className="text-xs text-gray-700">
+                            <span className="text-gray-500 block text-[11px]">Jabatan Cetak</span>
+                            <span className="font-medium">{s.jabatan}</span>
+                            {meta.usage && <span className="block text-[11px] text-gray-500 mt-0.5">Digunakan pada: {meta.usage}</span>}
+                          </div>
+                          <div className="flex gap-2 pt-2 border-t border-gray-100">
+                            <button
+                              type="button"
+                              onClick={() => openModal('signatory', s)}
+                              className="cursor-pointer flex-1 bg-gray-100 hover:bg-green-50 text-gray-700 hover:text-green-700 border border-gray-200 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1"
+                            >
+                              <IconEdit /> Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openDeleteSignatoryModal(s)}
+                              className="cursor-pointer flex-1 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1"
+                            >
+                              <IconTrash /> Hapus
+                            </button>
+                          </div>
                         </div>
-                        <div className="text-xs text-gray-700">
-                          <span className="text-gray-400 block text-[11px]">Jabatan Cetak</span>
-                          <span className="font-medium">{s.jabatan}</span>
-                        </div>
-                        <div className="flex gap-2 pt-2 border-t border-gray-100">
-                          <button
-                            type="button"
-                            onClick={() => openModal('signatory', s)}
-                            className="flex-1 bg-gray-100 hover:bg-green-50 text-gray-700 hover:text-green-700 border border-gray-200 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1"
-                          >
-                            <span>✏️</span> Edit
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteSignatory(s.id)}
-                            className="flex-1 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1"
-                          >
-                            <span>🗑️</span> Hapus
-                          </button>
-                        </div>
-                      </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
 
                 {/* Desktop Table (>= md) */}
                 <div className="hidden md:block overflow-x-auto">
                   <table className="w-full text-left text-sm text-gray-600">
-                    <thead className="bg-gray-50 border-b">
+                    <thead className="bg-gray-50 border-b text-gray-700">
                       <tr>
                         <th className="p-3 whitespace-nowrap">Nama Lengkap</th>
                         <th className="p-3 whitespace-nowrap hidden md:table-cell">NIP / NIK</th>
                         <th className="p-3 whitespace-nowrap">Jabatan Cetak</th>
-                        <th className="p-3 whitespace-nowrap">Kategori (Role)</th>
+                        <th className="p-3 whitespace-nowrap">Kategori Peran</th>
                         <th className="p-3 text-center whitespace-nowrap">Aksi</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {signatories.map(s => (
-                        <tr key={s.id} className="border-b hover:bg-gray-50">
-                          <td className="p-3 font-bold">{s.nama_lengkap}</td>
-                          <td className="p-3 hidden md:table-cell">{s.nip_nik}</td>
-                          <td className="p-3">{s.jabatan}</td>
-                          <td className="p-3"><span className="bg-gray-200 text-gray-700 px-2 py-0.5 rounded text-xs">{s.kategori_peran}</span></td>
-                          <td className="p-3 text-center space-x-4">
-                            <button type="button" onClick={() => openModal('signatory', s)} className="text-gray-600 hover:text-green-600 transition-colors" title="Edit">✏️</button>
-                            <button type="button" onClick={() => handleDeleteSignatory(s.id)} className="text-gray-600 hover:text-red-600 transition-colors" title="Hapus">🗑️</button>
+                      {filteredSignatories.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="p-8 text-center text-gray-500">
+                            {hasSignatoryFilter ? (
+                              <div className="space-y-2">
+                                <p className="font-medium text-gray-700">Tidak ada pejabat/teknisi yang sesuai dengan filter.</p>
+                                <button
+                                  type="button"
+                                  onClick={() => { setSignatorySearchQuery(''); setSignatoryRoleFilter(''); }}
+                                  className="cursor-pointer text-xs font-semibold text-blue-600 hover:text-blue-800 underline"
+                                >
+                                  Reset Filter &amp; Pencarian
+                                </button>
+                              </div>
+                            ) : (
+                              'Belum ada data pejabat / teknisi.'
+                            )}
                           </td>
                         </tr>
-                      ))}
+                      ) : (
+                        filteredSignatories.map(s => {
+                          const meta = SIGNATORY_ROLE_META[s.kategori_peran] || { label: s.kategori_peran, badge: 'bg-gray-100 text-gray-700 border-gray-200', usage: '' };
+                          return (
+                            <tr key={s.id} className="border-b hover:bg-gray-50">
+                              <td className="p-3 font-bold text-gray-900">{s.nama_lengkap}</td>
+                              <td className="p-3 hidden md:table-cell font-mono text-xs text-gray-700">{s.nip_nik}</td>
+                              <td className="p-3 text-gray-800">{s.jabatan}</td>
+                              <td className="p-3">
+                                <span className={`inline-block px-2.5 py-0.5 rounded-full text-xs font-bold border whitespace-nowrap ${meta.badge}`}>
+                                  {meta.label}
+                                </span>
+                                {meta.usage && (
+                                  <span className="block text-[11px] text-gray-500 mt-0.5">{meta.usage}</span>
+                                )}
+                              </td>
+                              <td className="p-3 text-center whitespace-nowrap">
+                                <div className="inline-flex items-center justify-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => openModal('signatory', s)}
+                                    className="cursor-pointer p-1.5 rounded-md text-gray-600 hover:text-green-700 hover:bg-green-50 transition-colors"
+                                    title="Edit Data Pejabat / Teknisi"
+                                    aria-label={`Edit ${s.nama_lengkap}`}
+                                  >
+                                    <IconEdit />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => openDeleteSignatoryModal(s)}
+                                    className="cursor-pointer p-1.5 rounded-md text-gray-500 hover:text-red-700 hover:bg-red-50 transition-colors"
+                                    title="Hapus Data Pejabat / Teknisi (dilindungi untuk penandatangan terakhir)"
+                                    aria-label={`Hapus ${s.nama_lengkap}`}
+                                  >
+                                    <IconTrash />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
                     </tbody>
                   </table>
                 </div>
               </div>
-            )}
+              );
+            })()}
 
             {/* TAB: VENDORS */}
             {activeTab === 'vendors' && (
@@ -3445,28 +3705,189 @@ const MasterDashboard = ({ onSettingsSaved }) => {
       {/* Modal Signatory */}
       {showSignatoryModal && (
         <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="bg-white p-5 sm:p-6 rounded-xl w-full max-w-md shadow-xl max-h-[90vh] overflow-y-auto">
-            <h3 className="text-lg font-bold mb-4">{editData ? 'Edit Pejabat' : 'Tambah Pejabat Baru'}</h3>
+          <div className="bg-white p-5 sm:p-6 rounded-xl w-full max-w-md shadow-2xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-2 pb-3 border-b mb-4">
+              <div>
+                <h3 className="text-lg font-bold text-gray-800">{editData ? 'Edit Data Pejabat / Teknisi' : 'Tambah Pejabat / Teknisi Baru'}</h3>
+                <p className="text-xs text-gray-500 mt-0.5">Digunakan sebagai penandatangan resmi pada dokumen cetak SPK &amp; Surat SAMSAT.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSignatoryModal(false)}
+                className="cursor-pointer text-gray-400 hover:text-gray-700 p-1 rounded-lg hover:bg-gray-100"
+                title="Tutup Modal"
+                aria-label="Tutup Modal Pejabat"
+              >
+                ✕
+              </button>
+            </div>
             <ErrorAlert message={errorMsg} />
-            <form onSubmit={handleSaveSignatory}>
-              <label className="block text-xs font-semibold mb-1 text-gray-600">Nama Lengkap (beserta gelar)</label>
-              <input type="text" required className={inputClass} value={signatoryForm.nama_lengkap} onChange={e => setSignatoryForm({...signatoryForm, nama_lengkap: e.target.value})} />
-              <label className="block text-xs font-semibold mb-1 text-gray-600">NIP / NIK</label>
-              <input type="text" required className={inputClass} value={signatoryForm.nip_nik} onChange={e => setSignatoryForm({...signatoryForm, nip_nik: e.target.value})} />
-              <label className="block text-xs font-semibold mb-1 text-gray-600">Jabatan Cetak</label>
-              <input type="text" required className={inputClass} value={signatoryForm.jabatan} onChange={e => setSignatoryForm({...signatoryForm, jabatan: e.target.value})} />
-              <label className="block text-xs font-semibold mb-1 text-gray-600">Kategori Peran (Role)</label>
-              <select required className={inputClass} value={signatoryForm.kategori_peran} onChange={e => setSignatoryForm({...signatoryForm, kategori_peran: e.target.value})}>
-                <option value="DIREKTUR">Direktur (Penandatangan Lembar 4)</option>
-                <option value="KASUBDIT">Kepala Subdit (Lembar 4 & 5)</option>
-                <option value="KASI_TU">Kepala Seksi TU (Lembar 2)</option>
-                <option value="TEKNISI">Teknisi Otomotif (Lembar 3 & 5)</option>
-              </select>
-              <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 mt-4">
-                <button type="button" onClick={() => setShowSignatoryModal(false)} className="w-full sm:w-auto px-4 py-2.5 sm:py-2 text-gray-600 bg-gray-100 sm:bg-transparent hover:bg-gray-100 rounded-lg font-medium text-sm">Batal</button>
-                <button type="submit" className={`${btnClass} w-full sm:w-auto py-2.5 sm:py-2`}>Simpan</button>
+            <form onSubmit={handleSaveSignatory} className="space-y-3.5">
+              <div>
+                <label htmlFor="sig-nama" className="block text-xs font-semibold mb-1 text-gray-700">
+                  Nama Lengkap (beserta gelar) <span className="text-red-500">*</span>
+                </label>
+                <input
+                  id="sig-nama"
+                  type="text"
+                  required
+                  minLength={2}
+                  maxLength={120}
+                  disabled={savingSignatory}
+                  placeholder="Contoh: Baharuddin, S.S., M. Si."
+                  className={`${inputClass} mb-0`}
+                  value={signatoryForm.nama_lengkap}
+                  onChange={e => setSignatoryForm({...signatoryForm, nama_lengkap: e.target.value})}
+                />
+              </div>
+              <div>
+                <label htmlFor="sig-nip" className="block text-xs font-semibold mb-1 text-gray-700">
+                  NIP / NIK <span className="text-red-500">*</span>
+                </label>
+                <input
+                  id="sig-nip"
+                  type="text"
+                  required
+                  minLength={5}
+                  maxLength={40}
+                  disabled={savingSignatory}
+                  placeholder="Contoh: 197512172014091003"
+                  className={`${inputClass} mb-0 font-mono`}
+                  value={signatoryForm.nip_nik}
+                  onChange={e => setSignatoryForm({...signatoryForm, nip_nik: e.target.value})}
+                />
+              </div>
+              <div>
+                <label htmlFor="sig-jabatan" className="block text-xs font-semibold mb-1 text-gray-700">
+                  Jabatan Cetak <span className="text-red-500">*</span>
+                </label>
+                <input
+                  id="sig-jabatan"
+                  type="text"
+                  required
+                  minLength={2}
+                  maxLength={150}
+                  disabled={savingSignatory}
+                  placeholder="Contoh: Kepala Subdit. Kerumahtanggaan dan Keprotokolan"
+                  className={`${inputClass} mb-0`}
+                  value={signatoryForm.jabatan}
+                  onChange={e => setSignatoryForm({...signatoryForm, jabatan: e.target.value})}
+                />
+              </div>
+              <div>
+                <label htmlFor="sig-role" className="block text-xs font-semibold mb-1 text-gray-700">
+                  Kategori Peran (Role) <span className="text-red-500">*</span>
+                </label>
+                <select
+                  id="sig-role"
+                  required
+                  disabled={savingSignatory}
+                  className={`${inputClass} mb-0 bg-white`}
+                  value={signatoryForm.kategori_peran}
+                  onChange={e => setSignatoryForm({...signatoryForm, kategori_peran: e.target.value})}
+                >
+                  <option value="DIREKTUR">Direktur (Pimpinan / Referensi)</option>
+                  <option value="KASUBDIT">Kepala Subdit (Lembar 4, 5 &amp; Surat SAMSAT)</option>
+                  <option value="KASI_TU">Kepala Seksi TU (Lembar 2 SPK)</option>
+                  <option value="TEKNISI">Tim Teknisi Otomotif (Lembar 3, 5 &amp; Staf SAMSAT)</option>
+                </select>
+              </div>
+              <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 pt-3 border-t">
+                <button
+                  type="button"
+                  disabled={savingSignatory}
+                  onClick={() => setShowSignatoryModal(false)}
+                  className="cursor-pointer w-full sm:w-auto px-4 py-2 text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg font-medium text-sm"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingSignatory}
+                  className={`${btnClass} disabled:opacity-60 disabled:cursor-not-allowed w-full sm:w-auto py-2 px-5`}
+                >
+                  {savingSignatory ? 'Menyimpan...' : 'Simpan'}
+                </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Konfirmasi Hapus Pejabat / Teknisi (Ketik HAPUS + Proteksi Peran Wajib 409) */}
+      {signatoryToDelete && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-white p-5 sm:p-6 rounded-xl w-full max-w-md shadow-2xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-2 pb-3 border-b mb-4">
+              <div>
+                <h3 className="text-lg font-bold text-red-700">Konfirmasi Hapus Pejabat / Teknisi</h3>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  Tindakan ini menghapus data penandatangan secara permanen.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => { setSignatoryToDelete(null); setSignatoryDeleteError(''); }}
+                className="cursor-pointer text-gray-400 hover:text-gray-700 font-bold text-lg"
+                aria-label="Tutup modal hapus pejabat"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 mb-4 text-xs space-y-1">
+              <p><span className="text-gray-500">Nama Lengkap:</span> <strong className="text-gray-900">{signatoryToDelete.nama_lengkap}</strong></p>
+              <p><span className="text-gray-500">NIP / NIK:</span> <strong className="font-mono text-gray-800">{signatoryToDelete.nip_nik || '-'}</strong></p>
+              <p><span className="text-gray-500">Jabatan Cetak:</span> <strong className="text-gray-800">{signatoryToDelete.jabatan || '-'}</strong></p>
+              <p><span className="text-gray-500">Peran:</span> <strong className="text-gray-800">{SIGNATORY_ROLE_META[signatoryToDelete.kategori_peran]?.label || signatoryToDelete.kategori_peran}</strong></p>
+            </div>
+
+            <div className="bg-blue-50 border-l-4 border-blue-600 text-blue-900 p-3 rounded text-xs mb-4 leading-relaxed">
+              <strong>Perlindungan Dokumen Cetak:</strong> Sistem otomatis menolak penghapusan apabila pejabat ini merupakan penandatangan terakhir pada peran wajib SPK &amp; SAMSAT (Kepala Subdit, Kepala Seksi TU, atau Teknisi).
+            </div>
+
+            {signatoryDeleteError && (
+              <div role="alert" className="bg-red-50 border-l-4 border-red-500 text-red-700 p-3 rounded text-xs mb-4 leading-relaxed">
+                {signatoryDeleteError}
+              </div>
+            )}
+
+            <div className="mb-5">
+              <label htmlFor="delete-signatory-confirm" className="block text-xs font-semibold text-gray-700 mb-1">
+                Ketik <code className="bg-red-50 text-red-700 px-1.5 py-0.5 rounded font-bold">HAPUS</code> untuk mengonfirmasi:
+              </label>
+              <input
+                id="delete-signatory-confirm"
+                type="text"
+                autoComplete="off"
+                value={signatoryDeleteConfirmText}
+                onChange={(e) => {
+                  setSignatoryDeleteConfirmText(e.target.value);
+                  if (signatoryDeleteError) setSignatoryDeleteError('');
+                }}
+                placeholder="Ketik HAPUS"
+                className="w-full p-2.5 border border-gray-300 rounded-lg text-sm uppercase focus:outline-none focus:ring-2 focus:ring-red-500"
+              />
+            </div>
+
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-3 border-t">
+              <button
+                type="button"
+                disabled={deletingSignatory}
+                onClick={() => { setSignatoryToDelete(null); setSignatoryDeleteError(''); }}
+                className="cursor-pointer w-full sm:w-auto px-4 py-2 text-sm rounded-lg bg-gray-100 hover:bg-gray-200 font-medium text-gray-700"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={deletingSignatory || signatoryDeleteConfirmText.trim().toUpperCase() !== 'HAPUS'}
+                onClick={handleConfirmDeleteSignatory}
+                className="cursor-pointer disabled:cursor-not-allowed w-full sm:w-auto px-5 py-2 text-sm rounded-lg bg-red-600 hover:bg-red-700 text-white font-semibold disabled:opacity-50"
+              >
+                {deletingSignatory ? 'Memproses...' : 'Hapus Pejabat'}
+              </button>
+            </div>
           </div>
         </div>
       )}
