@@ -186,6 +186,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
   const [selectedSpkIds, setSelectedSpkIds] = useState([]);
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadingSpkId, setDownloadingSpkId] = useState(null);
+  const [exportingFormat, setExportingFormat] = useState('');
   const [downloadProgress, setDownloadProgress] = useState({ current: 0, total: 0 });
   const [detailSpkId, setDetailSpkId] = useState(null);
   const [vendorNoteRefreshKey, setVendorNoteRefreshKey] = useState(0);
@@ -880,6 +881,8 @@ const MasterDashboard = ({ onSettingsSaved }) => {
   };
 
   const handleServerExport = async (format) => {
+    if (exportingFormat) return;
+    setExportingFormat(format);
     try {
       setErrorMsg('');
       const params = filterStatus ? `?status=${encodeURIComponent(filterStatus)}` : '';
@@ -888,7 +891,9 @@ const MasterDashboard = ({ onSettingsSaved }) => {
       const link = document.createElement('a');
       link.href = blobUrl;
       const suffix = filterStatus ? `-${filterStatus.toLowerCase()}` : '';
-      link.download = `spk-export${suffix}-${new Date().toISOString().slice(0, 10)}.${format}`;
+      const now = new Date();
+      const localDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      link.download = `spk-export${suffix}-${localDate}.${format}`;
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -896,6 +901,8 @@ const MasterDashboard = ({ onSettingsSaved }) => {
     } catch (err) {
       const errMsg = await getBlobErrorMessage(err);
       setErrorMsg(`Gagal mengekspor ${format.toUpperCase()}: ${errMsg}`);
+    } finally {
+      setExportingFormat('');
     }
   };
 
@@ -978,6 +985,11 @@ const MasterDashboard = ({ onSettingsSaved }) => {
 
     if (eligibleItems.length === 0) {
       setErrorMsg('PDF resmi hanya dapat diunduh untuk SPK yang sudah terbit (minimal status SPK Terbit).');
+      return;
+    }
+
+    if (eligibleItems.length > 50) {
+      setErrorMsg(`Anda memilih ${eligibleItems.length} SPK. Maksimal 50 dokumen PDF per file ZIP agar browser tetap stabil — silakan pilih per halaman atau gunakan filter status/pencarian.`);
       return;
     }
 
@@ -1522,6 +1534,43 @@ const MasterDashboard = ({ onSettingsSaved }) => {
         </div>
       )}
 
+      {isVendor && (
+        <div className="mb-5">
+          {user?.bengkel ? (
+            <div className="bg-white border border-emerald-200 rounded-xl p-4 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start sm:items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center text-lg shrink-0" aria-hidden="true">
+                  🔧
+                </div>
+                <div className="min-w-0">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 block">
+                    Bengkel Rekanan Terikat Anda
+                  </span>
+                  <p className="font-extrabold text-base text-gray-900 truncate mt-0.5">
+                    {user.bengkel.nama_bengkel}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200 font-semibold">
+                  Menunggu: {spks.filter((s) => s.status === 'SPK_TERBIT').length}
+                </span>
+                <span className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
+                  Dikerjakan: {spks.filter((s) => s.status === 'DALAM_PERBAIKAN').length}
+                </span>
+                <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
+                  Selesai &amp; Arsip: {spks.filter((s) => ['SELESAI', 'ARSIP'].includes(s.status)).length}
+                </span>
+              </div>
+            </div>
+          ) : (
+            <div role="alert" className="bg-amber-50 border-l-4 border-amber-500 rounded-xl p-3.5 text-xs sm:text-sm text-amber-900 shadow-xs">
+              <strong>Akun bengkel belum terhubung:</strong> Akun Anda belum ditautkan ke Master Bengkel. Silakan hubungi Admin Rektorat untuk mengaktifkan penugasan SPK.
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Tabs: Grid menu rapi di mobile agar tidak terpotong, horizontal underline bar di desktop */}
       <div
         role="tablist"
@@ -1583,7 +1632,9 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                 if (s.status) acc[s.status] = (acc[s.status] || 0) + 1;
                 return acc;
               }, {});
-              const orderedStatuses = ['PENGAJUAN', 'SPK_TERBIT', 'DALAM_PERBAIKAN', 'SELESAI', 'ARSIP', 'DITOLAK'];
+              const orderedStatuses = isVendor
+                ? ['SPK_TERBIT', 'DALAM_PERBAIKAN', 'SELESAI', 'ARSIP']
+                : ['PENGAJUAN', 'SPK_TERBIT', 'DALAM_PERBAIKAN', 'SELESAI', 'ARSIP', 'DITOLAK'];
 
               // Memfilter SPK berdasarkan kata kunci luas (No. SPK, Plat, Bengkel, Merek, Sopir, Tanggal) & Status
               const filteredSpks = sortSpks(
@@ -1738,21 +1789,23 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                           )}
                           <button
                             type="button"
+                            disabled={Boolean(exportingFormat)}
                             onClick={() => handleServerExport('json')}
-                            className="cursor-pointer bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium border border-gray-300 flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                            className="cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium border border-gray-300 flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
                             title={filterStatus ? `Export JSON khusus status ${formatSpkStatus(filterStatus)}` : 'Export semua SPK ke JSON'}
                           >
                             <span>📥</span>
-                            <span>Export JSON</span>
+                            <span>{exportingFormat === 'json' ? 'Mengekspor...' : 'Export JSON'}</span>
                           </button>
                           <button
                             type="button"
+                            disabled={Boolean(exportingFormat)}
                             onClick={() => handleServerExport('csv')}
-                            className="cursor-pointer bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium border border-gray-300 flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                            className="cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium border border-gray-300 flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
                             title={filterStatus ? `Export CSV khusus status ${formatSpkStatus(filterStatus)}` : 'Export semua SPK ke CSV'}
                           >
                             <span>📊</span>
-                            <span>Export CSV</span>
+                            <span>{exportingFormat === 'csv' ? 'Mengekspor...' : 'Export CSV'}</span>
                           </button>
                           {isAdmin && (
                             <>
@@ -1822,7 +1875,13 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                       <div className="relative flex-1 min-w-0">
                         <input 
                           type="text" 
-                          placeholder={isClient ? 'Cari No. SPK, Bengkel, atau Tanggal...' : 'Cari No. SPK, Plat, Bengkel, Sopir, atau Tanggal...'} 
+                          placeholder={
+                            isClient
+                              ? 'Cari No. SPK, Bengkel, atau Tanggal...'
+                              : isVendor
+                              ? 'Cari No. SPK, Plat, Merek, Sopir, atau Tanggal...'
+                              : 'Cari No. SPK, Plat, Bengkel, Sopir, atau Tanggal...'
+                          } 
                           className="border border-gray-300 rounded-lg pl-8 pr-8 py-2 text-sm w-full focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
                           value={searchKeyword}
                           onChange={(e) => {
@@ -2050,10 +2109,17 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                                 <span className="font-bold text-gray-800 uppercase">{spk.vehicle?.nomor_polisi || '-'}</span>
                               </div>
                               <div>
-                                <span className="text-gray-500 block text-[11px]">Bengkel Tujuan</span>
-                                <span className="font-medium text-gray-800 break-words">
-                                  {spk.vendor?.nama_bengkel || <span className="italic text-gray-400">Belum ditetapkan</span>}
-                                </span>
+                                <span className="text-gray-500 block text-[11px]">{isVendor ? 'Kendaraan & Sopir' : 'Bengkel Tujuan'}</span>
+                                {isVendor ? (
+                                  <span className="font-medium text-gray-800 break-words">
+                                    {spk.vehicle?.merek_type || '-'}
+                                    {spk.vehicle?.nama_sopir ? ` • ${spk.vehicle.nama_sopir}` : ''}
+                                  </span>
+                                ) : (
+                                  <span className="font-medium text-gray-800 break-words">
+                                    {spk.vendor?.nama_bengkel || <span className="italic text-gray-400">Belum ditetapkan</span>}
+                                  </span>
+                                )}
                               </div>
                             </div>
 
@@ -2162,7 +2228,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                           <th className="p-3 whitespace-nowrap">No. SPK</th>
                           <th className="p-3 whitespace-nowrap hidden md:table-cell">Tanggal Laporan</th>
                           <th className="p-3 whitespace-nowrap">No. Polisi</th>
-                          <th className="p-3 whitespace-nowrap">Bengkel Tujuan</th>
+                          <th className="p-3 whitespace-nowrap">{isVendor ? 'Kendaraan & Sopir' : 'Bengkel Tujuan'}</th>
                           <th className="p-3 text-center whitespace-nowrap">Status</th>
                           <th className="p-3 text-center whitespace-nowrap">Aksi</th>
                         </tr>
@@ -2206,7 +2272,18 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                             </td>
                             <td className="p-3 hidden md:table-cell">{spk.tanggalLaporan}</td>
                             <td className="p-3 font-medium text-gray-800">{spk.vehicle?.nomor_polisi || '-'}</td>
-                            <td className="p-3">{spk.vendor?.nama_bengkel || <span className="text-xs italic text-gray-400">Belum ditetapkan</span>}</td>
+                            <td className="p-3">
+                              {isVendor ? (
+                                <div className="min-w-0">
+                                  <div className="font-medium text-gray-800">{spk.vehicle?.merek_type || '-'}</div>
+                                  {spk.vehicle?.nama_sopir && (
+                                    <div className="text-xs text-gray-500">Sopir: {spk.vehicle.nama_sopir}</div>
+                                  )}
+                                </div>
+                              ) : (
+                                spk.vendor?.nama_bengkel || <span className="text-xs italic text-gray-400">Belum ditetapkan</span>
+                              )}
+                            </td>
                             <td className="p-3 text-center">
                               <div className="flex flex-col items-center gap-1.5">
                                 <span className={`px-2.5 py-0.5 text-xs rounded-full font-bold border ${SPK_STATUS_BADGE[spk.status] || 'bg-gray-100 text-gray-800 border-gray-300'}`}>
@@ -2277,7 +2354,13 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                                     type="button"
                                     onClick={() => setPekerjaanModalState({ spk, tab: 'editor' })}
                                     className="cursor-pointer p-1.5 rounded-md text-gray-600 hover:text-emerald-700 hover:bg-emerald-50 transition-colors"
-                                    title={isAdmin ? 'Monitoring & Koreksi Tabel Pekerjaan (Lembar 5)' : 'Sesuaikan Tabel Pekerjaan (Lembar 5)'}
+                                    title={
+                                      isAdmin
+                                        ? 'Monitoring & Koreksi Tabel Pekerjaan (Lembar 5)'
+                                        : ['SPK_TERBIT', 'DALAM_PERBAIKAN'].includes(spk.status)
+                                        ? 'Sesuaikan Tabel Pekerjaan (Lembar 5)'
+                                        : 'Lihat Riwayat Tabel Pekerjaan (Lembar 5)'
+                                    }
                                     aria-label={`Tabel Pekerjaan ${spkLabel}`}
                                   >
                                     <IconWrench />
@@ -3631,7 +3714,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
       {/* Modal Transisi Status SPK */}
       {transitionState.spk && (
         <SpkTransitionModal
-          spk={transitionState.spk}
+          spk={spks.find((item) => item.id === transitionState.spk.id) || transitionState.spk}
           targetStatus={transitionState.targetStatus}
           adminFullMode={Boolean(transitionState.adminFullMode)}
           vendors={vendors}
@@ -3639,7 +3722,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
           onSuccess={(updatedSpk) => {
             setSpks((prev) => prev.map((item) => (item.id === updatedSpk.id ? updatedSpk : item)));
             setTransitionState({ spk: null, targetStatus: null, adminFullMode: false });
-            setSuccessMsg(`Status SPK berhasil diubah menjadi ${updatedSpk.status}.`);
+            setSuccessMsg(`Status SPK berhasil diubah menjadi ${formatSpkStatus(updatedSpk.status)}.`);
             setTimeout(() => setSuccessMsg(''), 5000);
           }}
         />
@@ -3666,7 +3749,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
       {/* Modal Penyesuaian & Monitoring Tabel Pekerjaan (Lembar 5) */}
       {pekerjaanModalState.spk && (
         <TabelPekerjaanModal
-          spk={pekerjaanModalState.spk}
+          spk={spks.find((item) => item.id === pekerjaanModalState.spk.id) || pekerjaanModalState.spk}
           initialTab={pekerjaanModalState.tab}
           onClose={() => setPekerjaanModalState({ spk: null, tab: 'editor' })}
           onSaved={(updatedSpk) => {

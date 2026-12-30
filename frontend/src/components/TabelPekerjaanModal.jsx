@@ -1,9 +1,10 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import { API, useAuth } from '../context/AuthContext';
 import { buildEditableTabelPekerjaan } from '../utils/tabelPekerjaan';
+import { formatSpkStatus } from '../constants/spkStatuses';
 
-/** Modal for VENDOR field adjustments and ADMIN monitoring/correction of Lembar 5 Tabel Pekerjaan. */
+/** Native <dialog> modal for VENDOR field adjustments and ADMIN monitoring/correction of Lembar 5 Tabel Pekerjaan. */
 const TabelPekerjaanModal = ({ spk, initialTab = 'editor', onClose, onSaved }) => {
   const { user } = useAuth();
   const isAdmin = user?.role === 'ADMIN';
@@ -11,6 +12,7 @@ const TabelPekerjaanModal = ({ spk, initialTab = 'editor', onClose, onSaved }) =
   const canEdit =
     (isAdmin && spk?.status !== 'ARSIP') ||
     (isVendor && ['SPK_TERBIT', 'DALAM_PERBAIKAN'].includes(spk?.status));
+  const dialogRef = useRef(null);
 
   const [activeTab, setActiveTab] = useState(canEdit ? initialTab : 'history');
   const [rows, setRows] = useState(() => buildEditableTabelPekerjaan(spk));
@@ -21,6 +23,17 @@ const TabelPekerjaanModal = ({ spk, initialTab = 'editor', onClose, onSaved }) =
 
   const [history, setHistory] = useState([]);
   const [loadingHistory, setLoadingHistory] = useState(true);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return undefined;
+    if (spk && !dialog.open) {
+      dialog.showModal();
+    }
+    return () => {
+      if (dialog.open) dialog.close();
+    };
+  }, [spk]);
 
   useEffect(() => {
     if (!spk?.id) return undefined;
@@ -39,9 +52,11 @@ const TabelPekerjaanModal = ({ spk, initialTab = 'editor', onClose, onSaved }) =
     return () => {
       active = false;
     };
-  }, [spk?.id]);
+  }, [spk?.id, spk?.updatedAt]);
 
   if (!spk) return null;
+
+  const effectiveTab = canEdit ? activeTab : 'history';
 
   const handleRowChange = (idx, field, value) => {
     setRows((prev) => prev.map((row, i) => (i === idx ? { ...row, [field]: value } : row)));
@@ -59,6 +74,7 @@ const TabelPekerjaanModal = ({ spk, initialTab = 'editor', onClose, onSaved }) =
 
   const handleSave = async (e) => {
     e.preventDefault();
+    if (saving) return;
     setError('');
     setSuccess('');
     setSaving(true);
@@ -80,18 +96,36 @@ const TabelPekerjaanModal = ({ spk, initialTab = 'editor', onClose, onSaved }) =
   };
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4 print:hidden">
-      <div className="bg-white rounded-xl w-full max-w-3xl p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
-        <div className="flex justify-between items-center pb-3 border-b mb-4">
+    <dialog
+      ref={dialogRef}
+      aria-labelledby="tabel-pekerjaan-modal-title"
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!saving) onClose?.();
+      }}
+      className="m-auto p-0 rounded-xl w-[calc(100%-2rem)] max-w-3xl shadow-2xl border border-gray-200 bg-white max-h-[90vh] overflow-y-auto backdrop:bg-black/50 backdrop:backdrop-blur-xs print:hidden"
+    >
+      <div className="p-5 sm:p-6">
+        <div className="flex justify-between items-start gap-2 pb-3 border-b mb-4">
           <div>
-            <h3 className="text-lg font-bold text-gray-800">
+            <h1 id="tabel-pekerjaan-modal-title" className="text-lg font-bold text-gray-800">
               Tabel Pekerjaan Lapangan — Lembar 5
-            </h3>
+            </h1>
             <p className="text-xs text-gray-500 mt-0.5">
-              No. SPK: <strong>{spk.nomorSPK || '-'}</strong> • No. Polisi: <strong>{spk.vehicle?.nomor_polisi || '-'}</strong> • Status: <strong>{spk.status}</strong>
+              No. SPK: <strong className="text-gray-800">{spk.nomorSPK || '-'}</strong> • No. Polisi:{' '}
+              <strong className="text-gray-800">{spk.vehicle?.nomor_polisi || '-'}</strong> • Status:{' '}
+              <strong className="text-gray-800">{formatSpkStatus(spk.status)}</strong>
             </p>
           </div>
-          <button type="button" onClick={onClose} className="text-gray-400 hover:text-gray-700 font-bold text-lg">✕</button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={onClose}
+            aria-label="Tutup modal tabel pekerjaan"
+            className="cursor-pointer p-1 text-gray-400 hover:text-gray-700 font-bold text-lg leading-none disabled:opacity-50"
+          >
+            ✕
+          </button>
         </div>
 
         <div className="flex border-b mb-4 gap-1 sm:gap-2 overflow-x-auto">
@@ -99,8 +133,8 @@ const TabelPekerjaanModal = ({ spk, initialTab = 'editor', onClose, onSaved }) =
             <button
               type="button"
               onClick={() => setActiveTab('editor')}
-              className={`px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold border-b-2 transition-colors whitespace-nowrap ${
-                activeTab === 'editor'
+              className={`cursor-pointer px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold border-b-2 transition-colors whitespace-nowrap ${
+                effectiveTab === 'editor'
                   ? 'border-blue-600 text-blue-700 bg-blue-50/50'
                   : 'border-transparent text-gray-500 hover:text-gray-700'
               }`}
@@ -111,8 +145,8 @@ const TabelPekerjaanModal = ({ spk, initialTab = 'editor', onClose, onSaved }) =
           <button
             type="button"
             onClick={() => setActiveTab('history')}
-            className={`px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold border-b-2 transition-colors whitespace-nowrap ${
-              activeTab === 'history'
+            className={`cursor-pointer px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold border-b-2 transition-colors whitespace-nowrap ${
+              effectiveTab === 'history'
                 ? 'border-blue-600 text-blue-700 bg-blue-50/50'
                 : 'border-transparent text-gray-500 hover:text-gray-700'
             }`}
@@ -127,14 +161,14 @@ const TabelPekerjaanModal = ({ spk, initialTab = 'editor', onClose, onSaved }) =
           </div>
         )}
         {success && (
-          <div className="bg-emerald-50 border-l-4 border-emerald-500 text-emerald-800 p-3 rounded text-sm mb-4">
+          <div role="status" className="bg-emerald-50 border-l-4 border-emerald-500 text-emerald-800 p-3 rounded text-sm mb-4">
             {success}
           </div>
         )}
 
-        {activeTab === 'editor' && canEdit && (
+        {effectiveTab === 'editor' && canEdit && (
           <form onSubmit={handleSave} className="space-y-4">
-            <div className="bg-blue-50 border-l-4 border-blue-600 text-blue-900 p-3 rounded text-xs">
+            <div className="bg-blue-50 border-l-4 border-blue-600 text-blue-900 p-3 rounded text-xs leading-relaxed">
               {isVendor
                 ? 'Sesuaikan item pekerjaan, satuan, dan kuantitas sesuai kondisi aktual yang dikerjakan bengkel. Daftar dugaan kerusakan awal Sopir (Lembar 1 & 4) tetap terjaga, dan perubahan Anda langsung terlihat oleh Rektorat.'
                 : 'Mode Admin: Anda dapat mengoreksi atau menyesuaikan daftar pekerjaan pada Lembar 5 SPK ini. Semua revisi terekam di Riwayat Monitoring.'}
@@ -145,7 +179,7 @@ const TabelPekerjaanModal = ({ spk, initialTab = 'editor', onClose, onSaved }) =
                 <thead className="bg-gray-50 border-b text-xs text-gray-700">
                   <tr>
                     <th className="p-2.5 text-center w-10">No.</th>
-                    <th className="p-2.5">Jenis Pekerjaan & Spesifikasi *</th>
+                    <th className="p-2.5">Jenis Pekerjaan &amp; Spesifikasi *</th>
                     <th className="p-2.5 w-28">Satuan</th>
                     <th className="p-2.5 w-24">Kuantitas</th>
                     <th className="p-2.5 text-center w-16">Aksi</th>
@@ -158,6 +192,8 @@ const TabelPekerjaanModal = ({ spk, initialTab = 'editor', onClose, onSaved }) =
                       <td className="p-2">
                         <input
                           type="text"
+                          maxLength={250}
+                          aria-label={`Jenis pekerjaan baris ${idx + 1}`}
                           value={row.jenisPekerjaan}
                           onChange={(e) => handleRowChange(idx, 'jenisPekerjaan', e.target.value)}
                           placeholder="Contoh: Penggantian Aki GS 12V 60Ah"
@@ -167,6 +203,8 @@ const TabelPekerjaanModal = ({ spk, initialTab = 'editor', onClose, onSaved }) =
                       <td className="p-2">
                         <input
                           type="text"
+                          maxLength={50}
+                          aria-label={`Satuan baris ${idx + 1}`}
                           value={row.satuan}
                           onChange={(e) => handleRowChange(idx, 'satuan', e.target.value)}
                           placeholder="Pcs / Set / Liter"
@@ -176,6 +214,8 @@ const TabelPekerjaanModal = ({ spk, initialTab = 'editor', onClose, onSaved }) =
                       <td className="p-2">
                         <input
                           type="text"
+                          maxLength={30}
+                          aria-label={`Kuantitas baris ${idx + 1}`}
                           value={row.kuantitas}
                           onChange={(e) => handleRowChange(idx, 'kuantitas', e.target.value)}
                           placeholder="1"
@@ -187,7 +227,7 @@ const TabelPekerjaanModal = ({ spk, initialTab = 'editor', onClose, onSaved }) =
                           type="button"
                           onClick={() => removeRow(idx)}
                           disabled={rows.length <= 1}
-                          className="text-red-500 hover:text-red-700 text-xs font-semibold disabled:opacity-30"
+                          className="cursor-pointer text-red-500 hover:text-red-700 text-xs font-semibold disabled:opacity-30 disabled:cursor-not-allowed"
                         >
                           Hapus
                         </button>
@@ -199,16 +239,17 @@ const TabelPekerjaanModal = ({ spk, initialTab = 'editor', onClose, onSaved }) =
             </div>
 
             {rows.length < 30 && (
-              <button type="button" onClick={addRow} className="text-sm text-blue-600 font-semibold hover:underline">
-                + Tambah Baris Pekerjaan
+              <button type="button" onClick={addRow} className="cursor-pointer text-sm text-blue-600 font-semibold hover:underline">
+                + Tambah Baris Pekerjaan ({rows.length}/30)
               </button>
             )}
 
             <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">
+              <label htmlFor="pekerjaan-alasan-perubahan" className="block text-xs font-semibold text-gray-700 mb-1">
                 Alasan / Catatan Penyesuaian Pekerjaan {isVendor ? '*' : '(Opsional)'}
               </label>
               <textarea
+                id="pekerjaan-alasan-perubahan"
                 required={isVendor}
                 rows={2}
                 maxLength={1000}
@@ -224,13 +265,18 @@ const TabelPekerjaanModal = ({ spk, initialTab = 'editor', onClose, onSaved }) =
             </div>
 
             <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-3 border-t">
-              <button type="button" onClick={onClose} className="w-full sm:w-auto px-4 py-2.5 sm:py-2 text-sm rounded-lg bg-gray-100 hover:bg-gray-200 font-medium">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={onClose}
+                className="cursor-pointer w-full sm:w-auto px-4 py-2.5 sm:py-2 text-sm rounded-lg bg-gray-100 hover:bg-gray-200 font-medium text-gray-700"
+              >
                 Tutup
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="w-full sm:w-auto px-5 py-2.5 sm:py-2 text-sm rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-semibold disabled:opacity-60"
+                className="cursor-pointer disabled:cursor-not-allowed w-full sm:w-auto px-5 py-2.5 sm:py-2 text-sm rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-semibold disabled:opacity-60"
               >
                 {saving ? 'Menyimpan...' : 'Simpan Tabel Pekerjaan'}
               </button>
@@ -238,12 +284,17 @@ const TabelPekerjaanModal = ({ spk, initialTab = 'editor', onClose, onSaved }) =
           </form>
         )}
 
-        {activeTab === 'history' && (
+        {effectiveTab === 'history' && (
           <div className="space-y-3">
+            {!canEdit && isVendor && (
+              <div className="bg-slate-50 border border-slate-200 text-slate-700 rounded-lg p-3 text-xs">
+                SPK ini sudah berstatus <strong>{formatSpkStatus(spk.status)}</strong>. Penyesuaian Tabel Pekerjaan oleh bengkel telah terkunci (mode baca riwayat).
+              </div>
+            )}
             {loadingHistory ? (
               <p className="text-sm text-gray-500 animate-pulse">Memuat riwayat perubahan...</p>
             ) : history.length === 0 ? (
-              <p className="text-sm text-gray-500 bg-gray-50 p-4 rounded-lg">
+              <p className="text-sm text-gray-500 bg-gray-50 p-4 rounded-lg border border-gray-200">
                 Belum ada penyesuaian Tabel Pekerjaan yang tercatat. Saat ini masih menggunakan daftar awal pengajuan.
               </p>
             ) : (
@@ -255,7 +306,7 @@ const TabelPekerjaanModal = ({ spk, initialTab = 'editor', onClose, onSaved }) =
                       <span className="px-2 py-0.5 rounded-full bg-slate-200 text-slate-800 text-[10px]">
                         {entry.actor_role || '-'}
                       </span>{' '}
-                      <span className="text-gray-500 font-normal">({entry.status})</span>
+                      <span className="text-gray-500 font-normal">({formatSpkStatus(entry.status)})</span>
                     </span>
                     <span className="text-gray-500">
                       {entry.created_at ? new Date(entry.created_at).toLocaleString('id-ID') : '-'}
@@ -292,14 +343,19 @@ const TabelPekerjaanModal = ({ spk, initialTab = 'editor', onClose, onSaved }) =
               ))
             )}
             <div className="flex justify-end pt-3 border-t">
-              <button type="button" onClick={onClose} className="px-4 py-2 text-sm rounded-lg bg-gray-100 hover:bg-gray-200 font-medium">
+              <button
+                type="button"
+                autoFocus
+                onClick={onClose}
+                className="cursor-pointer px-4 py-2 text-sm rounded-lg bg-gray-100 hover:bg-gray-200 font-medium text-gray-700"
+              >
                 Tutup
               </button>
             </div>
           </div>
         )}
       </div>
-    </div>
+    </dialog>
   );
 };
 

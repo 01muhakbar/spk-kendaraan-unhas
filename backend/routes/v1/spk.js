@@ -235,8 +235,11 @@ const buildExportRows = (list) => list.map((spk) => ({
   masaGaransi: spk.masaGaransi || ''
 }));
 
+const VENDOR_EXPORT_ALLOWED_STATUSES = new Set(['SPK_TERBIT', 'DALAM_PERBAIKAN', 'SELESAI', 'ARSIP']);
+
 const buildScopedExportWhere = (req) => {
   const where = {};
+  const requestedStatus = req.query.status ? String(req.query.status).trim().toUpperCase() : '';
   if (req.user.role === 'VENDOR') {
     if (!req.user.bengkel_id) {
       const err = new Error('Akun vendor belum terhubung dengan Master Bengkel.');
@@ -244,9 +247,15 @@ const buildScopedExportWhere = (req) => {
       throw err;
     }
     where.vendorId = req.user.bengkel_id;
-    where.status = { [Op.notIn]: ['PENGAJUAN', 'DITOLAK'] };
-  } else if (req.query.status) {
-    where.status = String(req.query.status).toUpperCase();
+    if (requestedStatus) {
+      where.status = VENDOR_EXPORT_ALLOWED_STATUSES.has(requestedStatus)
+        ? requestedStatus
+        : '__VENDOR_FORBIDDEN_STATUS__';
+    } else {
+      where.status = { [Op.notIn]: ['PENGAJUAN', 'DITOLAK'] };
+    }
+  } else if (requestedStatus) {
+    where.status = requestedStatus;
   }
   return where;
 };
@@ -340,7 +349,7 @@ router.get('/export/csv', authorizeRoles('ADMIN', 'VENDOR'), async (req, res) =>
     const filename = `spk-export-${todayISO()}.csv`;
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-    return res.status(200).send(csvLines.join('\r\n'));
+    return res.status(200).send('\uFEFF' + csvLines.join('\r\n'));
   } catch (error) {
     return res.status(error.statusCode || 500).json({ error: error.message });
   }
@@ -1574,10 +1583,38 @@ const applySpkTransition = async ({
     if (user.role === 'VENDOR' && spk.vendorId !== user.bengkel_id) {
       return { status: 403, body: { message: 'Akses ditolak: Anda bukan bengkel yang ditugaskan pada SPK ini.', error: 'Akses ditolak: Anda bukan bengkel yang ditugaskan pada SPK ini.' } };
     }
-    updates.tanggalMasukBengkel = tanggalMasukBengkel || spk.tanggalMasukBengkel || todayISO();
+    if (tanggalMasukBengkel && !/^\d{4}-\d{2}-\d{2}$/.test(String(tanggalMasukBengkel).trim())) {
+      return { status: 400, body: { error: 'Format Tanggal Masuk Bengkel harus YYYY-MM-DD.' } };
+    }
+    updates.tanggalMasukBengkel = (tanggalMasukBengkel && String(tanggalMasukBengkel).trim()) || spk.tanggalMasukBengkel || todayISO();
   } else if (targetStatus === 'SELESAI') {
     if (user.role === 'VENDOR' && spk.vendorId !== user.bengkel_id) {
       return { status: 403, body: { message: 'Akses ditolak: Anda bukan bengkel yang ditugaskan pada SPK ini.', error: 'Akses ditolak: Anda bukan bengkel yang ditugaskan pada SPK ini.' } };
+    }
+    if (tanggalMasukBengkel && !/^\d{4}-\d{2}-\d{2}$/.test(String(tanggalMasukBengkel).trim())) {
+      return { status: 400, body: { error: 'Format Tanggal Masuk Bengkel harus YYYY-MM-DD.' } };
+    }
+    if (foto_hasil_perbaikan !== undefined && foto_hasil_perbaikan !== null && String(foto_hasil_perbaikan).trim() !== '') {
+      if (!isValidSafeUrl(String(foto_hasil_perbaikan))) {
+        return { status: 400, body: { error: 'URL foto hasil perbaikan tidak valid.' } };
+      }
+    }
+    if (nota_url !== undefined && nota_url !== null && String(nota_url).trim() !== '') {
+      if (!isValidSafeUrl(String(nota_url))) {
+        return { status: 400, body: { error: 'URL dokumen nota perbaikan tidak valid.' } };
+      }
+    }
+    if (rincian_biaya !== undefined && rincian_biaya !== null) {
+      if (Array.isArray(rincian_biaya)) {
+        for (const item of rincian_biaya) {
+          if (item && typeof item === 'object' && item.biaya !== undefined && item.biaya !== null && item.biaya !== '') {
+            const numericBiaya = Number(item.biaya);
+            if (!Number.isFinite(numericBiaya) || numericBiaya < 0) {
+              return { status: 400, body: { error: 'Nilai biaya perbaikan harus berupa angka >= 0.' } };
+            }
+          }
+        }
+      }
     }
     const finalFotoHasil = foto_hasil_perbaikan || spk.foto_hasil_perbaikan;
     const finalNota = nota_url || spk.nota_url;
@@ -1610,9 +1647,11 @@ const applySpkTransition = async ({
       updates.tabelPekerjaan = normalizedRows;
       updates.tabelPekerjaanType = 'Otomatis';
     }
-    if (masaGaransi !== undefined) updates.masaGaransi = masaGaransi;
+    if (masaGaransi !== undefined) {
+      updates.masaGaransi = typeof masaGaransi === 'string' ? masaGaransi.trim().slice(0, 100) : masaGaransi;
+    }
     if (!spk.tanggalMasukBengkel) {
-      updates.tanggalMasukBengkel = tanggalMasukBengkel || todayISO();
+      updates.tanggalMasukBengkel = (tanggalMasukBengkel && String(tanggalMasukBengkel).trim()) || todayISO();
     }
   } else if (targetStatus === 'ARSIP') {
     if (konfirmasi_serah_terima !== true && !allowAdminFullOverride) {

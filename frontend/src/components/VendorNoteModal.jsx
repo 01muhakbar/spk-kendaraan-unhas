@@ -118,9 +118,14 @@ const VendorNoteModal = ({ spk, refreshKey = 0, onClose, onNoteAdded }) => {
           <strong className="text-gray-800">{formatSpkStatus(spk.status)}</strong>
         </p>
 
-        {isVendor && (
+        {isVendor && canAddNote && (
           <div className="bg-amber-50 border-l-4 border-amber-500 text-amber-900 p-3 rounded text-xs mb-4 leading-relaxed">
             Catat temuan kerusakan tambahan, kendala suku cadang, atau perubahan estimasi di sini tanpa mengubah mundur status SPK. Jika ada kesalahan status atau pembatalan, hubungi Admin Rektorat.
+          </div>
+        )}
+        {isVendor && !canAddNote && (
+          <div className="bg-slate-50 border border-slate-200 text-slate-700 p-3 rounded text-xs mb-4 leading-relaxed">
+            SPK ini sudah berstatus <strong>{formatSpkStatus(spk.status)}</strong>. Penambahan catatan kendala baru ditutup (mode baca riwayat).
           </div>
         )}
 
