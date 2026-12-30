@@ -48,7 +48,12 @@ const ensureBillingAuditColumns = async () => {
             ['override_reason', { type: DataTypes.TEXT, allowNull: true }],
             ['override_by', { type: DataTypes.UUID, allowNull: true }],
             ['override_at', { type: DataTypes.DATE, allowNull: true }],
-            ['is_rekap_historis', { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false }]
+            ['is_rekap_historis', { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false }],
+            ['tahap_perbaikan', { type: DataTypes.STRING(30), allowNull: true, defaultValue: 'DIKERJAKAN' }],
+            ['indent_info', { type: DataTypes.JSON, allowNull: true }],
+            ['riwayat_tahap_perbaikan', { type: DataTypes.JSON, allowNull: true }],
+            ['status_antrean', { type: DataTypes.STRING(30), allowNull: true }],
+            ['catatan_antrean', { type: DataTypes.STRING(250), allowNull: true }]
           ];
           for (const [col, def] of defs) {
             if (!Object.hasOwn(spkCols, col)) {
@@ -418,6 +423,68 @@ const computeLeadTimeDays = (tanggalMasukBengkel, tanggalSelesaiBengkel) => {
   return Math.round((end - start) / (24 * 60 * 60 * 1000));
 };
 
+const toIsoDateOnly = (raw) => {
+  if (!raw) return null;
+  const str = String(raw).trim();
+  if (ISO_DATE_RE.test(str)) return str;
+  const dt = new Date(str);
+  if (Number.isNaN(dt.getTime())) return null;
+  return new Date(dt.getTime() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+};
+
+/**
+ * Computes the 3 separated SLA metrics:
+ * - totalDowntimeDays: Masuk -> Selesai (or Masuk -> today if still in repair)
+ * - partsWaitingDays: sum of MENUNGGU_SPAREPART intervals (rounded whole days)
+ * - activeRepairDays: max(0, totalDowntimeDays - partsWaitingDays)
+ */
+const computeSlaMetrics = (spk, referenceDateIso = null) => {
+  if (!spk || spk.is_rekap_historis) {
+    return {
+      isNonSla: Boolean(spk?.is_rekap_historis),
+      totalDowntimeDays: null,
+      partsWaitingDays: 0,
+      activeRepairDays: null
+    };
+  }
+  const refIso = referenceDateIso || new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const logs = Array.isArray(spk.riwayat_tahap_perbaikan)
+    ? spk.riwayat_tahap_perbaikan
+    : (parseJsonSafe(spk.riwayat_tahap_perbaikan) || []);
+
+  let partsWaitingDays = 0;
+  for (const entry of logs) {
+    if (!entry || entry.tahap !== 'MENUNGGU_SPAREPART') continue;
+    if (typeof entry.durasi_hari === 'number' && Number.isFinite(entry.durasi_hari) && entry.ended_at) {
+      partsWaitingDays += Math.max(0, entry.durasi_hari);
+      continue;
+    }
+    const startIso = toIsoDateOnly(entry.started_at);
+    const endIso = toIsoDateOnly(entry.ended_at) || spk.tanggalSelesaiBengkel || refIso;
+    const diff = computeLeadTimeDays(startIso, endIso);
+    if (diff !== null) partsWaitingDays += diff;
+  }
+
+  const endDateForDowntime = spk.tanggalSelesaiBengkel || (spk.status === 'DALAM_PERBAIKAN' ? refIso : null);
+  const totalDowntimeDays = computeLeadTimeDays(spk.tanggalMasukBengkel, endDateForDowntime);
+  if (totalDowntimeDays === null) {
+    return {
+      isNonSla: false,
+      totalDowntimeDays: null,
+      partsWaitingDays,
+      activeRepairDays: null
+    };
+  }
+  const cappedPartsWaiting = Math.min(partsWaitingDays, totalDowntimeDays);
+  const activeRepairDays = Math.max(0, totalDowntimeDays - cappedPartsWaiting);
+  return {
+    isNonSla: false,
+    totalDowntimeDays,
+    partsWaitingDays: cappedPartsWaiting,
+    activeRepairDays
+  };
+};
+
 const normalizeNomorNota = (raw) => {
   if (raw === undefined || raw === null) return '';
   return String(raw).trim().replace(/\s+/g, ' ').toUpperCase();
@@ -466,6 +533,7 @@ module.exports = {
   extractBillingTotals,
   computeWarranty,
   computeLeadTimeDays,
+  computeSlaMetrics,
   normalizeNomorNota,
   normalizeOcrHomoglyphs,
   formatDateShortId

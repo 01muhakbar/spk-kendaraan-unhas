@@ -14,12 +14,21 @@ import VendorNoteModal from '../components/VendorNoteModal';
 import ClientSpkDetailModal from '../components/ClientSpkDetailModal';
 import TabelPekerjaanModal from '../components/TabelPekerjaanModal';
 import UploadNotaModal from '../components/UploadNotaModal';
+import RepairStageModal from '../components/RepairStageModal';
+import QueueStatusModal from '../components/QueueStatusModal';
 import AuditLogPanel from '../components/AuditLogPanel';
 import Pagination from '../components/Pagination';
 import { ROWS_PER_PAGE, paginateItems } from '../utils/pagination';
 import { sortSpks } from '../utils/spkSort';
 import { formatSpkStatus } from '../constants/spkStatuses';
-import { extractSpkBillingTotals, getSpkNotaAuditState, isSpkWaitingNota, resolveVendorRate } from '../utils/tabelPekerjaan';
+import { extractSpkBillingTotals, formatDateShortId, getSpkNotaAuditState, isSpkWaitingNota, resolveVendorRate } from '../utils/tabelPekerjaan';
+import {
+  computeSpkQueueAgingDays,
+  formatPhysicalStatus,
+  getIndentAlertStatus,
+  getLocalTodayISO,
+  getQueueStatusMeta
+} from '../constants/repairStages';
 import {
   STNK_JENIS_KENDARAAN_OPTIONS,
   STNK_MODEL_KENDARAAN_OPTIONS,
@@ -325,6 +334,8 @@ const MasterDashboard = ({ onSettingsSaved }) => {
   const [signatoryForm, setSignatoryForm] = useState({ nama_lengkap: '', nip_nik: '', jabatan: '', kategori_peran: 'TEKNISI' });
   const [vendorForm, setVendorForm] = useState({ nama_bengkel: '', alamat_kontak: '', tarif_jasa_persen: '10' });
   const [uploadNotaSpk, setUploadNotaSpk] = useState(null);
+  const [repairStageModal, setRepairStageModal] = useState({ spk: null, targetStage: null });
+  const [queueStatusSpk, setQueueStatusSpk] = useState(null);
   const [downloadingRincianId, setDownloadingRincianId] = useState(null);
 
   const fileInputRef = useRef(null);
@@ -1716,21 +1727,45 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                   </p>
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200 font-semibold">
-                  Menunggu: {spks.filter((s) => s.status === 'SPK_TERBIT').length}
-                </span>
-                <span className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-semibold">
-                  Dikerjakan: {spks.filter((s) => s.status === 'DALAM_PERBAIKAN').length}
-                </span>
-                {spks.some((s) => isSpkWaitingNota(s)) && (
-                  <span className="px-2.5 py-1 rounded-full bg-orange-50 text-orange-800 border border-orange-300 font-semibold">
-                    Menunggu Nota: {spks.filter((s) => isSpkWaitingNota(s)).length}
-                  </span>
-                )}
-                <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
-                  Selesai &amp; Arsip: {spks.filter((s) => ['SELESAI', 'ARSIP'].includes(s.status)).length}
-                </span>
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                {(() => {
+                  const waitingCount = spks.filter((s) => s.status === 'SPK_TERBIT').length;
+                  const activeRepairCount = spks.filter((s) => s.status === 'DALAM_PERBAIKAN' && (s.tahap_perbaikan || 'DIKERJAKAN') === 'DIKERJAKAN').length;
+                  const indentSpks = spks.filter((s) => s.status === 'DALAM_PERBAIKAN' && s.tahap_perbaikan === 'MENUNGGU_SPAREPART');
+                  const indentAlertCount = indentSpks.filter((s) => getIndentAlertStatus(s).isAlert).length;
+                  const readyPickupCount = spks.filter((s) => s.status === 'DALAM_PERBAIKAN' && s.tahap_perbaikan === 'SIAP_DIAMBIL').length;
+                  const waitNotaCount = spks.filter((s) => isSpkWaitingNota(s)).length;
+                  const arsipCount = spks.filter((s) => s.status === 'ARSIP').length;
+
+                  const toggleChip = (key) => {
+                    setFilterStatus((prev) => (prev === key ? '' : key));
+                    setSpkPage(1);
+                    setSelectedSpkIds([]);
+                  };
+
+                  return (
+                    <>
+                      <button type="button" onClick={() => toggleChip('SPK_TERBIT')} className="cursor-pointer px-2.5 py-1 rounded-full bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 font-semibold">
+                        Menunggu: {waitingCount}
+                      </button>
+                      <button type="button" onClick={() => toggleChip('DALAM_PERBAIKAN')} className="cursor-pointer px-2.5 py-1 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-semibold">
+                        Dikerjakan: {activeRepairCount}
+                      </button>
+                      <button type="button" onClick={() => toggleChip('MENUNGGU_SPAREPART')} className={`cursor-pointer px-2.5 py-1 rounded-full border font-semibold ${indentAlertCount > 0 ? 'bg-red-50 hover:bg-red-100 text-red-800 border-red-300' : 'bg-yellow-50 hover:bg-yellow-100 text-yellow-900 border-yellow-300'}`}>
+                        Tunggu Part: {indentSpks.length}{indentAlertCount > 0 ? ` (${indentAlertCount}⚠)` : ''}
+                      </button>
+                      <button type="button" onClick={() => toggleChip('SIAP_DIAMBIL')} className="cursor-pointer px-2.5 py-1 rounded-full bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-300 font-semibold">
+                        Siap Diambil: {readyPickupCount}
+                      </button>
+                      <button type="button" onClick={() => toggleChip('MENUNGGU_NOTA')} className="cursor-pointer px-2.5 py-1 rounded-full bg-orange-50 hover:bg-orange-100 text-orange-800 border border-orange-300 font-semibold">
+                        Menunggu Nota: {waitNotaCount}
+                      </button>
+                      <button type="button" onClick={() => toggleChip('ARSIP')} className="cursor-pointer px-2.5 py-1 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-semibold">
+                        Arsip: {arsipCount}
+                      </button>
+                    </>
+                  );
+                })()}
               </div>
             </div>
           ) : (
@@ -1798,12 +1833,40 @@ const MasterDashboard = ({ onSettingsSaved }) => {
           <>
             {/* TAB: SPK */}
             {activeTab === 'spk' && (() => {
+              const todayLocalIso = getLocalTodayISO();
+              const currentMonthPrefix = todayLocalIso.slice(0, 7);
+
               const statusCounts = spks.reduce((acc, s) => {
                 if (s.status) acc[s.status] = (acc[s.status] || 0) + 1;
                 if (isSpkWaitingNota(s)) acc.MENUNGGU_NOTA = (acc.MENUNGGU_NOTA || 0) + 1;
                 if (s.status === 'ARSIP' && s.override_tanpa_nota) acc.OVERRIDE_TANPA_NOTA = (acc.OVERRIDE_TANPA_NOTA || 0) + 1;
+                if (s.status === 'DALAM_PERBAIKAN' && s.tahap_perbaikan === 'MENUNGGU_SPAREPART') {
+                  acc.MENUNGGU_SPAREPART = (acc.MENUNGGU_SPAREPART || 0) + 1;
+                  if (getIndentAlertStatus(s, todayLocalIso).isAlert) {
+                    acc.INDENT_ALERT = (acc.INDENT_ALERT || 0) + 1;
+                  }
+                }
+                if (s.status === 'DALAM_PERBAIKAN' && s.tahap_perbaikan === 'SIAP_DIAMBIL') {
+                  acc.SIAP_DIAMBIL = (acc.SIAP_DIAMBIL || 0) + 1;
+                }
+                if (s.status === 'SPK_TERBIT') {
+                  const aging = computeSpkQueueAgingDays(s, todayLocalIso);
+                  if (aging !== null && aging > 3) {
+                    acc.AGING_SPK_TERBIT = (acc.AGING_SPK_TERBIT || 0) + 1;
+                  }
+                }
                 return acc;
               }, {});
+
+              const monthlyRealizedCost = isAdmin
+                ? spks.reduce((sum, s) => {
+                    const refDate = s.tanggalSelesaiBengkel || s.tanggalLaporan || '';
+                    if (!refDate.startsWith(currentMonthPrefix)) return sum;
+                    const b = extractSpkBillingTotals(s);
+                    return sum + (b.grandTotal || 0);
+                  }, 0)
+                : 0;
+
               const orderedStatuses = isVendor
                 ? ['SPK_TERBIT', 'DALAM_PERBAIKAN', 'SELESAI', 'ARSIP']
                 : ['PENGAJUAN', 'SPK_TERBIT', 'DALAM_PERBAIKAN', 'SELESAI', 'ARSIP', 'DITOLAK'];
@@ -1826,6 +1889,12 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                     ? true
                     : filterStatus === 'MENUNGGU_NOTA'
                     ? isSpkWaitingNota(spk)
+                    : filterStatus === 'MENUNGGU_SPAREPART'
+                    ? (spk.status === 'DALAM_PERBAIKAN' && spk.tahap_perbaikan === 'MENUNGGU_SPAREPART')
+                    : filterStatus === 'SIAP_DIAMBIL'
+                    ? (spk.status === 'DALAM_PERBAIKAN' && spk.tahap_perbaikan === 'SIAP_DIAMBIL')
+                    : filterStatus === 'AGING_SPK_TERBIT'
+                    ? (spk.status === 'SPK_TERBIT' && (computeSpkQueueAgingDays(spk, todayLocalIso) ?? 0) > 3)
                     : filterStatus === 'OVERRIDE_TANPA_NOTA'
                     ? (spk.status === 'ARSIP' && Boolean(spk.override_tanpa_nota))
                     : spk.status === filterStatus;
@@ -1868,22 +1937,63 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                       </>
                     )}
                     {(isAdmin || isVendor) && spk.status === 'SPK_TERBIT' && (
-                      <button
-                        type="button"
-                        onClick={() => setTransitionState({ spk, targetStatus: 'DALAM_PERBAIKAN' })}
-                        className={`bg-amber-500 hover:bg-amber-600 text-white ${btnBase}`}
-                      >
-                        Mulai Perbaikan
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setTransitionState({ spk, targetStatus: 'DALAM_PERBAIKAN' })}
+                          className={`bg-amber-500 hover:bg-amber-600 text-white ${btnBase}`}
+                        >
+                          Mulai Perbaikan
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setQueueStatusSpk(spk)}
+                          className={`bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 ${btnBase}`}
+                          title="Konfirmasi status antrean (Unit Belum Diantar / Antrean Penuh / Dijadwalkan)"
+                        >
+                          🕒 Antrean
+                        </button>
+                      </>
                     )}
                     {(isAdmin || isVendor) && spk.status === 'DALAM_PERBAIKAN' && (
-                      <button
-                        type="button"
-                        onClick={() => setTransitionState({ spk, targetStatus: 'SELESAI' })}
-                        className={`bg-emerald-600 hover:bg-emerald-700 text-white ${btnBase}`}
-                      >
-                        Selesaikan
-                      </button>
+                      <>
+                        {spk.tahap_perbaikan === 'MENUNGGU_SPAREPART' ? (
+                          <button
+                            type="button"
+                            onClick={() => setRepairStageModal({ spk, targetStage: 'DIKERJAKAN' })}
+                            className={`bg-blue-600 hover:bg-blue-700 text-white ${btnBase}`}
+                            title="Sparepart sudah tiba — lanjutkan pengerjaan & hentikan timer tunggu part"
+                          >
+                            ▶ Part Tiba
+                          </button>
+                        ) : spk.tahap_perbaikan !== 'SIAP_DIAMBIL' ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setRepairStageModal({ spk, targetStage: 'MENUNGGU_SPAREPART' })}
+                              className={`bg-yellow-500 hover:bg-yellow-600 text-yellow-950 ${btnBase}`}
+                              title="Tunda pengerjaan karena menunggu suku cadang (Inden)"
+                            >
+                              ⏸ Tunggu Part
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setRepairStageModal({ spk, targetStage: 'SIAP_DIAMBIL' })}
+                              className={`bg-teal-600 hover:bg-teal-700 text-white ${btnBase}`}
+                              title="Tandai kendaraan sudah selesai fisik & siap diambil"
+                            >
+                              🚗 Siap Diambil
+                            </button>
+                          </>
+                        ) : null}
+                        <button
+                          type="button"
+                          onClick={() => setTransitionState({ spk, targetStatus: 'SELESAI' })}
+                          className={`bg-emerald-600 hover:bg-emerald-700 text-white ${btnBase}`}
+                        >
+                          Selesaikan
+                        </button>
+                      </>
                     )}
                     {(isAdmin || isVendor) && isSpkWaitingNota(spk) && (
                       <button
@@ -1925,6 +2035,107 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                     <div role="status" className="bg-blue-50 border-l-4 border-blue-600 p-3 mb-4 text-xs sm:text-sm text-blue-800 rounded shadow-sm flex justify-between items-center gap-2">
                       <span>🔄 {liveNotice}</span>
                       <button type="button" onClick={() => setLiveNotice('')} className="cursor-pointer text-blue-700 font-bold text-lg leading-none shrink-0" aria-label="Tutup notifikasi real-time">&times;</button>
+                    </div>
+                  )}
+
+                  {/* Panel Ringkasan KPI & Alert Strip (Eksklusif Dashboard Rektorat Admin — Klik sebagai Filter Instan) */}
+                  {isAdmin && (
+                    <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5 mb-4">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFilterStatus(filterStatus === 'AGING_SPK_TERBIT' ? '' : 'AGING_SPK_TERBIT');
+                          setSpkPage(1);
+                          setSelectedSpkIds([]);
+                        }}
+                        className={`cursor-pointer text-left rounded-xl p-3 border transition-all ${
+                          filterStatus === 'AGING_SPK_TERBIT'
+                            ? 'bg-orange-600 text-white border-orange-700 shadow-sm'
+                            : (statusCounts.AGING_SPK_TERBIT || 0) > 0
+                            ? 'bg-orange-50 hover:bg-orange-100 border-orange-200 text-orange-950'
+                            : 'bg-gray-50 hover:bg-gray-100 border-gray-200 text-gray-700'
+                        }`}
+                      >
+                        <span className={`text-[11px] font-semibold block ${filterStatus === 'AGING_SPK_TERBIT' ? 'text-orange-100' : 'text-gray-600'}`}>
+                          Belum Masuk (&gt;3 Hari)
+                        </span>
+                        <span className="text-xl font-extrabold block mt-0.5">{statusCounts.AGING_SPK_TERBIT || 0}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFilterStatus(filterStatus === 'MENUNGGU_SPAREPART' ? '' : 'MENUNGGU_SPAREPART');
+                          setSpkPage(1);
+                          setSelectedSpkIds([]);
+                        }}
+                        className={`cursor-pointer text-left rounded-xl p-3 border transition-all ${
+                          filterStatus === 'MENUNGGU_SPAREPART'
+                            ? 'bg-amber-600 text-white border-amber-700 shadow-sm'
+                            : (statusCounts.INDENT_ALERT || 0) > 0
+                            ? 'bg-red-50 hover:bg-red-100 border-red-300 text-red-950'
+                            : 'bg-yellow-50 hover:bg-yellow-100 border-yellow-200 text-yellow-950'
+                        }`}
+                      >
+                        <span className={`text-[11px] font-semibold block ${filterStatus === 'MENUNGGU_SPAREPART' ? 'text-amber-100' : 'text-gray-600'}`}>
+                          Menunggu Sparepart
+                        </span>
+                        <div className="flex items-baseline gap-1.5 mt-0.5">
+                          <span className="text-xl font-extrabold">{statusCounts.MENUNGGU_SPAREPART || 0}</span>
+                          {(statusCounts.INDENT_ALERT || 0) > 0 && (
+                            <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${filterStatus === 'MENUNGGU_SPAREPART' ? 'bg-white text-red-700' : 'bg-red-600 text-white'}`}>
+                              {statusCounts.INDENT_ALERT} Lewat ETA/&gt;7h
+                            </span>
+                          )}
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFilterStatus(filterStatus === 'SIAP_DIAMBIL' ? '' : 'SIAP_DIAMBIL');
+                          setSpkPage(1);
+                          setSelectedSpkIds([]);
+                        }}
+                        className={`cursor-pointer text-left rounded-xl p-3 border transition-all ${
+                          filterStatus === 'SIAP_DIAMBIL'
+                            ? 'bg-teal-600 text-white border-teal-700 shadow-sm'
+                            : 'bg-teal-50/70 hover:bg-teal-100 border-teal-200 text-teal-950'
+                        }`}
+                      >
+                        <span className={`text-[11px] font-semibold block ${filterStatus === 'SIAP_DIAMBIL' ? 'text-teal-100' : 'text-gray-600'}`}>
+                          🚗 Siap Diambil
+                        </span>
+                        <span className="text-xl font-extrabold block mt-0.5">{statusCounts.SIAP_DIAMBIL || 0}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFilterStatus(filterStatus === 'MENUNGGU_NOTA' ? '' : 'MENUNGGU_NOTA');
+                          setSpkPage(1);
+                          setSelectedSpkIds([]);
+                        }}
+                        className={`cursor-pointer text-left rounded-xl p-3 border transition-all ${
+                          filterStatus === 'MENUNGGU_NOTA'
+                            ? 'bg-amber-700 text-white border-amber-800 shadow-sm'
+                            : 'bg-amber-50 hover:bg-amber-100 border-amber-200 text-amber-950'
+                        }`}
+                      >
+                        <span className={`text-[11px] font-semibold block ${filterStatus === 'MENUNGGU_NOTA' ? 'text-amber-100' : 'text-gray-600'}`}>
+                          Selesai — Menunggu Nota
+                        </span>
+                        <span className="text-xl font-extrabold block mt-0.5">{statusCounts.MENUNGGU_NOTA || 0}</span>
+                      </button>
+
+                      <div className="col-span-2 lg:col-span-1 rounded-xl p-3 border bg-emerald-50/70 border-emerald-200 text-emerald-950">
+                        <span className="text-[11px] font-semibold text-emerald-800 block">
+                          Realisasi Biaya ({currentMonthPrefix})
+                        </span>
+                        <span className="text-base sm:text-lg font-extrabold font-mono block mt-0.5 truncate" title={`Rp ${monthlyRealizedCost.toLocaleString('id-ID')}`}>
+                          Rp {monthlyRealizedCost.toLocaleString('id-ID')}
+                        </span>
+                      </div>
                     </div>
                   )}
 
@@ -2144,6 +2355,9 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                         {orderedStatuses.map(status => (
                           <option key={status} value={status}>{formatSpkStatus(status)}</option>
                         ))}
+                        <option value="AGING_SPK_TERBIT">SPK Terbit (&gt;3 Hari Belum Masuk)</option>
+                        <option value="MENUNGGU_SPAREPART">Dalam Perbaikan — Menunggu Sparepart</option>
+                        <option value="SIAP_DIAMBIL">Dalam Perbaikan — Siap Diambil</option>
                         <option value="MENUNGGU_NOTA">Selesai (Menunggu Nota)</option>
                         {isAdmin && <option value="OVERRIDE_TANPA_NOTA">Arsip — Override Tanpa Nota</option>}
                       </select>
@@ -2212,7 +2426,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
 
                   {isClient && (
                     <div className="bg-slate-50 border border-slate-200 text-slate-700 rounded-lg px-3.5 py-2.5 mb-4 text-xs leading-relaxed">
-                      <strong>Alur Pengajuan SPK:</strong> <strong>Pengajuan</strong> (masih bisa diedit/dibatalkan) → <strong>SPK Terbit</strong> (dokumen resmi &amp; PDF siap diunduh) → <strong>Dalam Perbaikan</strong> → <strong>Selesai</strong> → <strong>Arsip</strong>. Daftar ini menampilkan riwayat SPK yang diajukan melalui akun Anda; klik <strong>Detail</strong> pada baris SPK untuk melihat daftar kerusakan, alasan penolakan, foto bukti, dan nota.
+                      <strong>Alur Pengajuan SPK:</strong> <strong>Pengajuan</strong> (masih bisa diedit/dibatalkan) → <strong>SPK Terbit</strong> (dokumen resmi &amp; PDF siap diunduh) → <strong>Dalam Perbaikan</strong> (pantau status <em>Menunggu Sparepart</em> &amp; <em>Siap Diambil</em> secara live) → <strong>Selesai</strong> → <strong>Arsip</strong>. Klik <strong>Detail</strong> pada baris SPK untuk melihat pelacakan progres, daftar kerusakan, dan foto bukti.
                     </div>
                   )}
 
@@ -2381,8 +2595,14 @@ const MasterDashboard = ({ onSettingsSaved }) => {
 
                             <div className="grid grid-cols-2 gap-2 py-2.5 text-xs">
                               <div>
-                                <span className="text-gray-500 block text-[11px]">No. Polisi</span>
-                                <span className="font-bold text-gray-800 uppercase">{spk.vehicle?.nomor_polisi || '-'}</span>
+                                <span className="text-gray-500 block text-[11px]">No. Polisi &amp; Unit</span>
+                                <span className="font-bold text-gray-800 uppercase block">{spk.vehicle?.nomor_polisi || '-'}</span>
+                                {!isVendor && (spk.vehicle?.merek_type || spk.vehicle?.nama_sopir) && (
+                                  <span className="text-[11px] text-gray-500 block break-words">
+                                    {spk.vehicle?.merek_type || '-'}
+                                    {spk.vehicle?.nama_sopir ? ` • ${spk.vehicle.nama_sopir}` : ''}
+                                  </span>
+                                )}
                               </div>
                               <div>
                                 <span className="text-gray-500 block text-[11px]">{isVendor ? 'Kendaraan & Sopir' : 'Bengkel Tujuan'}</span>
@@ -2404,6 +2624,58 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                                 <strong>Alasan ditolak:</strong> {spk.alasan_penolakan}
                               </div>
                             )}
+
+                            {/* Sub-status & Aging / Antrean Badges (Mobile) */}
+                            {spk.status === 'DALAM_PERBAIKAN' && spk.tahap_perbaikan === 'MENUNGGU_SPAREPART' && (() => {
+                              const indentSt = getIndentAlertStatus(spk, todayLocalIso);
+                              return (
+                                <div className={`mb-2.5 rounded-lg px-2.5 py-1.5 border text-[11px] flex flex-wrap items-center gap-1.5 ${indentSt.isAlert ? 'bg-red-50 border-red-300 text-red-900' : 'bg-yellow-50 border-yellow-300 text-yellow-900'}`}>
+                                  <span className="font-bold">
+                                    ⏳ Tunggu Part{indentSt.etaPart ? ` (ETA ${formatDateShortId(indentSt.etaPart)})` : ''}
+                                  </span>
+                                  {indentSt.isAlert && (
+                                    <span className="px-1.5 py-0.5 rounded bg-red-600 text-white font-bold text-[10px]">
+                                      {indentSt.isOverdueEta ? '⚠ Lewat ETA' : `⚠ Inden ${indentSt.daysWaiting} hari`}
+                                    </span>
+                                  )}
+                                  {indentSt.info?.status_fisik_kendaraan && (
+                                    <span className="text-gray-700">
+                                      • {formatPhysicalStatus(indentSt.info.status_fisik_kendaraan)}
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })()}
+                            {spk.status === 'DALAM_PERBAIKAN' && spk.tahap_perbaikan === 'SIAP_DIAMBIL' && (
+                              <div className="mb-2.5">
+                                <span className="inline-flex px-2 py-0.5 rounded-full text-[11px] font-bold bg-teal-100 text-teal-900 border border-teal-300">
+                                  🚗 Siap Diambil
+                                </span>
+                              </div>
+                            )}
+                            {spk.status === 'SPK_TERBIT' && (() => {
+                              const aging = computeSpkQueueAgingDays(spk, todayLocalIso);
+                              const qMeta = getQueueStatusMeta(spk.status_antrean);
+                              if ((aging === null || aging <= 3) && !qMeta) return null;
+                              return (
+                                <div className="mb-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                                  {aging !== null && aging > 3 && (
+                                    <span className={`px-2 py-0.5 rounded-full font-bold border ${
+                                      aging > 7
+                                        ? 'bg-red-50 text-red-700 border-red-300'
+                                        : 'bg-orange-50 text-orange-800 border-orange-300'
+                                    }`}>
+                                      Menunggu unit: {aging} hari
+                                    </span>
+                                  )}
+                                  {qMeta && (
+                                    <span className={`px-2 py-0.5 rounded-full font-semibold border ${qMeta.badgeClass}`}>
+                                      {qMeta.label}
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })()}
 
                             {(isAdmin || isVendor) && (() => {
                               const b = extractSpkBillingTotals(spk);
@@ -2570,7 +2842,15 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                               </button>
                             </td>
                             <td className="p-3 hidden md:table-cell">{spk.tanggalLaporan}</td>
-                            <td className="p-3 font-medium text-gray-800">{spk.vehicle?.nomor_polisi || '-'}</td>
+                            <td className="p-3 font-medium text-gray-800">
+                              <div className="font-bold text-gray-900 whitespace-nowrap">{spk.vehicle?.nomor_polisi || '-'}</div>
+                              {isAdmin && (spk.vehicle?.merek_type || spk.vehicle?.nama_sopir) && (
+                                <div className="text-xs text-gray-500 mt-0.5 leading-snug">
+                                  <span className="text-gray-700 font-medium">{spk.vehicle?.merek_type || '-'}</span>
+                                  {spk.vehicle?.nama_sopir ? ` • ${spk.vehicle.nama_sopir}` : ''}
+                                </div>
+                              )}
+                            </td>
                             <td className="p-3">
                               {isVendor ? (
                                 <div className="min-w-0">
@@ -2628,6 +2908,55 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                                     <span className={`px-2.5 py-0.5 text-xs rounded-full font-bold border whitespace-nowrap ${SPK_STATUS_BADGE[spk.status] || 'bg-gray-100 text-gray-800 border-gray-300'}`}>
                                       {formatSpkStatus(spk.status)}
                                     </span>
+                                  );
+                                })()}
+                                {/* Sub-status Dalam Perbaikan: Menunggu Sparepart / Siap Diambil */}
+                                {spk.status === 'DALAM_PERBAIKAN' && spk.tahap_perbaikan === 'MENUNGGU_SPAREPART' && (() => {
+                                  const indentSt = getIndentAlertStatus(spk, todayLocalIso);
+                                  return (
+                                    <div className="flex flex-col items-center gap-1 text-[10px]">
+                                      <span className={`px-2 py-0.5 rounded-full font-bold border whitespace-nowrap ${indentSt.isAlert ? 'bg-red-100 text-red-800 border-red-300' : 'bg-yellow-100 text-yellow-900 border-yellow-400'}`}>
+                                        ⏳ Tunggu Part{indentSt.etaPart ? ` (ETA ${formatDateShortId(indentSt.etaPart)})` : ''}
+                                      </span>
+                                      {indentSt.isAlert && (
+                                        <span className="px-1.5 py-0.2 rounded bg-red-600 text-white font-bold">
+                                          {indentSt.isOverdueEta ? '⚠ Lewat ETA' : `⚠ Inden ${indentSt.daysWaiting} hari`}
+                                        </span>
+                                      )}
+                                      {indentSt.info?.status_fisik_kendaraan && (
+                                        <span className="text-gray-600">
+                                          {formatPhysicalStatus(indentSt.info.status_fisik_kendaraan)}
+                                        </span>
+                                      )}
+                                    </div>
+                                  );
+                                })()}
+                                {spk.status === 'DALAM_PERBAIKAN' && spk.tahap_perbaikan === 'SIAP_DIAMBIL' && (
+                                  <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-teal-100 text-teal-900 border border-teal-300 whitespace-nowrap">
+                                    🚗 Siap Diambil
+                                  </span>
+                                )}
+                                {/* Aging Alert & Queue Status untuk SPK_TERBIT */}
+                                {spk.status === 'SPK_TERBIT' && (() => {
+                                  const aging = computeSpkQueueAgingDays(spk, todayLocalIso);
+                                  const qMeta = getQueueStatusMeta(spk.status_antrean);
+                                  return (
+                                    <div className="flex flex-col items-center gap-1 text-[10px]">
+                                      {aging !== null && aging > 3 && (
+                                        <span className={`px-2 py-0.5 rounded-full font-bold border whitespace-nowrap ${
+                                          aging > 7
+                                            ? 'bg-red-50 text-red-700 border-red-300'
+                                            : 'bg-orange-50 text-orange-800 border-orange-300'
+                                        }`}>
+                                          Menunggu unit: {aging} hari
+                                        </span>
+                                      )}
+                                      {qMeta && (
+                                        <span className={`px-2 py-0.5 rounded-full font-semibold border whitespace-nowrap ${qMeta.badgeClass}`} title={spk.catatan_antrean || qMeta.label}>
+                                          {qMeta.label}
+                                        </span>
+                                      )}
+                                    </div>
                                   );
                                 })()}
                                 {spk.status === 'DITOLAK' && spk.alasan_penolakan && (
@@ -4463,6 +4792,40 @@ const MasterDashboard = ({ onSettingsSaved }) => {
             setSpks((prev) => prev.map((item) => (item.id === updatedSpk.id ? updatedSpk : item)));
             setUploadNotaSpk(null);
             setSuccessMsg(`Dokumen Nota untuk ${updatedSpk.nomorSPK || 'SPK'} berhasil disimpan. SPK kini siap diarsipkan.`);
+            setTimeout(() => setSuccessMsg(''), 5000);
+          }}
+        />
+      )}
+
+      {/* Modal Sub-Status Perbaikan (Menunggu Sparepart / Part Tiba / Siap Diambil) */}
+      {repairStageModal.spk && repairStageModal.targetStage && (
+        <RepairStageModal
+          spk={spks.find((item) => item.id === repairStageModal.spk.id) || repairStageModal.spk}
+          targetStage={repairStageModal.targetStage}
+          onClose={() => setRepairStageModal({ spk: null, targetStage: null })}
+          onSuccess={(updatedSpk) => {
+            setSpks((prev) => prev.map((item) => (item.id === updatedSpk.id ? updatedSpk : item)));
+            const stageLabel = repairStageModal.targetStage === 'MENUNGGU_SPAREPART'
+              ? 'Menunggu Sparepart (Inden)'
+              : repairStageModal.targetStage === 'SIAP_DIAMBIL'
+              ? 'Siap Diambil'
+              : 'Lanjut Dikerjakan';
+            setRepairStageModal({ spk: null, targetStage: null });
+            setSuccessMsg(`Tahap perbaikan ${updatedSpk.nomorSPK || 'SPK'} diperbarui menjadi "${stageLabel}".`);
+            setTimeout(() => setSuccessMsg(''), 5000);
+          }}
+        />
+      )}
+
+      {/* Modal Konfirmasi Antrean SPK Terbit */}
+      {queueStatusSpk && (
+        <QueueStatusModal
+          spk={spks.find((item) => item.id === queueStatusSpk.id) || queueStatusSpk}
+          onClose={() => setQueueStatusSpk(null)}
+          onSuccess={(updatedSpk) => {
+            setSpks((prev) => prev.map((item) => (item.id === updatedSpk.id ? updatedSpk : item)));
+            setQueueStatusSpk(null);
+            setSuccessMsg(`Konfirmasi antrean untuk ${updatedSpk.nomorSPK || 'SPK'} berhasil disimpan.`);
             setTimeout(() => setSuccessMsg(''), 5000);
           }}
         />

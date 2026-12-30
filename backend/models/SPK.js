@@ -81,6 +81,27 @@ const SPK = sequelize.define('SPK', {
     allowNull: false,
     defaultValue: false
   },
+  tahap_perbaikan: {
+    type: DataTypes.STRING(30),
+    allowNull: true,
+    defaultValue: 'DIKERJAKAN'
+  },
+  indent_info: {
+    type: DataTypes.JSON,
+    allowNull: true
+  },
+  riwayat_tahap_perbaikan: {
+    type: DataTypes.JSON,
+    allowNull: true
+  },
+  status_antrean: {
+    type: DataTypes.STRING(30),
+    allowNull: true
+  },
+  catatan_antrean: {
+    type: DataTypes.STRING(250),
+    allowNull: true
+  },
   status: {
     type: DataTypes.ENUM('PENGAJUAN', 'SPK_TERBIT', 'DALAM_PERBAIKAN', 'SELESAI', 'ARSIP', 'DITOLAK'),
     allowNull: false,

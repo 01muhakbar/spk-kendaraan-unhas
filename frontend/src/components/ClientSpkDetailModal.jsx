@@ -11,6 +11,15 @@ import {
   getSpkNotaAuditState,
   parseSpkJsonArray
 } from '../utils/tabelPekerjaan';
+import {
+  computeFrontendSlaMetrics,
+  formatIndentReason,
+  formatPhysicalStatus,
+  getIndentAlertStatus,
+  getQueueStatusMeta,
+  parseIndentInfo,
+  parseStageHistory
+} from '../constants/repairStages';
 
 const PROGRESS_STEPS = [
   { key: 'PENGAJUAN', label: 'Pengajuan' },
@@ -85,6 +94,12 @@ const ClientSpkDetailModal = ({
   const billing = extractSpkBillingTotals(spk);
   const hasItemizedCostRows = tabelPekerjaan.some((r) => (Number(r.biayaSparepart) || 0) > 0 || (Number(r.jasaService) || 0) > 0);
   const leadTimeDays = computeLeadTimeDays(spk.tanggalMasukBengkel, spk.tanggalSelesaiBengkel);
+  const slaMetrics = computeFrontendSlaMetrics(spk);
+  const indentInfo = parseIndentInfo(spk);
+  const indentAlert = getIndentAlertStatus(spk);
+  const stageHistory = parseStageHistory(spk);
+  const indentHistory = stageHistory.filter((e) => e.tahap === 'MENUNGGU_SPAREPART');
+  const queueMeta = getQueueStatusMeta(spk.status_antrean);
   const notaAudit = getSpkNotaAuditState(spk);
 
   const fotoAwalUrl = safeResolveMediaUrl(spk.foto_kondisi_awal);
@@ -164,7 +179,7 @@ const ClientSpkDetailModal = ({
           </div>
         )}
 
-        {/* Progres Alur / Alasan Penolakan */}
+        {/* Progres Alur Pelacakan Live / Alasan Penolakan */}
         {isRejected ? (
           <div role="alert" className="bg-red-50 border-l-4 border-red-500 rounded-lg p-3.5 text-sm text-red-800">
             <p className="font-bold mb-1">Pengajuan SPK Ditolak oleh Admin Rektorat</p>
@@ -173,20 +188,48 @@ const ClientSpkDetailModal = ({
             </p>
           </div>
         ) : (
-          <div className="bg-gray-50 border border-gray-200 rounded-xl p-3.5">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-2.5">
-              Tahapan Progres SPK
-            </p>
+          <div className="bg-gray-50 border border-gray-200 rounded-xl p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-gray-500">
+                Pelacakan Progres SPK (Real-Time)
+              </p>
+              {spk.status === 'DALAM_PERBAIKAN' && spk.tahap_perbaikan === 'MENUNGGU_SPAREPART' && (
+                <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${indentAlert.isAlert ? 'bg-red-100 text-red-800 border-red-300' : 'bg-yellow-100 text-yellow-900 border-yellow-400'}`}>
+                  ⏳ Menunggu Sparepart{indentAlert.isOverdueEta ? ' — Lewat ETA!' : ''}
+                </span>
+              )}
+              {spk.status === 'DALAM_PERBAIKAN' && spk.tahap_perbaikan === 'SIAP_DIAMBIL' && (
+                <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-teal-100 text-teal-900 border border-teal-300">
+                  🚗 Unit Siap Diambil
+                </span>
+              )}
+              {spk.status === 'SPK_TERBIT' && queueMeta && (
+                <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${queueMeta.badgeClass}`}>
+                  Antrean: {queueMeta.label}
+                </span>
+              )}
+            </div>
             <ol className="grid grid-cols-5 gap-1.5 text-center">
               {PROGRESS_STEPS.map((step, idx) => {
                 const reached = activeStepIdx >= idx;
                 const current = activeStepIdx === idx;
+                const subLabel = current && step.key === 'DALAM_PERBAIKAN'
+                  ? (spk.tahap_perbaikan === 'MENUNGGU_SPAREPART'
+                      ? 'Tunggu Part'
+                      : spk.tahap_perbaikan === 'SIAP_DIAMBIL'
+                      ? 'Siap Diambil'
+                      : 'Dikerjakan')
+                  : null;
                 return (
                   <li key={step.key} className="flex flex-col items-center gap-1">
                     <span
                       className={`w-6 h-6 rounded-full text-[11px] font-bold flex items-center justify-center border ${
                         current
-                          ? 'bg-blue-600 text-white border-blue-600 ring-2 ring-blue-200'
+                          ? (spk.tahap_perbaikan === 'MENUNGGU_SPAREPART' && step.key === 'DALAM_PERBAIKAN'
+                              ? 'bg-amber-500 text-white border-amber-600 ring-2 ring-amber-200'
+                              : spk.tahap_perbaikan === 'SIAP_DIAMBIL' && step.key === 'DALAM_PERBAIKAN'
+                              ? 'bg-teal-600 text-white border-teal-700 ring-2 ring-teal-200'
+                              : 'bg-blue-600 text-white border-blue-600 ring-2 ring-blue-200')
                           : reached
                           ? 'bg-emerald-600 text-white border-emerald-600'
                           : 'bg-white text-gray-400 border-gray-300'
@@ -201,10 +244,96 @@ const ClientSpkDetailModal = ({
                     >
                       {step.label}
                     </span>
+                    {subLabel && (
+                      <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-white border border-gray-300 text-gray-700">
+                        {subLabel}
+                      </span>
+                    )}
                   </li>
                 );
               })}
             </ol>
+
+            {/* Detail Status Inden Aktif (Tampil ke Admin, Vendor, & Pengemudi agar transparan) */}
+            {spk.status === 'DALAM_PERBAIKAN' && spk.tahap_perbaikan === 'MENUNGGU_SPAREPART' && indentInfo && (
+              <div className={`rounded-lg p-3 text-xs border space-y-1 ${indentAlert.isAlert ? 'bg-red-50 border-red-300 text-red-950' : 'bg-yellow-50 border-yellow-300 text-yellow-950'}`}>
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <p className="font-bold">
+                    ⏳ Sedang Menunggu Sparepart (mulai {formatDateId(indentInfo.started_at)})
+                  </p>
+                  <span className="font-bold">
+                    ETA Part: {formatDateId(indentInfo.eta_part)} • Estimasi Selesai: {formatDateId(indentInfo.revised_eta_selesai)}
+                  </span>
+                </div>
+                <p><strong>Sparepart Dipesan:</strong> {(indentInfo.items || []).join(', ') || '-'}</p>
+                <p>
+                  <strong>Alasan:</strong> {formatIndentReason(indentInfo.alasan_inden)} •{' '}
+                  <strong>Status Fisik Unit:</strong> <span className="font-semibold">{formatPhysicalStatus(indentInfo.status_fisik_kendaraan)}</span>
+                </p>
+                {indentInfo.catatan && <p><strong>Catatan:</strong> {indentInfo.catatan}</p>}
+                {canViewFinancials && indentInfo.bukti_url && (
+                  <p>
+                    <a href={safeResolveMediaUrl(indentInfo.bukti_url) || indentInfo.bukti_url} target="_blank" rel="noopener noreferrer" className="text-blue-700 hover:underline font-semibold">
+                      📄 Lihat Bukti Pemesanan / PO Distributor ↗
+                    </a>
+                  </p>
+                )}
+              </div>
+            )}
+
+            {spk.status === 'SPK_TERBIT' && spk.catatan_antrean && (
+              <p className="text-xs text-slate-700 bg-white border border-slate-200 rounded-lg px-3 py-2">
+                <strong>Catatan Antrean:</strong> {spk.catatan_antrean}
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* Pemisahan 3 Metrik SLA (Total Downtime vs Durasi Tunggu Part vs Active Repair Time) */}
+        {!spk.is_rekap_historis && (slaMetrics.totalDowntimeDays !== null || indentHistory.length > 0) && (
+          <div className="grid grid-cols-3 gap-2.5 text-xs">
+            <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+              <span className="text-gray-500 block text-[11px]">Total Downtime</span>
+              <strong className="text-gray-900 text-sm">
+                {slaMetrics.totalDowntimeDays !== null ? `${slaMetrics.totalDowntimeDays} hari` : '—'}
+              </strong>
+            </div>
+            <div className="bg-yellow-50/70 border border-yellow-200 rounded-lg p-2.5">
+              <span className="text-yellow-900 block text-[11px]">Durasi Tunggu Part</span>
+              <strong className="text-yellow-950 text-sm">{slaMetrics.partsWaitingDays} hari</strong>
+            </div>
+            <div className="bg-blue-50/70 border border-blue-200 rounded-lg p-2.5">
+              <span className="text-blue-900 block text-[11px]">Active Repair Time</span>
+              <strong className="text-blue-950 text-sm">
+                {slaMetrics.activeRepairDays !== null ? `${slaMetrics.activeRepairDays} hari` : '—'}
+              </strong>
+            </div>
+          </div>
+        )}
+
+        {/* Riwayat Jeda Inden Sparepart (jika pernah terjadi) */}
+        {indentHistory.length > 0 && (
+          <div>
+            <h2 className="text-xs font-bold uppercase tracking-wider text-gray-500 mb-2">
+              Riwayat Inden Sparepart ({indentHistory.length} jeda)
+            </h2>
+            <div className="space-y-1.5">
+              {indentHistory.map((entry, idx) => (
+                <div key={entry.id || idx} className="bg-amber-50/60 border border-amber-200 rounded-lg p-2.5 text-xs space-y-0.5">
+                  <div className="flex flex-wrap justify-between gap-1 font-semibold text-amber-950">
+                    <span>{(entry.items || []).join(', ')}</span>
+                    <span>
+                      {formatDateId(entry.started_at)} → {entry.ended_at ? formatDateId(entry.ended_at) : 'Masih Berjalan'}
+                      {typeof entry.durasi_hari === 'number' ? ` (${entry.durasi_hari} hari)` : ''}
+                    </span>
+                  </div>
+                  <p className="text-gray-700">
+                    {formatIndentReason(entry.alasan_inden)} • {formatPhysicalStatus(entry.status_fisik_kendaraan)}
+                    {entry.eta_part ? ` • ETA: ${formatDateId(entry.eta_part)}` : ''}
+                  </p>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 

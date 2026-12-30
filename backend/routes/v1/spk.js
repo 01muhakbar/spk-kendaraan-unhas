@@ -29,6 +29,7 @@ const {
   extractBillingTotals,
   computeWarranty,
   computeLeadTimeDays,
+  computeSlaMetrics,
   normalizeNomorNota,
   normalizeOcrHomoglyphs
 } = require('../../services/spkBillingService');
@@ -188,7 +189,7 @@ const evidenceStorage = new CloudinaryStorage({
 
 const evidenceFileFilter = (req, file, callback) => {
   const type = String(req.query.type || 'kondisi_awal');
-  if (type !== 'nota' && file.mimetype === 'application/pdf') {
+  if (!['nota', 'bukti_inden'].includes(type) && file.mimetype === 'application/pdf') {
     const err = new Error('Foto kondisi/hasil perbaikan hanya mendukung format JPG, PNG, atau WEBP.');
     err.code = 'INVALID_EVIDENCE_FORMAT';
     return callback(err);
@@ -213,12 +214,44 @@ const uploadNotaEvidenceMiddleware = multer({
   fileFilter: evidenceFileFilter
 }).single('file');
 
+const parseJsonObjectSafe = (val) => {
+  if (val && typeof val === 'object' && !Array.isArray(val)) return val;
+  if (typeof val === 'string') {
+    try {
+      const parsed = JSON.parse(val);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+};
+
+const closeOpenIndentLogs = (rawLogs, endIso, actorName = null) => {
+  const logs = parseJSONArray(rawLogs).map((entry) => ({ ...entry }));
+  let modified = false;
+  for (let i = 0; i < logs.length; i++) {
+    const entry = logs[i];
+    if (entry && entry.tahap === 'MENUNGGU_SPAREPART' && !entry.ended_at) {
+      const startIso = typeof entry.started_at === 'string' ? entry.started_at.slice(0, 10) : endIso;
+      const diff = computeLeadTimeDays(startIso, endIso);
+      logs[i] = {
+        ...entry,
+        ended_at: endIso,
+        durasi_hari: diff !== null ? diff : 0,
+        resumed_by: actorName || entry.resumed_by || null
+      };
+      modified = true;
+    }
+  }
+  return { logs, modified };
+};
+
 const buildExportRows = (list) => list.map((spk) => {
   const billing = extractBillingTotals(spk.rincian_biaya, spk.tabelPekerjaan);
   const isRekapHistoris = Boolean(spk.is_rekap_historis);
-  const leadTimeHari = isRekapHistoris
-    ? null
-    : computeLeadTimeDays(spk.tanggalMasukBengkel, spk.tanggalSelesaiBengkel);
+  const sla = computeSlaMetrics(spk);
+  const indentObj = parseJsonObjectSafe(spk.indent_info);
   const hasNota = Boolean(spk.nota_url && String(spk.nota_url).trim());
   const statusNota = spk.override_tanpa_nota
     ? 'ARSIP — Override Tanpa Nota'
@@ -232,13 +265,19 @@ const buildExportRows = (list) => list.map((spk) => {
     id: spk.id,
     nomorSPK: spk.nomorSPK || '-',
     status: spk.status,
+    tahapPerbaikan: spk.status === 'DALAM_PERBAIKAN' ? (spk.tahap_perbaikan || 'DIKERJAKAN') : '-',
+    statusAntrean: spk.status === 'SPK_TERBIT' ? (spk.status_antrean || '') : '',
     statusNota,
     tanggalLaporan: spk.tanggalLaporan || '',
     tanggalPersetujuan: spk.tanggalPersetujuan || '',
     tanggalMasukBengkel: spk.tanggalMasukBengkel || '',
     tanggalSelesaiBengkel: spk.tanggalSelesaiBengkel || '',
     rekapHistorisNonSla: isRekapHistoris ? 'Ya' : 'Tidak',
-    leadTimeHari: isRekapHistoris ? 'Non-SLA' : (leadTimeHari !== null ? leadTimeHari : ''),
+    totalDowntimeHari: isRekapHistoris ? 'Non-SLA' : (sla.totalDowntimeDays !== null ? sla.totalDowntimeDays : ''),
+    durasiTungguPartHari: isRekapHistoris ? 'Non-SLA' : sla.partsWaitingDays,
+    activeRepairHari: isRekapHistoris ? 'Non-SLA' : (sla.activeRepairDays !== null ? sla.activeRepairDays : ''),
+    statusFisikKendaraan: indentObj?.status_fisik_kendaraan || '',
+    etaPart: indentObj?.eta_part || '',
     nomorPolisi: spk.vehicle?.nomor_polisi || '-',
     merekType: spk.vehicle?.merek_type || '-',
     namaBengkel: spk.vendor?.nama_bengkel || '-',
@@ -257,7 +296,15 @@ const buildExportRows = (list) => list.map((spk) => {
   };
 });
 
-const VENDOR_EXPORT_ALLOWED_STATUSES = new Set(['SPK_TERBIT', 'DALAM_PERBAIKAN', 'SELESAI', 'ARSIP', 'MENUNGGU_NOTA']);
+const VENDOR_EXPORT_ALLOWED_STATUSES = new Set([
+  'SPK_TERBIT',
+  'DALAM_PERBAIKAN',
+  'SELESAI',
+  'ARSIP',
+  'MENUNGGU_NOTA',
+  'MENUNGGU_SPAREPART',
+  'SIAP_DIAMBIL'
+]);
 
 const buildScopedExportWhere = (req) => {
   const where = {};
@@ -272,6 +319,9 @@ const buildScopedExportWhere = (req) => {
     if (requestedStatus === 'MENUNGGU_NOTA') {
       where.status = 'SELESAI';
       where[Op.or] = [{ nota_url: null }, { nota_url: '' }];
+    } else if (requestedStatus === 'MENUNGGU_SPAREPART' || requestedStatus === 'SIAP_DIAMBIL') {
+      where.status = 'DALAM_PERBAIKAN';
+      where.tahap_perbaikan = requestedStatus;
     } else if (requestedStatus) {
       where.status = VENDOR_EXPORT_ALLOWED_STATUSES.has(requestedStatus)
         ? requestedStatus
@@ -282,6 +332,9 @@ const buildScopedExportWhere = (req) => {
   } else if (requestedStatus === 'MENUNGGU_NOTA') {
     where.status = 'SELESAI';
     where[Op.or] = [{ nota_url: null }, { nota_url: '' }];
+  } else if (requestedStatus === 'MENUNGGU_SPAREPART' || requestedStatus === 'SIAP_DIAMBIL') {
+    where.status = 'DALAM_PERBAIKAN';
+    where.tahap_perbaikan = requestedStatus;
   } else if (requestedStatus === 'OVERRIDE_TANPA_NOTA') {
     where.status = 'ARSIP';
     where.override_tanpa_nota = true;
@@ -298,17 +351,17 @@ router.use(async (_req, _res, next) => {
   next();
 });
 
-// POST /api/v1/spk/upload-evidence?type=kondisi_awal|hasil_perbaikan|nota
+// POST /api/v1/spk/upload-evidence?type=kondisi_awal|hasil_perbaikan|nota|bukti_inden
 router.post('/upload-evidence', authorizeRoles('ADMIN', 'VENDOR', 'CLIENT'), (req, res, next) => {
   const evidenceType = String(req.query.type || 'kondisi_awal');
-  if (!['kondisi_awal', 'hasil_perbaikan', 'nota'].includes(evidenceType)) {
-    return res.status(400).json({ error: 'Tipe bukti tidak valid (gunakan kondisi_awal, hasil_perbaikan, atau nota).' });
+  if (!['kondisi_awal', 'hasil_perbaikan', 'nota', 'bukti_inden'].includes(evidenceType)) {
+    return res.status(400).json({ error: 'Tipe bukti tidak valid (gunakan kondisi_awal, hasil_perbaikan, nota, atau bukti_inden).' });
   }
   if (req.user.role === 'CLIENT' && evidenceType !== 'kondisi_awal') {
     return res.status(403).json({ message: 'Akses ditolak: Sopir hanya dapat mengunggah foto kondisi awal.', error: 'Akses ditolak: Sopir hanya dapat mengunggah foto kondisi awal.' });
   }
-  if (req.user.role === 'VENDOR' && !['hasil_perbaikan', 'nota'].includes(evidenceType)) {
-    return res.status(403).json({ message: 'Akses ditolak: Bengkel hanya dapat mengunggah foto hasil perbaikan atau nota.', error: 'Akses ditolak: Bengkel hanya dapat mengunggah foto hasil perbaikan atau nota.' });
+  if (req.user.role === 'VENDOR' && !['hasil_perbaikan', 'nota', 'bukti_inden'].includes(evidenceType)) {
+    return res.status(403).json({ message: 'Akses ditolak: Bengkel hanya dapat mengunggah foto hasil perbaikan, nota, atau bukti pemesanan sparepart.', error: 'Akses ditolak: Bengkel hanya dapat mengunggah foto hasil perbaikan, nota, atau bukti pemesanan sparepart.' });
   }
 
   const uploader = evidenceType === 'nota' ? uploadNotaEvidenceMiddleware : uploadPhotoEvidenceMiddleware;
@@ -366,20 +419,22 @@ router.get('/export/csv', authorizeRoles('ADMIN', 'VENDOR'), async (req, res) =>
 
     const rows = buildExportRows(sortSpkRecords(list));
     const headers = [
-      'ID', 'Nomor SPK', 'Status', 'Status Nota', 'Tanggal Laporan', 'Tanggal Persetujuan',
-      'Tanggal Masuk Bengkel', 'Tanggal Selesai Bengkel', 'Rekap Historis (Non-SLA)', 'Lead Time (Hari)', 'No. Polisi',
-      'Merek/Type', 'Bengkel', 'Nomor Nota', 'Tanggal Nota', 'Subtotal Sparepart (Rp)',
-      'Subtotal Jasa Service (Rp)', 'Grand Total (Rp)', 'Item Jasa Manual', 'Daftar Kerusakan',
-      'Masa Garansi', 'Berakhir Garansi', 'Alasan Override Tanpa Nota', 'Override Oleh (ID)', 'Override Pada'
+      'ID', 'Nomor SPK', 'Status', 'Tahap Perbaikan', 'Status Antrean', 'Status Nota',
+      'Tanggal Laporan', 'Tanggal Persetujuan', 'Tanggal Masuk Bengkel', 'Tanggal Selesai Bengkel',
+      'Rekap Historis (Non-SLA)', 'Total Downtime (Hari)', 'Durasi Tunggu Part (Hari)', 'Active Repair Time (Hari)',
+      'Status Fisik Kendaraan', 'ETA Part', 'No. Polisi', 'Merek/Type', 'Bengkel', 'Nomor Nota', 'Tanggal Nota',
+      'Subtotal Sparepart (Rp)', 'Subtotal Jasa Service (Rp)', 'Grand Total (Rp)', 'Item Jasa Manual',
+      'Daftar Kerusakan', 'Masa Garansi', 'Berakhir Garansi', 'Alasan Override Tanpa Nota', 'Override Oleh (ID)', 'Override Pada'
     ];
     const csvLines = [
       headers.map(sanitizeCsvCell).join(','),
       ...rows.map((r) => [
-        r.id, r.nomorSPK, r.status, r.statusNota, r.tanggalLaporan, r.tanggalPersetujuan,
-        r.tanggalMasukBengkel, r.tanggalSelesaiBengkel, r.rekapHistorisNonSla, r.leadTimeHari, r.nomorPolisi,
-        r.merekType, r.namaBengkel, r.nomorNota, r.tanggalNota, r.subtotalSparepart,
-        r.subtotalJasa, r.grandTotal, r.jumlahItemJasaManual, r.daftarKerusakan,
-        r.masaGaransi, r.tanggalBerakhirGaransi, r.overrideReason, r.overrideBy, r.overrideAt
+        r.id, r.nomorSPK, r.status, r.tahapPerbaikan, r.statusAntrean, r.statusNota,
+        r.tanggalLaporan, r.tanggalPersetujuan, r.tanggalMasukBengkel, r.tanggalSelesaiBengkel,
+        r.rekapHistorisNonSla, r.totalDowntimeHari, r.durasiTungguPartHari, r.activeRepairHari,
+        r.statusFisikKendaraan, r.etaPart, r.nomorPolisi, r.merekType, r.namaBengkel, r.nomorNota, r.tanggalNota,
+        r.subtotalSparepart, r.subtotalJasa, r.grandTotal, r.jumlahItemJasaManual,
+        r.daftarKerusakan, r.masaGaransi, r.tanggalBerakhirGaransi, r.overrideReason, r.overrideBy, r.overrideAt
       ].map(sanitizeCsvCell).join(','))
     ];
 
@@ -674,6 +729,260 @@ router.get('/:id/download-rincian-pdf', authorizeRoles('ADMIN', 'VENDOR'), async
   } catch (error) {
     console.error('Gagal generate PDF Lampiran 5B:', error);
     return res.status(500).json({ error: 'Gagal membuat PDF Lampiran Rincian Biaya: ' + error.message });
+  }
+});
+
+// PATCH /api/v1/spk/:id/repair-stage — Sub-status operasional di dalam DALAM_PERBAIKAN (DIKERJAKAN | MENUNGGU_SPAREPART | SIAP_DIAMBIL)
+const VALID_REPAIR_STAGES = new Set(['DIKERJAKAN', 'MENUNGGU_SPAREPART', 'SIAP_DIAMBIL']);
+const VALID_INDENT_REASONS = new Set([
+  'STOK_KOSONG_LOKAL',
+  'INDEN_PUSAT',
+  'PENGIRIMAN_LUAR_KOTA',
+  'MENUNGGU_KONFIRMASI_HARGA'
+]);
+const VALID_PHYSICAL_STATUSES = new Set(['MENGINAP_BENGKEL', 'DIPAKAI_SEMENTARA']);
+const VALID_QUEUE_STATUSES = new Set(['UNIT_BELUM_DIANTAR', 'ANTRIAN_PENUH', 'DIJADWALKAN']);
+
+router.patch('/:id/repair-stage', authorizeRoles('ADMIN', 'VENDOR'), async (req, res) => {
+  try {
+    const {
+      tahap_perbaikan,
+      items,
+      alasan_inden,
+      eta_part,
+      revised_eta_selesai,
+      status_fisik_kendaraan,
+      bukti_url,
+      catatan,
+      tanggal_mulai,
+      tanggal_tiba
+    } = req.body || {};
+
+    const nextStage = typeof tahap_perbaikan === 'string' ? tahap_perbaikan.trim().toUpperCase() : '';
+    if (!VALID_REPAIR_STAGES.has(nextStage)) {
+      return res.status(400).json({
+        error: 'Tahap perbaikan tidak valid (gunakan DIKERJAKAN, MENUNGGU_SPAREPART, atau SIAP_DIAMBIL).'
+      });
+    }
+
+    const result = await sequelize.transaction(async (transaction) => {
+      const spk = await SPK.findByPk(req.params.id, { include: SPK_INCLUDES, transaction });
+      if (!spk) return { status: 404, body: { error: 'SPK tidak ditemukan.' } };
+
+      if (req.user.role === 'VENDOR' && spk.vendorId !== req.user.bengkel_id) {
+        return {
+          status: 403,
+          body: { message: 'Akses ditolak: Anda bukan bengkel yang ditugaskan pada SPK ini.', error: 'Akses ditolak: Anda bukan bengkel yang ditugaskan pada SPK ini.' }
+        };
+      }
+      if (spk.status !== 'DALAM_PERBAIKAN') {
+        return {
+          status: 400,
+          body: { error: `Tahap perbaikan hanya dapat diubah saat status DALAM_PERBAIKAN (status saat ini: ${spk.status}).` }
+        };
+      }
+
+      const oldStage = spk.tahap_perbaikan || 'DIKERJAKAN';
+      const actorName = req.user.nama_lengkap || req.user.email;
+      const nowIsoDate = todayISO();
+      const updates = {
+        tahap_perbaikan: nextStage,
+        updated_by: req.user.id
+      };
+
+      if (nextStage === 'MENUNGGU_SPAREPART') {
+        const cleanedItems = Array.isArray(items)
+          ? items.map((x) => (typeof x === 'string' ? x.trim().slice(0, 200) : '')).filter(Boolean)
+          : [];
+        if (cleanedItems.length === 0) {
+          return { status: 400, body: { error: 'Minimal 1 nama/spesifikasi item sparepart yang dipesan wajib diisi.' } };
+        }
+        if (cleanedItems.length > 20) {
+          return { status: 400, body: { error: 'Daftar sparepart inden maksimal 20 item.' } };
+        }
+
+        const reasonCode = typeof alasan_inden === 'string' ? alasan_inden.trim().toUpperCase() : '';
+        if (!VALID_INDENT_REASONS.has(reasonCode)) {
+          return { status: 400, body: { error: 'Alasan inden wajib dipilih.' } };
+        }
+
+        const cleanEtaPart = typeof eta_part === 'string' ? eta_part.trim() : '';
+        const cleanRevisedEta = typeof revised_eta_selesai === 'string' ? revised_eta_selesai.trim() : '';
+        if (!ISO_DATE_RE.test(cleanEtaPart)) {
+          return { status: 400, body: { error: 'Estimasi Tiba Part (ETA) wajib diisi dengan format YYYY-MM-DD.' } };
+        }
+        if (!ISO_DATE_RE.test(cleanRevisedEta)) {
+          return { status: 400, body: { error: 'Estimasi Selesai Baru (Revised ETA) wajib diisi dengan format YYYY-MM-DD.' } };
+        }
+        if (cleanRevisedEta < cleanEtaPart) {
+          return { status: 400, body: { error: 'Estimasi Selesai Baru tidak boleh lebih awal dari Estimasi Tiba Part (ETA).' } };
+        }
+
+        const physCode = typeof status_fisik_kendaraan === 'string' ? status_fisik_kendaraan.trim().toUpperCase() : '';
+        if (!VALID_PHYSICAL_STATUSES.has(physCode)) {
+          return { status: 400, body: { error: 'Status Fisik Kendaraan wajib dipilih (Menginap di Bengkel atau Dipakai Sementara).' } };
+        }
+
+        const cleanBuktiUrl = typeof bukti_url === 'string' ? bukti_url.trim() : '';
+        if (cleanBuktiUrl && !isValidSafeUrl(cleanBuktiUrl)) {
+          return { status: 400, body: { error: 'URL bukti pemesanan sparepart tidak valid.' } };
+        }
+
+        const cleanStartIso = (typeof tanggal_mulai === 'string' && ISO_DATE_RE.test(tanggal_mulai.trim()))
+          ? tanggal_mulai.trim()
+          : nowIsoDate;
+        const cleanNote = typeof catatan === 'string' ? catatan.trim().slice(0, 500) : '';
+
+        // Close any previous open indent entry before opening a new one
+        const { logs } = closeOpenIndentLogs(spk.riwayat_tahap_perbaikan, cleanStartIso, actorName);
+        const newIndentEntry = {
+          id: randomUUID(),
+          tahap: 'MENUNGGU_SPAREPART',
+          started_at: cleanStartIso,
+          ended_at: null,
+          durasi_hari: null,
+          items: cleanedItems,
+          alasan_inden: reasonCode,
+          eta_part: cleanEtaPart,
+          revised_eta_selesai: cleanRevisedEta,
+          status_fisik_kendaraan: physCode,
+          bukti_url: cleanBuktiUrl || null,
+          catatan: cleanNote || null,
+          actor_name: actorName,
+          actor_role: req.user.role
+        };
+
+        logs.push(newIndentEntry);
+        updates.indent_info = {
+          items: cleanedItems,
+          alasan_inden: reasonCode,
+          eta_part: cleanEtaPart,
+          revised_eta_selesai: cleanRevisedEta,
+          status_fisik_kendaraan: physCode,
+          bukti_url: cleanBuktiUrl || null,
+          catatan: cleanNote || null,
+          started_at: cleanStartIso
+        };
+        updates.riwayat_tahap_perbaikan = logs;
+      } else {
+        // DIKERJAKAN (Part Tiba -> Lanjut) or SIAP_DIAMBIL
+        const cleanEndIso = (typeof tanggal_tiba === 'string' && ISO_DATE_RE.test(tanggal_tiba.trim()))
+          ? tanggal_tiba.trim()
+          : nowIsoDate;
+        const { logs } = closeOpenIndentLogs(spk.riwayat_tahap_perbaikan, cleanEndIso, actorName);
+        const cleanNote = typeof catatan === 'string' ? catatan.trim().slice(0, 500) : '';
+        logs.push({
+          id: randomUUID(),
+          tahap: nextStage,
+          started_at: cleanEndIso,
+          ended_at: null,
+          catatan: cleanNote || null,
+          actor_name: actorName,
+          actor_role: req.user.role
+        });
+        updates.indent_info = null;
+        updates.riwayat_tahap_perbaikan = logs;
+      }
+
+      await spk.update(updates, { transaction });
+
+      await logAudit({
+        userId: req.user.id,
+        aksi: 'UPDATE_REPAIR_STAGE',
+        entitas: 'SPK',
+        entitasId: spk.id,
+        detailPerubahan: {
+          nomorSPK: spk.nomorSPK || null,
+          tahap_sebelum: oldStage,
+          tahap_sesudah: nextStage,
+          indent_info: updates.indent_info || null
+        },
+        ipAddress: getClientIp(req),
+        transaction
+      });
+
+      const reloaded = await spk.reload({ include: SPK_INCLUDES, transaction });
+      return { status: 200, body: reloaded };
+    });
+
+    if (result.status === 200) {
+      broadcastSpkEvent({
+        type: 'UPDATED',
+        spk: toPlainSpk(result.body),
+        actorName: req.user.nama_lengkap,
+        actorRole: req.user.role
+      });
+    }
+    return res.status(result.status).json(result.body);
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+});
+
+// PATCH /api/v1/spk/:id/queue-status — Konfirmasi antrean ringan saat SPK_TERBIT (UNIT_BELUM_DIANTAR | ANTRIAN_PENUH | DIJADWALKAN)
+router.patch('/:id/queue-status', authorizeRoles('ADMIN', 'VENDOR'), async (req, res) => {
+  try {
+    const { status_antrean, catatan_antrean } = req.body || {};
+    const rawCode = status_antrean ? String(status_antrean).trim().toUpperCase() : '';
+    if (rawCode && !VALID_QUEUE_STATUSES.has(rawCode)) {
+      return res.status(400).json({
+        error: 'Status antrean tidak valid (gunakan UNIT_BELUM_DIANTAR, ANTRIAN_PENUH, atau DIJADWALKAN).'
+      });
+    }
+    const cleanNote = typeof catatan_antrean === 'string' ? catatan_antrean.trim().slice(0, 250) : '';
+
+    const result = await sequelize.transaction(async (transaction) => {
+      const spk = await SPK.findByPk(req.params.id, { include: SPK_INCLUDES, transaction });
+      if (!spk) return { status: 404, body: { error: 'SPK tidak ditemukan.' } };
+
+      if (req.user.role === 'VENDOR' && spk.vendorId !== req.user.bengkel_id) {
+        return {
+          status: 403,
+          body: { message: 'Akses ditolak: Anda bukan bengkel yang ditugaskan pada SPK ini.', error: 'Akses ditolak: Anda bukan bengkel yang ditugaskan pada SPK ini.' }
+        };
+      }
+      if (spk.status !== 'SPK_TERBIT') {
+        return {
+          status: 400,
+          body: { error: 'Konfirmasi antrean hanya berlaku saat status SPK_TERBIT (belum masuk bengkel).' }
+        };
+      }
+
+      await spk.update({
+        status_antrean: rawCode || null,
+        catatan_antrean: cleanNote || null,
+        updated_by: req.user.id
+      }, { transaction });
+
+      await logAudit({
+        userId: req.user.id,
+        aksi: 'UPDATE_QUEUE_STATUS',
+        entitas: 'SPK',
+        entitasId: spk.id,
+        detailPerubahan: {
+          nomorSPK: spk.nomorSPK || null,
+          status_antrean: rawCode || null,
+          catatan_antrean: cleanNote || null
+        },
+        ipAddress: getClientIp(req),
+        transaction
+      });
+
+      const reloaded = await spk.reload({ include: SPK_INCLUDES, transaction });
+      return { status: 200, body: reloaded };
+    });
+
+    if (result.status === 200) {
+      broadcastSpkEvent({
+        type: 'UPDATED',
+        spk: toPlainSpk(result.body),
+        actorName: req.user.nama_lengkap,
+        actorRole: req.user.role
+      });
+    }
+    return res.status(result.status).json(result.body);
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
   }
 });
 
@@ -1903,6 +2212,9 @@ const applySpkTransition = async ({
       return { status: 400, body: { error: 'Format Tanggal Masuk Bengkel harus YYYY-MM-DD.' } };
     }
     updates.tanggalMasukBengkel = (tanggalMasukBengkel && String(tanggalMasukBengkel).trim()) || spk.tanggalMasukBengkel || todayISO();
+    updates.tahap_perbaikan = 'DIKERJAKAN';
+    updates.status_antrean = null;
+    updates.catatan_antrean = null;
   } else if (targetStatus === 'SELESAI') {
     if (user.role === 'VENDOR' && spk.vendorId !== user.bengkel_id) {
       return { status: 403, body: { message: 'Akses ditolak: Anda bukan bengkel yang ditugaskan pada SPK ini.', error: 'Akses ditolak: Anda bukan bengkel yang ditugaskan pada SPK ini.' } };
@@ -2082,6 +2394,13 @@ const applySpkTransition = async ({
     if (is_rekap_historis !== undefined) {
       updates.is_rekap_historis = Boolean(is_rekap_historis);
     }
+    // Tutup otomatis jeda inden sparepart yang mungkin masih terbuka agar SLA akurat
+    const closedIndent = closeOpenIndentLogs(spk.riwayat_tahap_perbaikan, resolvedSelesai, user.nama_lengkap || user.email);
+    if (closedIndent.modified) {
+      updates.riwayat_tahap_perbaikan = closedIndent.logs;
+    }
+    updates.indent_info = null;
+    updates.tahap_perbaikan = 'DIKERJAKAN';
   } else if (targetStatus === 'ARSIP') {
     if (konfirmasi_serah_terima !== true && !allowAdminFullOverride) {
       return { status: 400, body: { error: 'Konfirmasi serah terima sopir/pengguna wajib dicentang sebelum mengarsipkan SPK.' } };
