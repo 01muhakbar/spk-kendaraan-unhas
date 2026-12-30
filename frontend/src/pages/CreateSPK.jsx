@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import Select from 'react-select';
@@ -7,59 +7,99 @@ import { useAuth } from '../context/AuthContext';
 const API_BASE = import.meta.env.VITE_API_BASE || (import.meta.env.PROD ? '' : 'http://localhost:5000');
 const API = import.meta.env.VITE_API_URL || `${API_BASE}/api/v1`;
 
-const capitalizeEachWord = (str) => {
-  if (!str) return '';
-  return str.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
+const MAX_PHOTO_BYTES = 4 * 1024 * 1024;
+const ALLOWED_PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+
+const getLocalTodayISO = () => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
 };
 
+const IconArrowLeft = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4 shrink-0" aria-hidden="true">
+    <line x1="19" y1="12" x2="5" y2="12" />
+    <polyline points="12 19 5 12 12 5" />
+  </svg>
+);
+
+const IconSend = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4 shrink-0" aria-hidden="true">
+    <line x1="22" y1="2" x2="11" y2="13" />
+    <polygon points="22 2 15 22 11 13 2 9 22 2" />
+  </svg>
+);
+
+const IconUpload = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4 shrink-0" aria-hidden="true">
+    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+    <polyline points="17 8 12 3 7 8" />
+    <line x1="12" y1="3" x2="12" y2="15" />
+  </svg>
+);
+
 // Komponen untuk satu baris tabel pengecekan (Lembar 3)
-const RowPengecekan = ({ row, index, onChange, onRemove }) => (
+const RowPengecekan = ({ row, index, canRemove, onChange, onRemove }) => (
   <tr className="border-b border-gray-200">
     <td className="p-2 text-center text-gray-500 w-8">{index + 1}</td>
     <td className="p-2">
       <input
         type="text"
+        aria-label={`Komponen rusak baris ${index + 1}`}
         className="w-full p-1.5 border border-gray-300 rounded text-sm focus:ring-blue-500 focus:border-blue-500"
         placeholder="Nama komponen yang rusak..."
         value={row.komponenRusak}
         onChange={e => onChange(index, 'komponenRusak', e.target.value)}
       />
     </td>
-    <td className="p-2 w-40">
+    <td className="p-2 w-44">
       <select
-        className="w-full p-1.5 border border-gray-300 rounded text-sm"
+        aria-label={`Rekomendasi baris ${index + 1}`}
+        className="w-full p-1.5 border border-gray-300 rounded text-sm bg-white"
         value={row.rekomendasi}
         onChange={e => onChange(index, 'rekomendasi', e.target.value)}
       >
         <option value="">-- Pilih --</option>
         <option value="Perbaikan">Perbaikan</option>
         <option value="Penggantian">Penggantian</option>
-        <option value="Perbaikan & Penggantian">Perbaikan & Penggantian</option>
+        <option value="Perbaikan & Penggantian">Perbaikan &amp; Penggantian</option>
       </select>
     </td>
     <td className="p-2">
       <input
         type="text"
-        className="w-full p-1.5 border border-gray-300 rounded text-sm"
+        aria-label={`Keterangan baris ${index + 1}`}
+        className="w-full p-1.5 border border-gray-300 rounded text-sm focus:ring-blue-500 focus:border-blue-500"
         placeholder="Keterangan tambahan..."
         value={row.keterangan}
         onChange={e => onChange(index, 'keterangan', e.target.value)}
       />
     </td>
     <td className="p-2 text-center w-10">
-      <button type="button" onClick={() => onRemove(index)} className="text-red-400 hover:text-red-600 font-bold text-lg leading-none">×</button>
+      <button
+        type="button"
+        disabled={!canRemove}
+        onClick={() => onRemove(index)}
+        className="cursor-pointer disabled:opacity-25 disabled:cursor-not-allowed text-red-500 hover:text-red-700 font-bold text-lg leading-none px-1"
+        aria-label={`Hapus baris pengecekan ${index + 1}`}
+      >
+        ×
+      </button>
     </td>
   </tr>
 );
 
 // Komponen untuk satu baris tabel pekerjaan (Lembar 5)
-const RowPekerjaan = ({ row, index, onChange, onRemove }) => (
+const RowPekerjaan = ({ row, index, canRemove, onChange, onRemove }) => (
   <tr className="border-b border-gray-200">
     <td className="p-2 text-center text-gray-500 w-8">{index + 1}</td>
     <td className="p-2">
       <input
         type="text"
-        className="w-full p-1.5 border border-gray-300 rounded text-sm"
+        aria-label={`Jenis pekerjaan baris ${index + 1}`}
+        className="w-full p-1.5 border border-gray-300 rounded text-sm focus:ring-blue-500 focus:border-blue-500"
         placeholder="Jenis pekerjaan dan spesifikasi..."
         value={row.jenisPekerjaan}
         onChange={e => onChange(index, 'jenisPekerjaan', e.target.value)}
@@ -68,7 +108,8 @@ const RowPekerjaan = ({ row, index, onChange, onRemove }) => (
     <td className="p-2 w-28">
       <input
         type="text"
-        className="w-full p-1.5 border border-gray-300 rounded text-sm"
+        aria-label={`Satuan baris ${index + 1}`}
+        className="w-full p-1.5 border border-gray-300 rounded text-sm focus:ring-blue-500 focus:border-blue-500"
         placeholder="Unit, Ls..."
         value={row.satuan}
         onChange={e => onChange(index, 'satuan', e.target.value)}
@@ -77,14 +118,25 @@ const RowPekerjaan = ({ row, index, onChange, onRemove }) => (
     <td className="p-2 w-24">
       <input
         type="number"
-        className="w-full p-1.5 border border-gray-300 rounded text-sm"
+        min="0"
+        step="any"
+        aria-label={`Kuantitas baris ${index + 1}`}
+        className="w-full p-1.5 border border-gray-300 rounded text-sm focus:ring-blue-500 focus:border-blue-500"
         placeholder="1"
         value={row.kuantitas}
         onChange={e => onChange(index, 'kuantitas', e.target.value)}
       />
     </td>
     <td className="p-2 text-center w-10">
-      <button type="button" onClick={() => onRemove(index)} className="text-red-400 hover:text-red-600 font-bold text-lg leading-none">×</button>
+      <button
+        type="button"
+        disabled={!canRemove}
+        onClick={() => onRemove(index)}
+        className="cursor-pointer disabled:opacity-25 disabled:cursor-not-allowed text-red-500 hover:text-red-700 font-bold text-lg leading-none px-1"
+        aria-label={`Hapus baris pekerjaan ${index + 1}`}
+      >
+        ×
+      </button>
     </td>
   </tr>
 );
@@ -92,14 +144,22 @@ const RowPekerjaan = ({ row, index, onChange, onRemove }) => (
 const CreateSPK = () => {
   const { user } = useAuth();
   const isAdmin = user?.role === 'ADMIN';
+  const isLockedClientVehicle = user?.role === 'CLIENT' && Boolean(user?.kendaraan_id);
   const navigate = useNavigate();
+
   const [kendaraans, setKendaraans] = useState([]);
+  const [loadingVehicles, setLoadingVehicles] = useState(true);
+  const [vehicleLiveConnected, setVehicleLiveConnected] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
-  const [formData, setFormData] = useState({
-    kendaraanId: user?.kendaraan_id || '',
-    tanggalLaporan: new Date().toISOString().split('T')[0],
+  const submitLockRef = useRef(false);
+  const photoInputRef = useRef(null);
+
+  const [formData, setFormData] = useState(() => ({
+    kendaraanId: user?.kendaraan_id ? String(user.kendaraan_id) : '',
+    tanggalLaporan: getLocalTodayISO(),
     daftarKerusakan: [''],
     foto_kondisi_awal: '',
     // Lembar 3
@@ -110,37 +170,71 @@ const CreateSPK = () => {
     pelaporType: 'Otomatis',
     tabelPekerjaanType: 'Otomatis',
     tabelPekerjaan: [{ jenisPekerjaan: '', satuan: '', kuantitas: '' }]
-  });
+  }));
 
   useEffect(() => {
+    let cancelled = false;
     const fetchMasterData = async () => {
+      setLoadingVehicles(true);
       try {
         const resK = await axios.get(`${API}/vehicles`);
-        setKendaraans(resK.data);
+        if (cancelled) return;
+        const list = Array.isArray(resK.data) ? resK.data : [];
+        setKendaraans(list);
         if (user?.kendaraan_id) {
-          setFormData(prev => ({ ...prev, kendaraanId: user.kendaraan_id }));
-        } else if (resK.data.length === 1) {
-          setFormData(prev => ({ ...prev, kendaraanId: prev.kendaraanId || resK.data[0].id }));
+          setFormData(prev => ({ ...prev, kendaraanId: String(user.kendaraan_id) }));
+        } else if (list.length === 1) {
+          setFormData(prev => ({ ...prev, kendaraanId: prev.kendaraanId || String(list[0].id) }));
         }
       } catch (error) {
-        console.error('Error fetching master data:', error);
+        if (!cancelled) {
+          setErrorMsg(error?.response?.data?.error || 'Gagal memuat daftar kendaraan dari server. Silakan muat ulang halaman.');
+        }
+      } finally {
+        if (!cancelled) setLoadingVehicles(false);
       }
     };
     fetchMasterData();
+    return () => { cancelled = true; };
   }, [user?.kendaraan_id]);
 
-  const selectedKendaraan = kendaraans.find(k => k.id.toString() === formData.kendaraanId);
+  // Sinkronisasi realtime daftar kendaraan saat Admin menambah/mengubah Master Kendaraan di tab lain
+  useEffect(() => {
+    if (!isAdmin || typeof EventSource === 'undefined') return undefined;
+    let es = null;
+    try {
+      es = new EventSource(`${API}/vehicles/events`, { withCredentials: true });
+      es.addEventListener('connected', () => setVehicleLiveConnected(true));
+      es.addEventListener('vehicle_update', async () => {
+        try {
+          const resK = await axios.get(`${API}/vehicles`);
+          if (Array.isArray(resK.data)) setKendaraans(resK.data);
+        } catch {
+          // silent fallback
+        }
+      });
+      es.onerror = () => setVehicleLiveConnected(false);
+    } catch {
+      // fallback ignore
+    }
+    return () => {
+      if (es) es.close();
+      setVehicleLiveConnected(false);
+    };
+  }, [isAdmin]);
+
+  const selectedKendaraan = kendaraans.find(k => String(k.id) === String(formData.kendaraanId));
 
   const vehicleOptions = kendaraans.map(k => ({
-    value: k.id,
-    label: `${(k.nomor_polisi || '').toUpperCase()} - ${capitalizeEachWord(k.merek_type)}`
+    value: String(k.id),
+    label: `${(k.nomor_polisi || '').toUpperCase()} — ${k.merek_type || '-'}${k.nama_sopir ? ` (${k.nama_sopir})` : ''}`
   }));
 
   // Handlers: Daftar Kerusakan
   const handleKerusakanChange = (i, val) => {
     const newDaftar = [...formData.daftarKerusakan];
     newDaftar[i] = val;
-    
+
     // Auto-sync ke tabel pengecekan (Lembar 3) dan tabel pekerjaan (Lembar 5) jika index ada
     const newPengecekan = [...formData.tabelPengecekan];
     if (newPengecekan[i]) {
@@ -152,83 +246,105 @@ const CreateSPK = () => {
       newPekerjaan[i] = { ...newPekerjaan[i], jenisPekerjaan: val };
     }
 
-    setFormData({ 
-      ...formData, 
+    setFormData(prev => ({
+      ...prev,
       daftarKerusakan: newDaftar,
       tabelPengecekan: newPengecekan,
       tabelPekerjaan: newPekerjaan
-    });
+    }));
   };
 
   const addKerusakan = () => {
-    setFormData({ 
-      ...formData, 
-      daftarKerusakan: [...formData.daftarKerusakan, ''],
-      tabelPengecekan: [...formData.tabelPengecekan, { komponenRusak: '', rekomendasi: '', keterangan: '' }],
-      tabelPekerjaan: [...formData.tabelPekerjaan, { jenisPekerjaan: '', satuan: '', kuantitas: '' }]
-    });
+    setFormData(prev => ({
+      ...prev,
+      daftarKerusakan: [...prev.daftarKerusakan, ''],
+      tabelPengecekan: [...prev.tabelPengecekan, { komponenRusak: '', rekomendasi: '', keterangan: '' }],
+      tabelPekerjaan: [...prev.tabelPekerjaan, { jenisPekerjaan: '', satuan: '', kuantitas: '' }]
+    }));
   };
 
   const removeKerusakan = (i) => {
-    const newDaftar = formData.daftarKerusakan.filter((_, idx) => idx !== i);
-    const newPengecekan = formData.tabelPengecekan.filter((_, idx) => idx !== i);
-    const newPekerjaan = formData.tabelPekerjaan.filter((_, idx) => idx !== i);
-    
-    setFormData({ 
-      ...formData, 
-      daftarKerusakan: newDaftar.length ? newDaftar : [''],
-      tabelPengecekan: newPengecekan.length ? newPengecekan : [{ komponenRusak: '', rekomendasi: '', keterangan: '' }],
-      tabelPekerjaan: newPekerjaan.length ? newPekerjaan : [{ jenisPekerjaan: '', satuan: '', kuantitas: '' }]
+    setFormData(prev => {
+      const newDaftar = prev.daftarKerusakan.filter((_, idx) => idx !== i);
+      const newPengecekan = prev.tabelPengecekan.filter((_, idx) => idx !== i);
+      const newPekerjaan = prev.tabelPekerjaan.filter((_, idx) => idx !== i);
+      return {
+        ...prev,
+        daftarKerusakan: newDaftar.length ? newDaftar : [''],
+        tabelPengecekan: newPengecekan.length ? newPengecekan : [{ komponenRusak: '', rekomendasi: '', keterangan: '' }],
+        tabelPekerjaan: newPekerjaan.length ? newPekerjaan : [{ jenisPekerjaan: '', satuan: '', kuantitas: '' }]
+      };
     });
   };
 
   // Handlers: Tabel Pengecekan
   const handlePengecekanChange = (i, field, val) => {
-    const arr = [...formData.tabelPengecekan];
-    arr[i] = { ...arr[i], [field]: val };
-    setFormData({ ...formData, tabelPengecekan: arr });
+    setFormData(prev => {
+      const arr = [...prev.tabelPengecekan];
+      arr[i] = { ...arr[i], [field]: val };
+      return { ...prev, tabelPengecekan: arr };
+    });
   };
-  const addPengecekan = () => setFormData({ ...formData, tabelPengecekan: [...formData.tabelPengecekan, { komponenRusak: '', rekomendasi: '', keterangan: '' }] });
+  const addPengecekan = () => setFormData(prev => ({
+    ...prev,
+    tabelPengecekan: [...prev.tabelPengecekan, { komponenRusak: '', rekomendasi: '', keterangan: '' }]
+  }));
   const removePengecekan = (i) => {
-    const arr = formData.tabelPengecekan.filter((_, idx) => idx !== i);
-    setFormData({ ...formData, tabelPengecekan: arr.length ? arr : [{ komponenRusak: '', rekomendasi: '', keterangan: '' }] });
+    setFormData(prev => {
+      if (prev.tabelPengecekan.length <= 1) return prev;
+      return { ...prev, tabelPengecekan: prev.tabelPengecekan.filter((_, idx) => idx !== i) };
+    });
   };
 
   // Handlers: Tabel Pekerjaan
   const handlePekerjaanChange = (i, field, val) => {
-    const arr = [...formData.tabelPekerjaan];
-    arr[i] = { ...arr[i], [field]: val };
-    setFormData({ ...formData, tabelPekerjaan: arr });
+    setFormData(prev => {
+      const arr = [...prev.tabelPekerjaan];
+      arr[i] = { ...arr[i], [field]: val };
+      return { ...prev, tabelPekerjaan: arr };
+    });
   };
-  const addPekerjaan = () => setFormData({ ...formData, tabelPekerjaan: [...formData.tabelPekerjaan, { jenisPekerjaan: '', satuan: '', kuantitas: '' }] });
+  const addPekerjaan = () => setFormData(prev => ({
+    ...prev,
+    tabelPekerjaan: [...prev.tabelPekerjaan, { jenisPekerjaan: '', satuan: '', kuantitas: '' }]
+  }));
   const removePekerjaan = (i) => {
-    const arr = formData.tabelPekerjaan.filter((_, idx) => idx !== i);
-    setFormData({ ...formData, tabelPekerjaan: arr.length ? arr : [{ jenisPekerjaan: '', satuan: '', kuantitas: '' }] });
+    setFormData(prev => {
+      if (prev.tabelPekerjaan.length <= 1) return prev;
+      return { ...prev, tabelPekerjaan: prev.tabelPekerjaan.filter((_, idx) => idx !== i) };
+    });
   };
 
   const handleTanggalLaporanChange = (e) => {
     const newDate = e.target.value;
-    setFormData(prev => {
-      const updates = { tanggalLaporan: newDate };
-      if (!prev.tanggalPengecekan || prev.tanggalPengecekan === prev.tanggalLaporan) {
-        updates.tanggalPengecekan = newDate;
-      }
-      if (!prev.tanggalMasukBengkel || prev.tanggalMasukBengkel === prev.tanggalLaporan) {
-        updates.tanggalMasukBengkel = newDate;
-      }
-      if (!prev.tanggalPersetujuan || prev.tanggalPersetujuan === prev.tanggalLaporan) {
-        updates.tanggalPersetujuan = newDate;
-      }
-      return { ...prev, ...updates };
-    });
+    setFormData(prev => ({
+      ...prev,
+      tanggalLaporan: newDate,
+      ...(prev.tanggalPengecekan && prev.tanggalPengecekan === prev.tanggalLaporan
+        ? { tanggalPengecekan: newDate }
+        : {})
+    }));
   };
 
-  const [errorMsg, setErrorMsg] = useState('');
-
-  const handlePhotoUpload = async (file) => {
+  const handlePhotoUpload = async (event) => {
+    const file = event.target.files?.[0];
     if (!file) return;
-    setUploadingPhoto(true);
     setErrorMsg('');
+
+    if (!ALLOWED_PHOTO_TYPES.includes(file.type)) {
+      setErrorMsg('Format foto kondisi awal harus JPG, PNG, atau WEBP.');
+      event.target.value = '';
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (file.size > MAX_PHOTO_BYTES) {
+      setErrorMsg('Ukuran foto kondisi awal maksimal 4 MB.');
+      event.target.value = '';
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    setUploadingPhoto(true);
     const body = new FormData();
     body.append('file', file);
     try {
@@ -236,20 +352,71 @@ const CreateSPK = () => {
       setFormData(prev => ({ ...prev, foto_kondisi_awal: data.url }));
     } catch (err) {
       setErrorMsg(err?.response?.data?.error || err?.response?.data?.message || 'Gagal mengunggah foto kondisi awal.');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } finally {
       setUploadingPhoto(false);
+      event.target.value = '';
     }
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setSubmitting(true);
+    if (submitLockRef.current || uploadingPhoto) return;
     setErrorMsg('');
+
+    if (!formData.kendaraanId) {
+      setErrorMsg('Nomor Polisi kendaraan wajib dipilih.');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    const cleanedKerusakan = formData.daftarKerusakan
+      .map(item => String(item || '').trim())
+      .filter(Boolean);
+    if (cleanedKerusakan.length === 0) {
+      setErrorMsg('Daftar dugaan kerusakan wajib diisi minimal 1 item yang valid.');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
+    const cleanedPengecekan = isAdmin
+      ? formData.tabelPengecekan
+          .map(row => ({
+            komponenRusak: String(row.komponenRusak || '').trim(),
+            rekomendasi: String(row.rekomendasi || '').trim(),
+            keterangan: String(row.keterangan || '').trim()
+          }))
+          .filter(row => row.komponenRusak || row.rekomendasi || row.keterangan)
+      : [];
+
+    const cleanedPekerjaan = isAdmin && formData.tabelPekerjaanType !== 'Manual'
+      ? formData.tabelPekerjaan
+          .map(row => ({
+            jenisPekerjaan: String(row.jenisPekerjaan || '').trim(),
+            satuan: String(row.satuan || '').trim(),
+            kuantitas: row.kuantitas !== undefined && row.kuantitas !== null ? String(row.kuantitas).trim() : ''
+          }))
+          .filter(row => row.jenisPekerjaan || row.satuan || row.kuantitas)
+      : [];
+
+    submitLockRef.current = true;
+    setSubmitting(true);
     try {
       const payload = {
-        ...formData,
         vehicleId: formData.kendaraanId,
-        foto_kondisi_awal: formData.foto_kondisi_awal?.trim() || null
+        tanggalLaporan: formData.tanggalLaporan,
+        daftarKerusakan: cleanedKerusakan,
+        foto_kondisi_awal: formData.foto_kondisi_awal?.trim() || null,
+        pelaporType: formData.pelaporType,
+        ...(isAdmin
+          ? {
+              tanggalPengecekan: formData.tanggalPengecekan || null,
+              tabelPengecekan: cleanedPengecekan,
+              penerimaType: formData.penerimaType,
+              tabelPekerjaanType: formData.tabelPekerjaanType,
+              tabelPekerjaan: cleanedPekerjaan
+            }
+          : {})
       };
       await axios.post(`${API}/spk`, payload);
       navigate('/', {
@@ -261,89 +428,148 @@ const CreateSPK = () => {
     } catch (error) {
       if (!error.response) {
         setErrorMsg('Gagal terhubung ke server (Network Error). Pastikan backend aktif.');
-        window.scrollTo({ top: 0, behavior: 'smooth' });
       } else {
         const dataErr = error.response?.data?.error || error.response?.data?.message;
         setErrorMsg(`Gagal membuat pengajuan SPK: ${typeof dataErr === 'string' ? dataErr : JSON.stringify(dataErr) || error.message}`);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
       }
-      console.error(error);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };
 
-  const inputClass = "w-full p-2.5 border border-gray-300 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors";
-  const readonlyClass = "w-full p-2.5 bg-blue-50 border border-blue-200 rounded-md text-sm text-blue-700 font-medium";
-  const sectionClass = "bg-white p-6 rounded-xl border border-gray-200 shadow-sm";
-  const labelClass = "block text-sm font-semibold text-gray-700 mb-1.5";
+  const inputClass = 'w-full p-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors bg-white';
+  const readonlyClass = 'w-full p-2.5 bg-blue-50/70 border border-blue-200 rounded-lg text-sm text-blue-900 font-medium';
+  const sectionClass = 'bg-white p-5 sm:p-6 rounded-xl border border-gray-200 shadow-sm';
+  const labelClass = 'block text-sm font-semibold text-gray-700 mb-1.5';
 
   return (
     <div className="max-w-5xl mx-auto">
+      {/* Top Bar Back Button + Header */}
+      <div className="mb-4 flex items-center justify-between gap-2 flex-wrap">
+        <button
+          type="button"
+          onClick={() => navigate('/')}
+          className="cursor-pointer inline-flex items-center gap-1.5 text-sm font-semibold text-gray-600 hover:text-blue-700 transition-colors"
+        >
+          <IconArrowLeft />
+          <span>Kembali ke Dashboard</span>
+        </button>
+        {isAdmin && (
+          <span
+            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
+              vehicleLiveConnected
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                : 'bg-gray-100 text-gray-500 border-gray-200'
+            }`}
+            title={vehicleLiveConnected ? 'Daftar kendaraan tersinkronisasi realtime' : 'Menghubungkan sinkronisasi kendaraan...'}
+          >
+            <span className={`w-2 h-2 rounded-full ${vehicleLiveConnected ? 'bg-emerald-500 animate-pulse' : 'bg-gray-400'}`}></span>
+            {vehicleLiveConnected ? 'Master Kendaraan Live' : 'Offline'}
+          </span>
+        )}
+      </div>
+
       {/* Header */}
-      <div className="bg-gradient-to-r from-blue-700 to-blue-500 text-white p-6 rounded-xl mb-6 shadow-lg">
-        <h2 className="text-2xl font-bold">Buat SPK Perbaikan Kendaraan</h2>
-        <p className="text-blue-100 text-sm mt-1">Isi satu form — sistem akan mengisi otomatis ke 5 lembar surat</p>
+      <div className="bg-gradient-to-r from-blue-700 to-blue-500 text-white p-5 sm:p-6 rounded-xl mb-6 shadow-lg">
+        <h1 className="text-xl sm:text-2xl font-bold">Buat SPK Perbaikan Kendaraan</h1>
+        <p className="text-blue-100 text-xs sm:text-sm mt-1">
+          {isAdmin
+            ? 'Isi satu formulir pengajuan — data akan otomatis terisi ke lembar dokumen SPK (Lembar 1–5).'
+            : 'Ajukan permohonan perbaikan kendaraan dinas Anda — Administrator akan memverifikasi dan menerbitkan SPK.'}
+        </p>
       </div>
 
       {errorMsg && (
-        <div className="bg-red-50 border-l-4 border-red-500 p-4 mb-6 text-sm text-red-700 rounded-r shadow-sm">
-          <p className="font-bold">Error!</p>
-          <p>{errorMsg}</p>
+        <div role="alert" className="bg-red-50 border-l-4 border-red-500 p-4 mb-6 text-sm text-red-700 rounded-r shadow-sm flex justify-between items-start gap-2">
+          <div>
+            <p className="font-bold">Perhatian</p>
+            <p>{errorMsg}</p>
+          </div>
+          <button type="button" onClick={() => setErrorMsg('')} className="cursor-pointer font-bold text-lg leading-none" aria-label="Tutup pesan error">&times;</button>
         </div>
       )}
 
       {selectedKendaraan?.status_legalitas === 'EXPIRED' && (
-        <div className="bg-amber-50 border-l-4 border-amber-500 p-4 mb-6 text-sm text-amber-800 rounded-r shadow-sm">
+        <div role="status" className="bg-amber-50 border-l-4 border-amber-500 p-4 mb-6 text-sm text-amber-800 rounded-r shadow-sm">
           <p className="font-bold">Informasi Legalitas Kendaraan</p>
           <p>Status pajak/legalitas kendaraan ini tercatat <strong>EXPIRED</strong>. Pembuatan SPK perbaikan tetap diizinkan — silakan lanjutkan pengajuan SPK dan selesaikan administrasi pajak pada Menu Legalitas bila diperlukan.</p>
         </div>
       )}
 
       <form onSubmit={handleSubmit} className="space-y-6">
-
         {/* SECTION 1: Data Kendaraan */}
         <div className={sectionClass}>
-          <div className="flex items-center gap-2 mb-5">
-            <span className="bg-blue-600 text-white text-xs font-bold rounded-full w-6 h-6 flex items-center justify-center">1</span>
-            <h3 className="text-lg font-bold text-gray-800">Data Kendaraan & Pelapor</h3>
-            <span className="ml-auto text-xs text-blue-600 bg-blue-50 px-2 py-1 rounded-full">Trigger Otomatisasi</span>
+          <div className="flex items-center gap-2 mb-5 flex-wrap">
+            <span className="bg-blue-600 text-white text-xs font-bold rounded-full w-6 h-6 flex items-center justify-center shrink-0">1</span>
+            <h2 className="text-base sm:text-lg font-bold text-gray-800">Data Kendaraan &amp; Pelapor</h2>
+            <span className="ml-auto text-xs text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-0.5 rounded-full font-semibold">Lembar 1 • Auto-Fill</span>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             <div>
-              <label className={labelClass}>Nomor Polisi <span className="text-red-500">*</span></label>
-              <Select 
+              <label htmlFor="create-spk-vehicle" className={labelClass}>
+                Nomor Polisi <span className="text-red-500">*</span>
+              </label>
+              <Select
+                inputId="create-spk-vehicle"
                 options={vehicleOptions}
-                value={vehicleOptions.find(opt => opt.value.toString() === formData.kendaraanId) || null}
-                onChange={selected => setFormData({ ...formData, kendaraanId: selected ? selected.value.toString() : '' })}
-                placeholder="-- Cari/Pilih No. Polisi --"
-                isClearable
-                styles={{ 
-                  control: (base) => ({ ...base, minHeight: '42px', borderRadius: '0.375rem', borderColor: '#d1d5db' })
+                value={vehicleOptions.find(opt => opt.value === String(formData.kendaraanId)) || null}
+                onChange={selected => setFormData(prev => ({ ...prev, kendaraanId: selected ? selected.value : '' }))}
+                placeholder={loadingVehicles ? 'Memuat daftar kendaraan...' : '-- Cari No. Polisi, Merek, atau Sopir --'}
+                isClearable={!isLockedClientVehicle}
+                isDisabled={isLockedClientVehicle || loadingVehicles}
+                isLoading={loadingVehicles}
+                styles={{
+                  control: (base) => ({ ...base, minHeight: '42px', borderRadius: '0.5rem', borderColor: '#d1d5db' })
                 }}
-                required={true}
+              />
+              {isLockedClientVehicle && (
+                <p className="text-xs text-blue-700 mt-1">Kendaraan dinas terikat otomatis pada akun Anda.</p>
+              )}
+            </div>
+            <div>
+              <label htmlFor="create-spk-tanggal" className={labelClass}>
+                Tanggal Laporan <span className="text-red-500">*</span>
+              </label>
+              <input
+                id="create-spk-tanggal"
+                type="date"
+                className={inputClass}
+                value={formData.tanggalLaporan}
+                onChange={handleTanggalLaporanChange}
+                required
               />
             </div>
             <div>
-              <label className={labelClass}>Tanggal Laporan <span className="text-red-500">*</span></label>
-              <input type="date" className={inputClass} value={formData.tanggalLaporan} onChange={handleTanggalLaporanChange} required />
+              <label htmlFor="create-spk-merek" className={labelClass}>
+                Merek / Type <span className="text-xs font-normal text-blue-500">(Otomatis dari Master)</span>
+              </label>
+              <input id="create-spk-merek" type="text" readOnly className={readonlyClass} value={selectedKendaraan?.merek_type || '—'} />
             </div>
             <div>
-              <label className={labelClass}>Merek / Type <span className="text-xs font-normal text-blue-500">(Auto)</span></label>
-              <input type="text" readOnly className={`${readonlyClass} capitalize`} value={selectedKendaraan?.merek_type?.toLowerCase() || '—'} />
-            </div>
-            <div>
-              <label className={labelClass}>Jenis Kendaraan <span className="text-xs font-normal text-blue-500">(Auto)</span></label>
-              <input type="text" readOnly className={`${readonlyClass} capitalize`} value={selectedKendaraan?.jenis_kendaraan?.toLowerCase() || '—'} />
+              <label htmlFor="create-spk-jenis" className={labelClass}>
+                Jenis Kendaraan <span className="text-xs font-normal text-blue-500">(Otomatis dari Master)</span>
+              </label>
+              <input id="create-spk-jenis" type="text" readOnly className={readonlyClass} value={selectedKendaraan?.jenis_kendaraan || '—'} />
             </div>
             <div className="md:col-span-2">
-              <label className={labelClass}>Pengguna / Nama Sopir <span className="text-xs font-normal text-blue-500">(Auto)</span></label>
-              <input type="text" readOnly className={`${readonlyClass} capitalize`} value={selectedKendaraan?.nama_sopir?.toLowerCase() || '—'} />
+              <label htmlFor="create-spk-sopir" className={labelClass}>
+                Pengguna / Nama Sopir <span className="text-xs font-normal text-blue-500">(Otomatis dari Master)</span>
+              </label>
+              <input id="create-spk-sopir" type="text" readOnly className={readonlyClass} value={selectedKendaraan?.nama_sopir || '—'} />
             </div>
-            
+
             <div className="md:col-span-2">
-              <label className={labelClass}>Pengisian Nama "Yang Melaporkan/Sopir"</label>
-              <select className={inputClass} value={formData.pelaporType} onChange={e => setFormData({ ...formData, pelaporType: e.target.value })}>
+              <label htmlFor="create-spk-pelapor-type" className={labelClass}>
+                Pengisian Nama &quot;Yang Melaporkan / Sopir&quot; (Lembar 1)
+              </label>
+              <select
+                id="create-spk-pelapor-type"
+                className={inputClass}
+                value={formData.pelaporType}
+                onChange={e => setFormData(prev => ({ ...prev, pelaporType: e.target.value }))}
+              >
                 <option value="Otomatis">Otomatis (Tercetak Nama Sopir)</option>
                 <option value="Manual">Manual (.........................................)</option>
               </select>
@@ -353,10 +579,10 @@ const CreateSPK = () => {
 
         {/* SECTION 2: Daftar Kerusakan (Lembar 1 & 4) */}
         <div className={sectionClass}>
-          <div className="flex items-center gap-2 mb-5">
-            <span className="bg-blue-600 text-white text-xs font-bold rounded-full w-6 h-6 flex items-center justify-center">2</span>
-            <h3 className="text-lg font-bold text-gray-800">Daftar Dugaan Kerusakan</h3>
-            <span className="ml-auto text-xs text-gray-500">Lembar 1 & 4</span>
+          <div className="flex items-center gap-2 mb-5 flex-wrap">
+            <span className="bg-blue-600 text-white text-xs font-bold rounded-full w-6 h-6 flex items-center justify-center shrink-0">2</span>
+            <h2 className="text-base sm:text-lg font-bold text-gray-800">Daftar Dugaan Kerusakan &amp; Foto Awal</h2>
+            <span className="ml-auto text-xs text-gray-500 font-medium">Lembar 1 &amp; 4</span>
           </div>
           <div className="space-y-2">
             {formData.daftarKerusakan.map((kerusakan, i) => (
@@ -364,167 +590,265 @@ const CreateSPK = () => {
                 <span className="text-sm font-bold text-gray-500 w-6 text-right shrink-0">{i + 1}.</span>
                 <input
                   type="text"
-                  className={`flex-1 p-2.5 border border-gray-300 rounded-md text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500`}
+                  aria-label={`Deskripsi kerusakan ke-${i + 1}`}
+                  className="flex-1 p-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
                   placeholder="Deskripsi kerusakan..."
                   value={kerusakan}
                   onChange={e => handleKerusakanChange(i, e.target.value)}
                   required
                 />
                 {formData.daftarKerusakan.length > 1 && (
-                  <button type="button" onClick={() => removeKerusakan(i)} className="text-red-400 hover:text-red-600 font-bold text-xl w-6">×</button>
+                  <button
+                    type="button"
+                    onClick={() => removeKerusakan(i)}
+                    className="cursor-pointer text-red-500 hover:text-red-700 font-bold text-xl w-7 h-7 flex items-center justify-center rounded hover:bg-red-50"
+                    aria-label={`Hapus kerusakan ke-${i + 1}`}
+                  >
+                    ×
+                  </button>
                 )}
               </div>
             ))}
           </div>
           {formData.daftarKerusakan.length < 17 && (
-            <button type="button" onClick={addKerusakan} className="mt-3 text-sm text-blue-600 font-semibold hover:underline">
+            <button
+              type="button"
+              onClick={addKerusakan}
+              className="cursor-pointer mt-3 text-sm text-blue-600 hover:text-blue-800 font-semibold hover:underline"
+            >
               + Tambah Kerusakan
             </button>
           )}
 
           <div className="mt-6 pt-5 border-t border-gray-200">
-            <label className={labelClass}>Foto Kondisi Awal Kendaraan <span className="text-xs font-normal text-gray-500">(Opsional)</span></label>
-            <input
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              disabled={uploadingPhoto}
-              onChange={(e) => handlePhotoUpload(e.target.files?.[0])}
-              className="block w-full text-sm text-gray-600 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
-            />
-            {uploadingPhoto && <p className="text-xs text-blue-600 mt-2">Mengunggah foto kondisi awal...</p>}
+            <label htmlFor="create-spk-photo" className={labelClass}>
+              Foto Kondisi Awal Kendaraan <span className="text-xs font-normal text-gray-500">(Opsional)</span>
+            </label>
+            <p id="create-spk-photo-hint" className="text-xs text-gray-500 mb-2">
+              Format yang didukung: <strong>JPG, PNG, atau WEBP</strong> • Ukuran maksimal <strong>4 MB</strong>. Disimpan otomatis ke cloud &amp; database SPK.
+            </p>
+            <div className="flex flex-wrap items-center gap-3">
+              <input
+                ref={photoInputRef}
+                id="create-spk-photo"
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                disabled={uploadingPhoto || submitting}
+                aria-describedby="create-spk-photo-hint"
+                onChange={handlePhotoUpload}
+                className="hidden"
+              />
+              <button
+                type="button"
+                disabled={uploadingPhoto || submitting}
+                onClick={() => photoInputRef.current?.click()}
+                className="cursor-pointer disabled:opacity-50 inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-sm font-semibold transition-colors"
+              >
+                <IconUpload />
+                <span>{uploadingPhoto ? 'Mengunggah Foto...' : (formData.foto_kondisi_awal ? 'Ganti Foto' : 'Pilih Foto Kondisi Awal')}</span>
+              </button>
+              {formData.foto_kondisi_awal && (
+                <button
+                  type="button"
+                  disabled={uploadingPhoto || submitting}
+                  onClick={() => setFormData(prev => ({ ...prev, foto_kondisi_awal: '' }))}
+                  className="cursor-pointer px-3 py-2 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-semibold"
+                >
+                  Hapus Foto
+                </button>
+              )}
+            </div>
             {formData.foto_kondisi_awal && (
-              <div className="mt-3">
-                <img src={formData.foto_kondisi_awal} alt="Foto kondisi awal" className="h-32 w-auto rounded-lg border border-gray-300 object-cover" />
+              <div className="mt-3 flex items-start gap-3">
+                <img src={formData.foto_kondisi_awal} alt="Pratinjau foto kondisi awal kendaraan" className="h-32 w-auto rounded-lg border border-gray-300 object-cover shadow-2xs" />
+                <a
+                  href={formData.foto_kondisi_awal}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-xs font-semibold text-blue-600 hover:text-blue-800 underline"
+                >
+                  Buka gambar ukuran penuh &rarr;
+                </a>
               </div>
             )}
           </div>
         </div>
 
-        {/* SECTION 3 & 5 khusus ADMIN (opsional saat pengajuan awal) */}
+        {/* SECTION 3 & 4 khusus ADMIN (opsional saat pengajuan awal) */}
         {isAdmin && (
-        <>
-        {/* SECTION 3: Pengecekan Fisik (Lembar 3) */}
-        <div className={sectionClass}>
-          <div className="flex items-center gap-2 mb-5">
-            <span className="bg-blue-600 text-white text-xs font-bold rounded-full w-6 h-6 flex items-center justify-center">3</span>
-            <h3 className="text-lg font-bold text-gray-800">Hasil Pengecekan / Pemeriksaan Fisik</h3>
-            <span className="ml-auto text-xs text-gray-500">Lembar 3</span>
-          </div>
-          <div className="mb-4">
-            <label className={labelClass}>Hari / Tanggal Pemeriksaan</label>
-            <input type="date" className={`${inputClass} max-w-xs`} value={formData.tanggalPengecekan} onChange={e => setFormData({ ...formData, tanggalPengecekan: e.target.value })} />
-          </div>
-          <div>
-            <label className={labelClass}>Tabel Pengecekan Komponen</label>
-            <div className="overflow-x-auto rounded-lg border border-gray-200">
-              <table className="w-full text-sm">
-                <thead className="bg-gray-50">
-                  <tr className="border-b border-gray-200">
-                    <th className="p-2 text-center w-8">#</th>
-                    <th className="p-2 text-left">Komponen Yang Rusak</th>
-                    <th className="p-2 text-left w-40">Rekomendasi</th>
-                    <th className="p-2 text-left">Keterangan</th>
-                    <th className="p-2 w-10"></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {formData.tabelPengecekan.map((row, i) => (
-                    <RowPengecekan key={i} row={row} index={i} onChange={handlePengecekanChange} onRemove={removePengecekan} />
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <button type="button" onClick={addPengecekan} className="mt-2 text-sm text-blue-600 font-semibold hover:underline">
-              + Tambah Baris
-            </button>
-          </div>
-        </div>
-
-        {/* SECTION 4: Info Alur Persetujuan (Ditetapkan saat transisi PENGAJUAN -> SPK_TERBIT) */}
-        <div className="bg-blue-50 border border-blue-200 rounded-xl p-5 text-sm text-blue-800">
-          <p className="font-bold mb-1">Alur Penerbitan Nomor SPK & Penunjukan Bengkel</p>
-          <p>
-            Pengajuan baru akan tersimpan dengan status <strong>PENGAJUAN</strong>. Penunjukan bengkel rekanan dan penerbitan Nomor SPK resmi dilakukan oleh Administrator melalui tombol <em>Terbitkan SPK</em> di Dashboard.
-          </p>
-        </div>
-
-        {/* SECTION 5: Tanda Terima Pekerjaan (Lembar 5) */}
-        <div className={sectionClass}>
-          <div className="flex items-center gap-2 mb-5">
-            <span className="bg-blue-600 text-white text-xs font-bold rounded-full w-6 h-6 flex items-center justify-center">5</span>
-            <h3 className="text-lg font-bold text-gray-800">Tanda Terima Pekerjaan Perbaikan</h3>
-            <span className="ml-auto text-xs text-gray-500">Lembar 5</span>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mb-5">
-            <div>
-              <label className={labelClass}>Pengisian Nama "Yang Menerima" (Sopir/Pengguna)</label>
-              <select className={inputClass} value={formData.penerimaType} onChange={e => setFormData({ ...formData, penerimaType: e.target.value })}>
-                <option value="Otomatis">Otomatis (Tercetak Nama Sopir)</option>
-                <option value="Manual">Manual (.........................................)</option>
-              </select>
-            </div>
-            <div>
-              <label className={labelClass}>Pengisian Tabel Pekerjaan</label>
-              <select className={inputClass} value={formData.tabelPekerjaanType} onChange={e => setFormData({ ...formData, tabelPekerjaanType: e.target.value })}>
-                <option value="Otomatis">Otomatis (Sesuai Daftar Kerusakan)</option>
-                <option value="Manual">Manual (Dikosongkan untuk tulis tangan)</option>
-              </select>
-            </div>
-          </div>
-          <div>
-            <label className={labelClass}>Tabel Pekerjaan</label>
-            {formData.tabelPekerjaanType === 'Manual' ? (
-              <div className="p-5 bg-gray-50 border border-gray-200 rounded-lg text-sm text-gray-500 text-center italic">
-                Tabel pekerjaan akan dicetak kosong dengan baris tambahan agar dapat diisi secara manual menggunakan tulisan tangan.
+          <>
+            {/* SECTION 3: Pengecekan Fisik (Lembar 3) */}
+            <div className={sectionClass}>
+              <div className="flex items-center gap-2 mb-5 flex-wrap">
+                <span className="bg-blue-600 text-white text-xs font-bold rounded-full w-6 h-6 flex items-center justify-center shrink-0">3</span>
+                <h2 className="text-base sm:text-lg font-bold text-gray-800">Hasil Pengecekan / Pemeriksaan Fisik</h2>
+                <span className="ml-auto text-xs text-gray-500 font-medium">Lembar 3 • Opsional</span>
               </div>
-            ) : (
-              <>
+              <div className="mb-4">
+                <label htmlFor="create-spk-tgl-cek" className={labelClass}>Hari / Tanggal Pemeriksaan</label>
+                <input
+                  id="create-spk-tgl-cek"
+                  type="date"
+                  className={`${inputClass} max-w-xs`}
+                  value={formData.tanggalPengecekan}
+                  onChange={e => setFormData(prev => ({ ...prev, tanggalPengecekan: e.target.value }))}
+                />
+              </div>
+              <div>
+                <label className={labelClass}>Tabel Pengecekan Komponen</label>
                 <div className="overflow-x-auto rounded-lg border border-gray-200">
                   <table className="w-full text-sm">
                     <thead className="bg-gray-50">
                       <tr className="border-b border-gray-200">
-                        <th className="p-2 text-center w-8">#</th>
-                        <th className="p-2 text-left">Jenis Pekerjaan & Spesifikasi</th>
-                        <th className="p-2 text-left w-28">Satuan</th>
-                        <th className="p-2 text-left w-24">Kuantitas</th>
-                        <th className="p-2 w-10"></th>
+                        <th scope="col" className="p-2 text-center w-8">#</th>
+                        <th scope="col" className="p-2 text-left">Komponen Yang Rusak</th>
+                        <th scope="col" className="p-2 text-left w-44">Rekomendasi</th>
+                        <th scope="col" className="p-2 text-left">Keterangan</th>
+                        <th scope="col" className="p-2 w-10"></th>
                       </tr>
                     </thead>
                     <tbody>
-                      {formData.tabelPekerjaan.map((row, i) => (
-                        <RowPekerjaan key={i} row={row} index={i} onChange={handlePekerjaanChange} onRemove={removePekerjaan} />
+                      {formData.tabelPengecekan.map((row, i) => (
+                        <RowPengecekan
+                          key={i}
+                          row={row}
+                          index={i}
+                          canRemove={formData.tabelPengecekan.length > 1}
+                          onChange={handlePengecekanChange}
+                          onRemove={removePengecekan}
+                        />
                       ))}
                     </tbody>
                   </table>
                 </div>
-                <button type="button" onClick={addPekerjaan} className="mt-2 text-sm text-blue-600 font-semibold hover:underline">
+                <button
+                  type="button"
+                  onClick={addPengecekan}
+                  className="cursor-pointer mt-2 text-sm text-blue-600 hover:text-blue-800 font-semibold hover:underline"
+                >
                   + Tambah Baris
                 </button>
-              </>
-            )}
-          </div>
-        </div>
-        </>
+              </div>
+            </div>
+
+            {/* Info Alur Penerbitan SPK (Lembar 4) */}
+            <div className="bg-blue-50 border border-blue-200 rounded-xl p-5 text-sm text-blue-900">
+              <div className="flex items-center justify-between gap-2 mb-1 flex-wrap">
+                <p className="font-bold">Alur Penerbitan Nomor SPK &amp; Penunjukan Bengkel</p>
+                <span className="text-[11px] font-semibold bg-white text-blue-700 border border-blue-200 px-2 py-0.5 rounded-full">Lembar 4 — Diisi di Dashboard</span>
+              </div>
+              <p className="text-blue-800 leading-relaxed">
+                Pengajuan baru akan tersimpan dengan status <strong>PENGAJUAN</strong>. Penunjukan bengkel rekanan dan penerbitan Nomor SPK resmi dilakukan oleh Administrator melalui tombol <em>Terbitkan SPK</em> di Dashboard.
+              </p>
+            </div>
+
+            {/* SECTION 4: Tanda Terima Pekerjaan (Lembar 5) */}
+            <div className={sectionClass}>
+              <div className="flex items-center gap-2 mb-5 flex-wrap">
+                <span className="bg-blue-600 text-white text-xs font-bold rounded-full w-6 h-6 flex items-center justify-center shrink-0">4</span>
+                <h2 className="text-base sm:text-lg font-bold text-gray-800">Tanda Terima Pekerjaan Perbaikan</h2>
+                <span className="ml-auto text-xs text-gray-500 font-medium">Lembar 5 • Opsional</span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mb-5">
+                <div>
+                  <label htmlFor="create-spk-penerima-type" className={labelClass}>
+                    Pengisian Nama &quot;Yang Menerima&quot; (Sopir/Pengguna)
+                  </label>
+                  <select
+                    id="create-spk-penerima-type"
+                    className={inputClass}
+                    value={formData.penerimaType}
+                    onChange={e => setFormData(prev => ({ ...prev, penerimaType: e.target.value }))}
+                  >
+                    <option value="Otomatis">Otomatis (Tercetak Nama Sopir)</option>
+                    <option value="Manual">Manual (.........................................)</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="create-spk-pekerjaan-type" className={labelClass}>
+                    Pengisian Tabel Pekerjaan
+                  </label>
+                  <select
+                    id="create-spk-pekerjaan-type"
+                    className={inputClass}
+                    value={formData.tabelPekerjaanType}
+                    onChange={e => setFormData(prev => ({ ...prev, tabelPekerjaanType: e.target.value }))}
+                  >
+                    <option value="Otomatis">Otomatis (Tercetak dari Tabel Pekerjaan di Bawah)</option>
+                    <option value="Manual">Manual (Dikosongkan untuk tulis tangan)</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className={labelClass}>Tabel Pekerjaan</label>
+                {formData.tabelPekerjaanType === 'Manual' ? (
+                  <div className="p-5 bg-gray-50 border border-gray-200 rounded-lg text-sm text-gray-500 text-center italic">
+                    Tabel pekerjaan akan dicetak kosong dengan baris tambahan agar dapat diisi secara manual menggunakan tulisan tangan.
+                  </div>
+                ) : (
+                  <>
+                    <p className="text-xs text-gray-500 mb-2">
+                      Baris pekerjaan otomatis mengikuti Daftar Dugaan Kerusakan dan dapat disesuaikan spesifikasi, satuan, serta kuantitasnya.
+                    </p>
+                    <div className="overflow-x-auto rounded-lg border border-gray-200">
+                      <table className="w-full text-sm">
+                        <thead className="bg-gray-50">
+                          <tr className="border-b border-gray-200">
+                            <th scope="col" className="p-2 text-center w-8">#</th>
+                            <th scope="col" className="p-2 text-left">Jenis Pekerjaan &amp; Spesifikasi</th>
+                            <th scope="col" className="p-2 text-left w-28">Satuan</th>
+                            <th scope="col" className="p-2 text-left w-24">Kuantitas</th>
+                            <th scope="col" className="p-2 w-10"></th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {formData.tabelPekerjaan.map((row, i) => (
+                            <RowPekerjaan
+                              key={i}
+                              row={row}
+                              index={i}
+                              canRemove={formData.tabelPekerjaan.length > 1}
+                              onChange={handlePekerjaanChange}
+                              onRemove={removePekerjaan}
+                            />
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={addPekerjaan}
+                      className="cursor-pointer mt-2 text-sm text-blue-600 hover:text-blue-800 font-semibold hover:underline"
+                    >
+                      + Tambah Baris
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          </>
         )}
 
         {/* Submit */}
-        <div className="flex justify-end gap-4 pb-8">
+        <div className="flex flex-col-reverse sm:flex-row justify-end gap-3 pb-8">
           <button
             type="button"
-            onClick={() => navigate(-1)}
-            className="bg-gray-100 border border-gray-300 text-gray-700 px-8 py-3.5 rounded-xl font-bold text-base hover:bg-gray-200 transition-all shadow-sm"
+            disabled={submitting}
+            onClick={() => navigate('/')}
+            className="cursor-pointer inline-flex items-center justify-center gap-2 bg-gray-100 border border-gray-300 text-gray-700 px-7 py-3 rounded-xl font-bold text-sm sm:text-base hover:bg-gray-200 transition-all shadow-xs"
           >
-            ⬅️ Kembali
+            <IconArrowLeft />
+            <span>Kembali ke Dashboard</span>
           </button>
           <button
             type="submit"
             disabled={submitting || uploadingPhoto}
-            className="bg-blue-600 text-white px-10 py-3.5 rounded-xl font-bold text-base hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed transition-all shadow-lg hover:shadow-xl hover:-translate-y-0.5 transform"
+            className="cursor-pointer inline-flex items-center justify-center gap-2 bg-blue-600 text-white px-8 py-3 rounded-xl font-bold text-sm sm:text-base hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed transition-all shadow-lg hover:shadow-xl"
           >
-            {submitting ? 'Mengirim Pengajuan...' : '📨 Kirim Pengajuan SPK'}
+            <IconSend />
+            <span>{submitting ? 'Mengirim Pengajuan...' : 'Kirim Pengajuan SPK'}</span>
           </button>
         </div>
-
       </form>
     </div>
   );

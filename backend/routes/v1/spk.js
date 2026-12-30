@@ -878,24 +878,103 @@ router.post('/', authorizeRoles('ADMIN', 'CLIENT'), async (req, res) => {
       return res.status(400).json({ error: 'Daftar keluhan/kerusakan wajib diisi minimal 1 item.' });
     }
 
+    const cleanedKerusakan = daftarKerusakan
+      .map((item) => (typeof item === 'string' ? item.trim() : ''))
+      .filter((item) => item.length > 0);
+    if (cleanedKerusakan.length > 30) {
+      await t.rollback();
+      return res.status(400).json({ error: 'Daftar kerusakan maksimal 30 item.' });
+    }
+
+    const resolvedTanggalLaporan = (typeof tanggalLaporan === 'string' && tanggalLaporan.trim() !== '')
+      ? tanggalLaporan.trim()
+      : todayISO();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(resolvedTanggalLaporan)) {
+      await t.rollback();
+      return res.status(400).json({ error: 'Format Tanggal Laporan harus YYYY-MM-DD.' });
+    }
+
+    const resolvedTanggalPengecekan = (typeof tanggalPengecekan === 'string' && tanggalPengecekan.trim() !== '')
+      ? tanggalPengecekan.trim()
+      : null;
+    if (resolvedTanggalPengecekan && !/^\d{4}-\d{2}-\d{2}$/.test(resolvedTanggalPengecekan)) {
+      await t.rollback();
+      return res.status(400).json({ error: 'Format Tanggal Pemeriksaan harus YYYY-MM-DD.' });
+    }
+
+    const VALID_FILL_TYPES = new Set(['Otomatis', 'Manual']);
+    const safePenerimaType = penerimaType || 'Otomatis';
+    const safePelaporType = pelaporType || 'Otomatis';
+    const safeTabelPekerjaanType = tabelPekerjaanType || 'Otomatis';
+    if (
+      !VALID_FILL_TYPES.has(safePenerimaType) ||
+      !VALID_FILL_TYPES.has(safePelaporType) ||
+      !VALID_FILL_TYPES.has(safeTabelPekerjaanType)
+    ) {
+      await t.rollback();
+      return res.status(400).json({ error: 'Mode pengisian harus bernilai Otomatis atau Manual.' });
+    }
+
     const trimmedInitialPhoto = typeof foto_kondisi_awal === 'string' && foto_kondisi_awal.trim() !== ''
       ? foto_kondisi_awal.trim()
       : null;
+    if (trimmedInitialPhoto) {
+      let validPhotoUrl = false;
+      if (trimmedInitialPhoto.startsWith('/') && !trimmedInitialPhoto.startsWith('//')) {
+        validPhotoUrl = true;
+      } else {
+        try {
+          const parsedUrl = new URL(trimmedInitialPhoto);
+          validPhotoUrl = parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:';
+        } catch {
+          validPhotoUrl = false;
+        }
+      }
+      if (!validPhotoUrl) {
+        await t.rollback();
+        return res.status(400).json({ error: 'URL foto kondisi awal tidak valid.' });
+      }
+    }
+
+    const cleanedPengecekan = Array.isArray(tabelPengecekan)
+      ? tabelPengecekan
+          .filter((row) => row && typeof row === 'object')
+          .map((row) => ({
+            komponenRusak: typeof row.komponenRusak === 'string' ? row.komponenRusak.trim() : '',
+            rekomendasi: typeof row.rekomendasi === 'string' ? row.rekomendasi.trim() : '',
+            keterangan: typeof row.keterangan === 'string' ? row.keterangan.trim() : ''
+          }))
+          .filter((row) => row.komponenRusak || row.rekomendasi || row.keterangan)
+      : [];
+
+    const cleanedPekerjaan = Array.isArray(tabelPekerjaan)
+      ? tabelPekerjaan
+          .filter((row) => row && typeof row === 'object')
+          .map((row) => ({
+            jenisPekerjaan: typeof row.jenisPekerjaan === 'string' ? row.jenisPekerjaan.trim() : '',
+            satuan: row.satuan !== undefined && row.satuan !== null ? String(row.satuan).trim() : '',
+            kuantitas: row.kuantitas !== undefined && row.kuantitas !== null ? String(row.kuantitas).trim() : ''
+          }))
+          .filter((row) => row.jenisPekerjaan || row.satuan || row.kuantitas)
+      : [];
+
+    const parsedYear = parseInt(resolvedTanggalLaporan.slice(0, 4), 10);
+    const resolvedTahun = Number.isInteger(parsedYear) ? parsedYear : new Date().getFullYear();
 
     const newSPK = await SPK.create({
-      tanggalLaporan: tanggalLaporan || todayISO(),
-      daftarKerusakan,
-      tabelPengecekan: Array.isArray(tabelPengecekan) ? tabelPengecekan : [],
-      tanggalPengecekan: tanggalPengecekan || null,
-      tabelPekerjaan: Array.isArray(tabelPekerjaan) ? tabelPekerjaan : [],
-      penerimaType: penerimaType || 'Otomatis',
-      pelaporType: pelaporType || 'Otomatis',
-      tabelPekerjaanType: tabelPekerjaanType || 'Otomatis',
+      tanggalLaporan: resolvedTanggalLaporan,
+      daftarKerusakan: cleanedKerusakan,
+      tabelPengecekan: cleanedPengecekan,
+      tanggalPengecekan: resolvedTanggalPengecekan,
+      tabelPekerjaan: cleanedPekerjaan,
+      penerimaType: safePenerimaType,
+      pelaporType: safePelaporType,
+      tabelPekerjaanType: safeTabelPekerjaanType,
       vehicleId,
       vendorId: null,
       nomorSPK: null,
       nomorUrut: null,
-      tahun: new Date().getFullYear(),
+      tahun: resolvedTahun,
       status: 'PENGAJUAN',
       foto_kondisi_awal: trimmedInitialPhoto,
       created_by: req.user.id,
@@ -909,7 +988,9 @@ router.post('/', authorizeRoles('ADMIN', 'CLIENT'), async (req, res) => {
       entitasId: newSPK.id,
       detailPerubahan: {
         status: 'PENGAJUAN',
-        vehicleId
+        vehicleId,
+        nomor_polisi: vehicle.nomor_polisi || null,
+        jumlah_kerusakan: cleanedKerusakan.length
       },
       ipAddress: getClientIp(req),
       transaction: t
