@@ -16,8 +16,36 @@ const {
   authenticate
 } = require('../../middleware/auth');
 const { getClientIp, parseDeviceInfo, logAudit, logAuditSafe } = require('../../services/auditLogger');
+const { createRateLimiter } = require('../../services/rateLimiter');
 
 const BCRYPT_ROUNDS = 10;
+
+const loginAccountRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  skipSuccessfulRequests: true,
+  keyGenerator: (req) => {
+    const ip = getClientIp(req) || 'unknown';
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    return `login:acct:${ip}:${email}`;
+  },
+  message: 'Terlalu banyak percobaan login gagal untuk akun ini. Silakan coba lagi dalam 15 menit.'
+});
+
+const loginIpRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 40,
+  skipSuccessfulRequests: true,
+  keyGenerator: (req) => `login:ip:${getClientIp(req) || 'unknown'}`,
+  message: 'Terlalu banyak percobaan login gagal dari perangkat ini. Silakan coba lagi dalam 15 menit.'
+});
+
+const registerRateLimiter = createRateLimiter({
+  windowMs: 60 * 60 * 1000,
+  max: 5,
+  keyGenerator: (req) => `register:ip:${getClientIp(req) || 'unknown'}`,
+  message: 'Terlalu banyak permintaan pendaftaran dari perangkat ini. Silakan coba lagi dalam 1 jam.'
+});
 
 const sanitizeUser = (user) => ({
   id: user.id,
@@ -54,7 +82,7 @@ const loginSchema = z.object({
 });
 
 // POST /api/v1/auth/register — Khusus Sopir (CLIENT), status PENDING
-router.post('/register', async (req, res) => {
+router.post('/register', registerRateLimiter, async (req, res) => {
   try {
     const parsed = registerSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -120,7 +148,7 @@ router.post('/register', async (req, res) => {
 });
 
 // POST /api/v1/auth/login
-router.post('/login', async (req, res) => {
+router.post('/login', loginIpRateLimiter, loginAccountRateLimiter, async (req, res) => {
   try {
     const parsed = loginSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -216,6 +244,40 @@ router.post('/logout', async (req, res) => {
   delete cookieOpts.maxAge;
   res.clearCookie(COOKIE_NAME, cookieOpts);
   return res.json({ message: 'Logout berhasil.' });
+});
+
+// GET /api/v1/auth/session — Cek status sesi tanpa menghasilkan error 401 di console browser saat guest membuka /login
+router.get('/session', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const tokenPayload = tryVerifyRequestToken(req);
+    if (!tokenPayload?.sub) {
+      return res.json({ authenticated: false, user: null });
+    }
+
+    const user = await User.findByPk(tokenPayload.sub, {
+      include: [
+        { model: VendorMaster, as: 'bengkel', attributes: ['id', 'nama_bengkel'] },
+        { model: Vehicle, as: 'kendaraan', attributes: ['id', 'nomor_polisi', 'merek_type'] }
+      ]
+    });
+
+    if (!user || user.status_akun !== 'ACTIVE') {
+      return res.json({ authenticated: false, user: null });
+    }
+
+    return res.json({
+      authenticated: true,
+      user: {
+        ...sanitizeUser(user),
+        session_id: tokenPayload.sid || null,
+        device_info: tokenPayload.dev || parseDeviceInfo(req.headers['user-agent'])
+      }
+    });
+  } catch (error) {
+    console.error('Session check error:', error.message);
+    return res.json({ authenticated: false, user: null });
+  }
 });
 
 // GET /api/v1/auth/me

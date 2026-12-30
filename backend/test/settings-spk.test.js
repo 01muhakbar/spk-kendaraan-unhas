@@ -12,6 +12,7 @@ process.env.NODE_ENV = 'production';
 process.env.JWT_SECRET = 'test-rbac-jwt-secret-key-2026';
 const models = require('../models');
 const { signAccessToken } = require('../middleware/auth');
+const { closeAllSettingsClients } = require('../services/settingsEventsHub');
 const cloudinary = require('cloudinary').v2;
 const app = require('../index');
 let server, base, settings, uploads, deleted, uploadError, writeError, readError, reloadError, record, adminCookie;
@@ -24,12 +25,14 @@ before(async () => {
 });
 
 after(async () => {
+  closeAllSettingsClients();
   mock.restoreAll();
   await new Promise(resolve => server.close(resolve));
   await sequelize.close();
 });
 
 beforeEach(() => {
+  closeAllSettingsClients();
   mock.restoreAll();
   settings = new Map();
   uploads = 0;
@@ -257,4 +260,62 @@ test('SPK update rollback prevents saved state when response reload fails', asyn
 
 test('missing SPK update returns 404', async () => {
   assert.equal((await json('/spk/missing', postJSON({ masaGaransi: '3 Bulan' }, 'PUT'))).status, 404);
+});
+
+test('GET /settings/events streams realtime APP_TITLE and logo updates to public subscribers', async () => {
+  const controller = new AbortController();
+  const res = await fetch(`${base}/settings/events`, { signal: controller.signal });
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type'), /text\/event-stream/);
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  const events = [];
+
+  const pump = (async () => {
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const chunks = buffer.split('\n\n');
+        buffer = chunks.pop() || '';
+        for (const chunk of chunks) {
+          if (!chunk.trim() || chunk.startsWith(':')) continue;
+          const eventMatch = chunk.match(/^event:\s*(.+)$/m);
+          const dataMatch = chunk.match(/^data:\s*(.+)$/m);
+          if (eventMatch && dataMatch) {
+            events.push({ event: eventMatch[1].trim(), data: JSON.parse(dataMatch[1]) });
+          }
+        }
+      }
+    } catch {
+      // stream closed
+    }
+  })();
+
+  try {
+    for (let i = 0; i < 40; i++) {
+      if (events.some((e) => e.event === 'connected')) break;
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    assert.ok(events.some((e) => e.event === 'connected'));
+
+    assert.equal((await json('/settings/kop', postJSON({ APP_TITLE: 'Portal Aset UNHAS Realtime' }))).status, 200);
+    assert.equal((await upload()).status, 200);
+
+    for (let i = 0; i < 40; i++) {
+      if (events.filter((e) => e.event === 'settings_update').length >= 2) break;
+      await new Promise((r) => setTimeout(r, 15));
+    }
+
+    const updates = events.filter((e) => e.event === 'settings_update').map((e) => e.data);
+    assert.equal(updates.length, 2);
+    assert.equal(updates[0].APP_TITLE, 'Portal Aset UNHAS Realtime');
+    assert.equal(updates[1].logo_url, logoURL);
+  } finally {
+    controller.abort();
+    await pump;
+  }
 });

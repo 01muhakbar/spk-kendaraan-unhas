@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import axios from 'axios';
 
 const API_BASE = import.meta.env.VITE_API_BASE || (import.meta.env.PROD ? '' : 'http://localhost:5000');
@@ -11,12 +11,23 @@ const AuthContext = createContext(null);
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [sessionNotice, setSessionNotice] = useState('');
+  const hadActiveUserRef = useRef(false);
+
+  useEffect(() => {
+    hadActiveUserRef.current = Boolean(user);
+  }, [user]);
+
+  const clearSessionNotice = useCallback(() => {
+    setSessionNotice('');
+  }, []);
 
   const refreshMe = useCallback(async () => {
     try {
-      const { data } = await axios.get(`${API}/auth/me`);
-      setUser(data.user || null);
-      return data.user || null;
+      const { data } = await axios.get(`${API}/auth/session`);
+      const resolvedUser = data?.authenticated ? (data.user || null) : null;
+      setUser(resolvedUser);
+      return resolvedUser;
     } catch {
       setUser(null);
       return null;
@@ -35,7 +46,17 @@ export const AuthProvider = ({ children }) => {
       (error) => {
         const status = error?.response?.status;
         const url = error?.config?.url || '';
-        if (status === 401 && !url.includes('/auth/login') && !url.includes('/auth/register') && !url.includes('/auth/me')) {
+        const isAuthEndpoint =
+          url.includes('/auth/login') ||
+          url.includes('/auth/register') ||
+          url.includes('/auth/me') ||
+          url.includes('/auth/session') ||
+          url.includes('/auth/logout');
+
+        if (status === 401 && !isAuthEndpoint) {
+          if (hadActiveUserRef.current) {
+            setSessionNotice('Sesi Anda telah berakhir. Silakan masuk kembali untuk melanjutkan.');
+          }
           setUser(null);
         }
         return Promise.reject(error);
@@ -46,6 +67,7 @@ export const AuthProvider = ({ children }) => {
 
   const login = async (email, password) => {
     const { data } = await axios.post(`${API}/auth/login`, { email, password });
+    setSessionNotice('');
     setUser(data.user);
     return data.user;
   };
@@ -59,12 +81,13 @@ export const AuthProvider = ({ children }) => {
     try {
       await axios.post(`${API}/auth/logout`);
     } finally {
+      setSessionNotice('');
       setUser(null);
     }
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout, refreshMe }}>
+    <AuthContext.Provider value={{ user, loading, sessionNotice, clearSessionNotice, login, register, logout, refreshMe }}>
       {children}
     </AuthContext.Provider>
   );

@@ -1,7 +1,7 @@
 import { BrowserRouter as Router, Routes, Route, Link, Navigate, useNavigate, useLocation } from 'react-router-dom';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { fetchLogo, fetchKop, resolveLogoUrl } from './settings';
-import { AuthProvider, useAuth } from './context/AuthContext';
+import { AuthProvider, useAuth, API } from './context/AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import MasterDashboard from './pages/MasterDashboard';
 import CreateSPK from './pages/CreateSPK';
@@ -9,6 +9,8 @@ import PrintSPK from './pages/PrintSPK';
 import EditSPK from './pages/EditSPK';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
+
+const DEFAULT_APP_TITLE = 'SPK Kendaraan UNHAS';
 
 const ROLE_BADGE_STYLES = {
   ADMIN: 'bg-amber-300 text-amber-950',
@@ -21,7 +23,8 @@ const AppShell = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const [logoUrl, setLogoUrl] = useState(null);
-  const [appTitle, setAppTitle] = useState('SPK Kendaraan UNHAS');
+  const [logoFailed, setLogoFailed] = useState(false);
+  const [appTitle, setAppTitle] = useState(DEFAULT_APP_TITLE);
 
   useEffect(() => {
     if (window.location.hash && window.location.hash.startsWith('#/')) {
@@ -30,29 +33,85 @@ const AppShell = () => {
     }
   }, [location.pathname, location.search, location.hash, navigate]);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    const fetchSettings = async () => {
-      const options = { signal: controller.signal };
-      const [logo, kop] = await Promise.allSettled([fetchLogo(options), fetchKop(options)]);
-      if (controller.signal.aborted) return;
-      if (logo.status === 'fulfilled') setLogoUrl(resolveLogoUrl(logo.value.logo_url));
-      if (kop.status === 'fulfilled') setAppTitle(kop.value.APP_TITLE || 'SPK Kendaraan UNHAS');
-      for (const result of [logo, kop]) {
-        if (result.status === 'rejected') console.error('Gagal memuat pengaturan aplikasi:', result.reason);
+  const applySettingsUpdate = useCallback((settings) => {
+    if (!settings || typeof settings !== 'object') return;
+    if (Object.hasOwn(settings, 'logo_url')) {
+      setLogoUrl(resolveLogoUrl(settings.logo_url));
+      setLogoFailed(false);
+    }
+    if (Object.hasOwn(settings, 'APP_TITLE')) {
+      const nextTitle = typeof settings.APP_TITLE === 'string' ? settings.APP_TITLE.trim() : '';
+      setAppTitle(nextTitle || DEFAULT_APP_TITLE);
+    }
+  }, []);
+
+  const syncSettings = useCallback(async (signal) => {
+    const options = signal ? { signal } : undefined;
+    const [logo, kop] = await Promise.allSettled([fetchLogo(options), fetchKop(options)]);
+    if (signal?.aborted) return;
+    if (logo.status === 'fulfilled') {
+      setLogoUrl(resolveLogoUrl(logo.value.logo_url));
+      setLogoFailed(false);
+    }
+    if (kop.status === 'fulfilled') {
+      const nextTitle = typeof kop.value.APP_TITLE === 'string' ? kop.value.APP_TITLE.trim() : '';
+      setAppTitle(nextTitle || DEFAULT_APP_TITLE);
+    }
+    for (const result of [logo, kop]) {
+      if (result.status === 'rejected' && result.reason?.name !== 'CanceledError') {
+        console.error('Gagal memuat pengaturan aplikasi:', result.reason);
       }
-    };
-    fetchSettings();
-    return () => controller.abort();
+    }
   }, []);
 
   useEffect(() => {
-    const resolvedTitle = (appTitle || '').trim() || 'SPK Kendaraan UNHAS';
+    const controller = new AbortController();
+    const loadInitialSettings = async () => {
+      await syncSettings(controller.signal);
+    };
+    loadInitialSettings();
+    return () => controller.abort();
+  }, [syncSettings]);
+
+  // Sinkronisasi realtime perubahan logo & judul aplikasi melalui SSE + fallback visibilitychange
+  useEffect(() => {
+    let es = null;
+    if (typeof EventSource !== 'undefined') {
+      try {
+        es = new EventSource(`${API}/settings/events`);
+        es.addEventListener('settings_update', (event) => {
+          try {
+            const payload = JSON.parse(event.data);
+            applySettingsUpdate(payload);
+          } catch {
+            // abaikan payload yang tidak valid
+          }
+        });
+      } catch {
+        // fallback ke visibilitychange
+      }
+    }
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        syncSettings();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (es) es.close();
+    };
+  }, [applySettingsUpdate, syncSettings]);
+
+  useEffect(() => {
+    const resolvedTitle = (appTitle || '').trim() || DEFAULT_APP_TITLE;
     document.title = resolvedTitle;
   }, [appTitle]);
 
   useEffect(() => {
-    if (!logoUrl) return;
+    if (!logoUrl || logoFailed) return;
     let link = document.querySelector("link[rel~='icon']");
     if (!link) {
       link = document.createElement('link');
@@ -60,11 +119,10 @@ const AppShell = () => {
       document.head.appendChild(link);
     }
     link.href = logoUrl;
-  }, [logoUrl]);
+  }, [logoUrl, logoFailed]);
 
   const handleSettingsSaved = (settings) => {
-    if (Object.hasOwn(settings, 'logo_url')) setLogoUrl(resolveLogoUrl(settings.logo_url));
-    if (Object.hasOwn(settings, 'APP_TITLE')) setAppTitle(settings.APP_TITLE || 'SPK Kendaraan UNHAS');
+    applySettingsUpdate(settings);
   };
 
   const handleLogout = async () => {
@@ -72,20 +130,33 @@ const AppShell = () => {
     navigate('/login', { replace: true });
   };
 
+  const effectiveLogoUrl = logoFailed ? null : logoUrl;
+  const brandTarget = user ? '/' : '/login';
+  const isLoginPage = location.pathname === '/login';
+  const isRegisterPage = location.pathname === '/register';
+
   return (
     <div className="min-h-screen flex flex-col bg-gray-100">
-      <nav className="bg-blue-800 text-white px-3 py-3 sm:p-4 shadow-md print:hidden">
+      <nav aria-label="Navigasi utama" className="bg-blue-800 text-white px-3 py-3 sm:p-4 shadow-md print:hidden">
         <div className="max-w-6xl mx-auto flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-2.5 sm:gap-4">
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-            {logoUrl && (
+          <Link
+            to={brandTarget}
+            className="flex items-center gap-2.5 sm:gap-3 min-w-0 hover:opacity-95 transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white rounded-md"
+          >
+            {effectiveLogoUrl && (
               <div className="bg-white p-1 rounded-md shadow-sm flex items-center justify-center shrink-0">
-                <img src={logoUrl} alt="Logo" className="h-7 w-7 sm:h-8 sm:w-8 object-contain" />
+                <img
+                  src={effectiveLogoUrl}
+                  alt={`Logo ${appTitle}`}
+                  className="h-7 w-7 sm:h-8 sm:w-8 object-contain"
+                  onError={() => setLogoFailed(true)}
+                />
               </div>
             )}
-            <Link to="/" className="text-base sm:text-xl font-bold tracking-wide leading-snug text-left truncate-none">
+            <span className="text-base sm:text-xl font-bold tracking-wide leading-snug text-left">
               {appTitle}
-            </Link>
-          </div>
+            </span>
+          </Link>
 
           {user ? (
             <div className="flex items-center justify-between sm:justify-end gap-2 sm:gap-3 w-full sm:w-auto pt-2 border-t border-blue-700/60 sm:pt-0 sm:border-t-0">
@@ -103,17 +174,33 @@ const AppShell = () => {
               <button
                 type="button"
                 onClick={handleLogout}
-                className="bg-white/10 hover:bg-white/20 active:bg-white/25 text-white px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors border border-white/20 shrink-0"
+                className="cursor-pointer bg-white/10 hover:bg-white/20 active:bg-white/25 text-white px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-colors border border-white/20 shrink-0"
               >
                 Keluar
               </button>
             </div>
           ) : (
-            <div className="flex items-center justify-end gap-2 sm:gap-3 text-sm font-semibold pt-1 sm:pt-0">
-              <Link to="/login" className="hover:text-blue-200 transition-colors px-3 py-1.5">
+            <div className="flex items-center justify-end gap-2 sm:gap-3 text-sm font-semibold pt-2 border-t border-blue-700/60 sm:pt-0 sm:border-t-0">
+              <Link
+                to="/login"
+                aria-current={isLoginPage ? 'page' : undefined}
+                className={`px-3.5 py-1.5 rounded-lg transition-colors ${
+                  isLoginPage
+                    ? 'bg-white text-blue-800 shadow-sm'
+                    : 'text-white border border-white/35 hover:bg-white/15'
+                }`}
+              >
                 Masuk
               </Link>
-              <Link to="/register" className="bg-white text-blue-800 px-4 py-1.5 rounded-lg hover:bg-gray-100 transition-colors shadow-sm">
+              <Link
+                to="/register"
+                aria-current={isRegisterPage ? 'page' : undefined}
+                className={`px-3.5 py-1.5 rounded-lg transition-colors ${
+                  isRegisterPage
+                    ? 'bg-white text-blue-800 shadow-sm'
+                    : 'text-white border border-white/35 hover:bg-white/15'
+                }`}
+              >
                 Daftar Sopir
               </Link>
             </div>
@@ -123,8 +210,8 @@ const AppShell = () => {
 
       <main className="flex-1 w-full print:p-0 print:m-0">
         <Routes>
-          <Route path="/login" element={<LoginPage />} />
-          <Route path="/register" element={<RegisterPage />} />
+          <Route path="/login" element={<LoginPage appTitle={appTitle} logoUrl={effectiveLogoUrl} />} />
+          <Route path="/register" element={<RegisterPage appTitle={appTitle} logoUrl={effectiveLogoUrl} />} />
           <Route
             path="/"
             element={

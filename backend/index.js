@@ -31,14 +31,19 @@ const allowedOrigins = (process.env.CORS_ORIGINS || 'http://localhost:5173,http:
   .map(o => o.trim())
   .filter(Boolean);
 
-app.use(cors({
-  origin: (origin, callback) => {
-    if (!origin || process.env.NODE_ENV === 'production' || allowedOrigins.includes(origin)) {
-      return callback(null, true);
+app.use(cors((req, callback) => {
+  const origin = req.headers.origin;
+  if (!origin || allowedOrigins.includes(origin)) {
+    return callback(null, { origin: true, credentials: true });
+  }
+  const forwardedHost = req.headers['x-forwarded-host'] || req.headers.host;
+  if (forwardedHost) {
+    const cleanHost = String(forwardedHost).split(',')[0].trim();
+    if (origin === `https://${cleanHost}` || origin === `http://${cleanHost}`) {
+      return callback(null, { origin: true, credentials: true });
     }
-    return callback(new Error('Not allowed by CORS'));
-  },
-  credentials: true
+  }
+  return callback(null, { origin: false });
 }));
 app.use(cookieParser());
 app.use(express.json());

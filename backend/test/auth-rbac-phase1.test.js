@@ -13,6 +13,7 @@ process.env.NODE_ENV = 'production';
 process.env.JWT_SECRET = 'test-rbac-jwt-secret-key-2026';
 
 const models = require('../models');
+const { resetAllRateLimiters } = require('../services/rateLimiter');
 const app = require('../index');
 
 let server;
@@ -50,6 +51,7 @@ after(async () => {
 
 beforeEach(async () => {
   mock.restoreAll();
+  resetAllRateLimiters();
   usersStore = new Map();
   auditLogsStore = [];
   vehiclesStore = new Map();
@@ -437,4 +439,80 @@ test('Admin can create, edit, sync vehicle driver, and delete CLIENT (Sopir) acc
   assert.equal(deleteRes.status, 200);
   assert.equal(usersStore.has(clientId), false);
   assert.ok(auditLogsStore.some((log) => log.aksi === 'ADMIN_DELETE_USER' && log.entitas_id === clientId));
+});
+
+test('GET /auth/session returns 200 without 401 console error for guests and returns user when authenticated', async () => {
+  const guestRes = await requestJson('/auth/session');
+  assert.equal(guestRes.status, 200);
+  assert.equal(guestRes.body.authenticated, false);
+  assert.equal(guestRes.body.user, null);
+
+  const loginRes = await requestJson('/auth/login', {
+    method: 'POST',
+    body: { email: 'admin@unhas.ac.id', password: 'AdminPass123!' }
+  });
+  assert.equal(loginRes.status, 200);
+  const adminCookie = extractAccessCookie(loginRes.setCookie);
+
+  const authRes = await requestJson('/auth/session', { cookie: adminCookie });
+  assert.equal(authRes.status, 200);
+  assert.equal(authRes.body.authenticated, true);
+  assert.equal(authRes.body.user.email, 'admin@unhas.ac.id');
+});
+
+test('POST /auth/login and POST /auth/register enforce rate limits and CORS blocks untrusted origins', async () => {
+  // 10 failed login attempts allowed -> 11th returns 429
+  for (let i = 0; i < 10; i++) {
+    const failRes = await requestJson('/auth/login', {
+      method: 'POST',
+      body: { email: 'admin@unhas.ac.id', password: 'WrongPassword!' }
+    });
+    assert.equal(failRes.status, 401);
+  }
+  const blockedLogin = await requestJson('/auth/login', {
+    method: 'POST',
+    body: { email: 'admin@unhas.ac.id', password: 'WrongPassword!' }
+  });
+  assert.equal(blockedLogin.status, 429);
+  assert.match(blockedLogin.body.message, /Terlalu banyak percobaan login/i);
+
+  // 5 register requests allowed -> 6th returns 429
+  for (let i = 0; i < 5; i++) {
+    const regRes = await requestJson('/auth/register', {
+      method: 'POST',
+      body: {
+        nama_lengkap: `Sopir ${i}`,
+        email: `sopir${i}@unhas.ac.id`,
+        no_hp: `08123456780${i}`,
+        nomor_polisi: 'DD 1234 AH',
+        password: 'Password123!'
+      }
+    });
+    assert.equal(regRes.status, 201);
+  }
+  const blockedReg = await requestJson('/auth/register', {
+    method: 'POST',
+    body: {
+      nama_lengkap: 'Sopir 6',
+      email: 'sopir6@unhas.ac.id',
+      no_hp: '081234567806',
+      nomor_polisi: 'DD 1234 AH',
+      password: 'Password123!'
+    }
+  });
+  assert.equal(blockedReg.status, 429);
+
+  // Untrusted origin does not get Access-Control-Allow-Origin
+  const foreignRes = await fetch(`${base}/auth/session`, {
+    headers: { Origin: 'https://evil-attacker.example' }
+  });
+  assert.equal(foreignRes.headers.get('access-control-allow-origin'), null);
+
+  // Same-origin is allowed with credentials
+  const sameOrigin = new URL(base).origin;
+  const sameOriginRes = await fetch(`${base}/auth/session`, {
+    headers: { Origin: sameOrigin }
+  });
+  assert.equal(sameOriginRes.headers.get('access-control-allow-origin'), sameOrigin);
+  assert.equal(sameOriginRes.headers.get('access-control-allow-credentials'), 'true');
 });

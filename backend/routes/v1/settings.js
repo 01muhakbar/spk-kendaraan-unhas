@@ -5,6 +5,11 @@ const SystemSetting = require('../../models/SystemSetting');
 const sequelize = require('../../config/database');
 const { authenticate, authorizeRoles } = require('../../middleware/auth');
 const { getClientIp, logAuditSafe } = require('../../services/auditLogger');
+const {
+  addSettingsClient,
+  removeSettingsClient,
+  broadcastSettingsUpdate
+} = require('../../services/settingsEventsHub');
 
 if (!SystemSetting) {
   console.error('CRITICAL: SystemSetting model is undefined upon import in settings.js');
@@ -45,8 +50,27 @@ const settingsError = (res, error, message) => {
   return res.status(500).json({ error: message });
 };
 
+// GET /api/v1/settings/events — SSE publik ringan untuk sinkronisasi realtime logo & judul aplikasi
+router.get('/events', (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  if (typeof res.flushHeaders === 'function') {
+    res.flushHeaders();
+  }
+
+  const clientId = addSettingsClient(res);
+  res.write(`event: connected\ndata: ${JSON.stringify({ clientId, timestamp: new Date().toISOString() })}\n\n`);
+
+  req.on('close', () => {
+    removeSettingsClient(clientId);
+  });
+});
+
 // GET /api/v1/settings/logo
 router.get('/logo', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   try {
     if (!SystemSetting) throw new Error('SystemSetting model is not loaded');
     const setting = await SystemSetting.findOne({ where: { setting_key: 'LOGO_KOP_SURAT' } });
@@ -107,6 +131,8 @@ router.post('/logo', authenticate, authorizeRoles('ADMIN'), async (req, res, nex
       ipAddress: getClientIp(req)
     });
 
+    broadcastSettingsUpdate({ logo_url: logoUrl });
+
     res.json({ message: 'Logo berhasil disimpan', logo_url: logoUrl });
   } catch (error) {
     // Only remove the asset created by this request, and only when a read
@@ -127,6 +153,7 @@ router.post('/logo', authenticate, authorizeRoles('ADMIN'), async (req, res, nex
 
 // GET /api/v1/settings/kop
 router.get('/kop', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   try {
     if (!SystemSetting) throw new Error('SystemSetting model is not loaded');
     const keys = [
@@ -193,6 +220,10 @@ router.post('/kop', authenticate, authorizeRoles('ADMIN'), async (req, res) => {
       detailPerubahan: { updated_keys: entries, ...(entries.includes('APP_TITLE') ? { app_title: req.body.APP_TITLE } : {}) },
       ipAddress: getClientIp(req)
     });
+
+    if (entries.includes('APP_TITLE')) {
+      broadcastSettingsUpdate({ APP_TITLE: req.body.APP_TITLE });
+    }
     
     res.json({ message: 'Pengaturan Kop Surat berhasil disimpan' });
   } catch (error) {
