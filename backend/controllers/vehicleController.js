@@ -123,7 +123,10 @@ const getVehicles = async (req, res) => {
       };
     }
 
-    if (req.user?.role === 'CLIENT' && req.user?.kendaraan_id) {
+    if (req.user?.role === 'CLIENT') {
+      if (!req.user.kendaraan_id) {
+        return res.json([]);
+      }
       whereClause = Object.keys(whereClause).length > 0
         ? { [Op.and]: [{ id: req.user.kendaraan_id }, whereClause] }
         : { id: req.user.kendaraan_id };

@@ -144,7 +144,9 @@ const RowPekerjaan = ({ row, index, canRemove, onChange, onRemove }) => (
 const CreateSPK = () => {
   const { user } = useAuth();
   const isAdmin = user?.role === 'ADMIN';
-  const isLockedClientVehicle = user?.role === 'CLIENT' && Boolean(user?.kendaraan_id);
+  const isClient = user?.role === 'CLIENT';
+  const isLockedClientVehicle = isClient && Boolean(user?.kendaraan_id);
+  const isClientUnlinked = isClient && !user?.kendaraan_id;
   const navigate = useNavigate();
 
   const [kendaraans, setKendaraans] = useState([]);
@@ -152,10 +154,12 @@ const CreateSPK = () => {
   const [vehicleLiveConnected, setVehicleLiveConnected] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [photoUploadedNotice, setPhotoUploadedNotice] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
   const submitLockRef = useRef(false);
   const photoInputRef = useRef(null);
+  const errorAlertRef = useRef(null);
 
   const [formData, setFormData] = useState(() => ({
     kendaraanId: user?.kendaraan_id ? String(user.kendaraan_id) : '',
@@ -200,28 +204,42 @@ const CreateSPK = () => {
 
   // Sinkronisasi realtime daftar kendaraan saat Admin menambah/mengubah Master Kendaraan di tab lain
   useEffect(() => {
-    if (!isAdmin || typeof EventSource === 'undefined') return undefined;
+    if (typeof EventSource === 'undefined' && !isClient) return undefined;
+
+    const silentRefreshVehicles = async () => {
+      try {
+        const resK = await axios.get(`${API}/vehicles`);
+        if (Array.isArray(resK.data)) setKendaraans(resK.data);
+      } catch {
+        // silent fallback
+      }
+    };
+
     let es = null;
-    try {
-      es = new EventSource(`${API}/vehicles/events`, { withCredentials: true });
-      es.addEventListener('connected', () => setVehicleLiveConnected(true));
-      es.addEventListener('vehicle_update', async () => {
-        try {
-          const resK = await axios.get(`${API}/vehicles`);
-          if (Array.isArray(resK.data)) setKendaraans(resK.data);
-        } catch {
-          // silent fallback
-        }
-      });
-      es.onerror = () => setVehicleLiveConnected(false);
-    } catch {
-      // fallback ignore
+    if (isAdmin && typeof EventSource !== 'undefined') {
+      try {
+        es = new EventSource(`${API}/vehicles/events`, { withCredentials: true });
+        es.addEventListener('connected', () => setVehicleLiveConnected(true));
+        es.addEventListener('vehicle_update', silentRefreshVehicles);
+        es.onerror = () => setVehicleLiveConnected(false);
+      } catch {
+        // fallback ignore
+      }
     }
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        silentRefreshVehicles();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
     return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       if (es) es.close();
       setVehicleLiveConnected(false);
     };
-  }, [isAdmin]);
+  }, [isAdmin, isClient]);
 
   const selectedKendaraan = kendaraans.find(k => String(k.id) === String(formData.kendaraanId));
 
@@ -350,9 +368,12 @@ const CreateSPK = () => {
     try {
       const { data } = await axios.post(`${API}/spk/upload-evidence?type=kondisi_awal`, body);
       setFormData(prev => ({ ...prev, foto_kondisi_awal: data.url }));
+      setPhotoUploadedNotice(true);
     } catch (err) {
+      setPhotoUploadedNotice(false);
       setErrorMsg(err?.response?.data?.error || err?.response?.data?.message || 'Gagal mengunggah foto kondisi awal.');
       window.scrollTo({ top: 0, behavior: 'smooth' });
+      requestAnimationFrame(() => errorAlertRef.current?.focus());
     } finally {
       setUploadingPhoto(false);
       event.target.value = '';
@@ -364,9 +385,17 @@ const CreateSPK = () => {
     if (submitLockRef.current || uploadingPhoto) return;
     setErrorMsg('');
 
+    if (isClientUnlinked) {
+      setErrorMsg('Akun Anda belum terhubung dengan kendaraan dinas. Silakan hubungi Admin Rektorat terlebih dahulu.');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      requestAnimationFrame(() => errorAlertRef.current?.focus());
+      return;
+    }
+
     if (!formData.kendaraanId) {
       setErrorMsg('Nomor Polisi kendaraan wajib dipilih.');
       window.scrollTo({ top: 0, behavior: 'smooth' });
+      requestAnimationFrame(() => errorAlertRef.current?.focus());
       return;
     }
 
@@ -376,6 +405,7 @@ const CreateSPK = () => {
     if (cleanedKerusakan.length === 0) {
       setErrorMsg('Daftar dugaan kerusakan wajib diisi minimal 1 item yang valid.');
       window.scrollTo({ top: 0, behavior: 'smooth' });
+      requestAnimationFrame(() => errorAlertRef.current?.focus());
       return;
     }
 
@@ -433,6 +463,7 @@ const CreateSPK = () => {
         setErrorMsg(`Gagal membuat pengajuan SPK: ${typeof dataErr === 'string' ? dataErr : JSON.stringify(dataErr) || error.message}`);
       }
       window.scrollTo({ top: 0, behavior: 'smooth' });
+      requestAnimationFrame(() => errorAlertRef.current?.focus());
     } finally {
       submitLockRef.current = false;
       setSubmitting(false);
@@ -445,13 +476,13 @@ const CreateSPK = () => {
   const labelClass = 'block text-sm font-semibold text-gray-700 mb-1.5';
 
   return (
-    <div className="max-w-5xl mx-auto">
+    <div className="max-w-5xl mx-auto py-4 sm:py-8 px-3 sm:px-4">
       {/* Top Bar Back Button + Header */}
       <div className="mb-4 flex items-center justify-between gap-2 flex-wrap">
         <button
           type="button"
           onClick={() => navigate('/')}
-          className="cursor-pointer inline-flex items-center gap-1.5 text-sm font-semibold text-gray-600 hover:text-blue-700 transition-colors"
+          className="cursor-pointer inline-flex items-center gap-1.5 text-sm font-semibold text-gray-600 hover:text-blue-700 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 rounded"
         >
           <IconArrowLeft />
           <span>Kembali ke Dashboard</span>
@@ -473,16 +504,32 @@ const CreateSPK = () => {
 
       {/* Header */}
       <div className="bg-gradient-to-r from-blue-700 to-blue-500 text-white p-5 sm:p-6 rounded-xl mb-6 shadow-lg">
-        <h1 className="text-xl sm:text-2xl font-bold">Buat SPK Perbaikan Kendaraan</h1>
+        <h1 className="text-xl sm:text-2xl font-bold">
+          {isClient ? 'Ajukan Perbaikan Kendaraan Dinas' : 'Buat SPK Perbaikan Kendaraan'}
+        </h1>
         <p className="text-blue-100 text-xs sm:text-sm mt-1">
           {isAdmin
             ? 'Isi satu formulir pengajuan — data akan otomatis terisi ke lembar dokumen SPK (Lembar 1–5).'
-            : 'Ajukan permohonan perbaikan kendaraan dinas Anda — Administrator akan memverifikasi dan menerbitkan SPK.'}
+            : 'Ajukan permohonan perbaikan kendaraan dinas Anda — data kerusakan akan otomatis disinkronkan ke dokumen SPK setelah diverifikasi Administrator.'}
         </p>
       </div>
 
+      {isClientUnlinked && (
+        <div role="alert" className="bg-amber-50 border-l-4 border-amber-500 p-4 mb-6 text-sm text-amber-900 rounded-r shadow-sm">
+          <p className="font-bold">Kendaraan Dinas Belum Terhubung ke Akun Anda</p>
+          <p className="mt-0.5">
+            Akun pengemudi Anda belum ditautkan ke kendaraan dinas mana pun di Master Kendaraan. Silakan hubungi Admin Rektorat agar kendaraan dinas Anda ditautkan terlebih dahulu sebelum mengajukan SPK.
+          </p>
+        </div>
+      )}
+
       {errorMsg && (
-        <div role="alert" className="bg-red-50 border-l-4 border-red-500 p-4 mb-6 text-sm text-red-700 rounded-r shadow-sm flex justify-between items-start gap-2">
+        <div
+          ref={errorAlertRef}
+          tabIndex={-1}
+          role="alert"
+          className="bg-red-50 border-l-4 border-red-500 p-4 mb-6 text-sm text-red-700 rounded-r shadow-sm flex justify-between items-start gap-2 focus:outline-none focus:ring-2 focus:ring-red-400"
+        >
           <div>
             <p className="font-bold">Perhatian</p>
             <p>{errorMsg}</p>
@@ -494,7 +541,12 @@ const CreateSPK = () => {
       {selectedKendaraan?.status_legalitas === 'EXPIRED' && (
         <div role="status" className="bg-amber-50 border-l-4 border-amber-500 p-4 mb-6 text-sm text-amber-800 rounded-r shadow-sm">
           <p className="font-bold">Informasi Legalitas Kendaraan</p>
-          <p>Status pajak/legalitas kendaraan ini tercatat <strong>EXPIRED</strong>. Pembuatan SPK perbaikan tetap diizinkan — silakan lanjutkan pengajuan SPK dan selesaikan administrasi pajak pada Menu Legalitas bila diperlukan.</p>
+          <p>
+            Status pajak/legalitas kendaraan ini tercatat <strong>EXPIRED</strong>. Pembuatan SPK perbaikan tetap diizinkan —{' '}
+            {isAdmin
+              ? 'silakan lanjutkan pengajuan SPK dan selesaikan administrasi pajak pada Menu Legalitas bila diperlukan.'
+              : 'silakan lanjutkan pengajuan SPK dan informasikan ke Admin Rektorat terkait perpanjangan pajak/STNK kendaraan.'}
+          </p>
         </div>
       )}
 
@@ -511,21 +563,43 @@ const CreateSPK = () => {
               <label htmlFor="create-spk-vehicle" className={labelClass}>
                 Nomor Polisi <span className="text-red-500">*</span>
               </label>
-              <Select
-                inputId="create-spk-vehicle"
-                options={vehicleOptions}
-                value={vehicleOptions.find(opt => opt.value === String(formData.kendaraanId)) || null}
-                onChange={selected => setFormData(prev => ({ ...prev, kendaraanId: selected ? selected.value : '' }))}
-                placeholder={loadingVehicles ? 'Memuat daftar kendaraan...' : '-- Cari No. Polisi, Merek, atau Sopir --'}
-                isClearable={!isLockedClientVehicle}
-                isDisabled={isLockedClientVehicle || loadingVehicles}
-                isLoading={loadingVehicles}
-                styles={{
-                  control: (base) => ({ ...base, minHeight: '42px', borderRadius: '0.5rem', borderColor: '#d1d5db' })
-                }}
-              />
-              {isLockedClientVehicle && (
-                <p className="text-xs text-blue-700 mt-1">Kendaraan dinas terikat otomatis pada akun Anda.</p>
+              {isLockedClientVehicle ? (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2 w-full p-2.5 bg-blue-50/70 border border-blue-200 rounded-lg text-sm">
+                    <span id="create-spk-vehicle" className="font-bold text-blue-950 uppercase tracking-wide">
+                      {loadingVehicles
+                        ? 'Memuat data kendaraan...'
+                        : (selectedKendaraan?.nomor_polisi || user?.kendaraan?.nomor_polisi || '—')}
+                    </span>
+                    <span className="text-[11px] font-semibold bg-white text-blue-700 border border-blue-200 px-2 py-0.5 rounded-full shrink-0">
+                      Terikat Akun
+                    </span>
+                  </div>
+                  <p id="create-spk-vehicle-hint" className="text-xs text-blue-700">
+                    Kendaraan dinas terikat otomatis pada akun Anda dan tidak dapat diganti.
+                  </p>
+                </div>
+              ) : (
+                <Select
+                  inputId="create-spk-vehicle"
+                  name="vehicleId"
+                  options={vehicleOptions}
+                  value={vehicleOptions.find(opt => opt.value === String(formData.kendaraanId)) || null}
+                  onChange={selected => setFormData(prev => ({ ...prev, kendaraanId: selected ? selected.value : '' }))}
+                  placeholder={
+                    loadingVehicles
+                      ? 'Memuat daftar kendaraan...'
+                      : isClientUnlinked
+                      ? 'Belum ada kendaraan terikat pada akun Anda'
+                      : '-- Cari No. Polisi, Merek, atau Sopir --'
+                  }
+                  isClearable={!isLockedClientVehicle}
+                  isDisabled={isClientUnlinked || loadingVehicles}
+                  isLoading={loadingVehicles}
+                  styles={{
+                    control: (base) => ({ ...base, minHeight: '42px', borderRadius: '0.5rem', borderColor: '#d1d5db' })
+                  }}
+                />
               )}
             </div>
             <div>
@@ -534,6 +608,7 @@ const CreateSPK = () => {
               </label>
               <input
                 id="create-spk-tanggal"
+                name="tanggalLaporan"
                 type="date"
                 className={inputClass}
                 value={formData.tanggalLaporan}
@@ -545,7 +620,7 @@ const CreateSPK = () => {
               <label htmlFor="create-spk-merek" className={labelClass}>
                 Merek / Type <span className="text-xs font-normal text-blue-500">(Otomatis dari Master)</span>
               </label>
-              <input id="create-spk-merek" type="text" readOnly className={readonlyClass} value={selectedKendaraan?.merek_type || '—'} />
+              <input id="create-spk-merek" type="text" readOnly className={readonlyClass} value={selectedKendaraan?.merek_type || user?.kendaraan?.merek_type || '—'} />
             </div>
             <div>
               <label htmlFor="create-spk-jenis" className={labelClass}>
@@ -566,12 +641,17 @@ const CreateSPK = () => {
               </label>
               <select
                 id="create-spk-pelapor-type"
+                name="pelaporType"
                 className={inputClass}
                 value={formData.pelaporType}
                 onChange={e => setFormData(prev => ({ ...prev, pelaporType: e.target.value }))}
               >
-                <option value="Otomatis">Otomatis (Tercetak Nama Sopir)</option>
-                <option value="Manual">Manual (.........................................)</option>
+                <option value="Otomatis">
+                  {selectedKendaraan?.nama_sopir
+                    ? `Otomatis (Tercetak: ${selectedKendaraan.nama_sopir})`
+                    : 'Otomatis (Tercetak Nama Sopir dari Master)'}
+                </option>
+                <option value="Manual">Manual (Dikosongkan untuk tulis tangan)</option>
               </select>
             </div>
           </div>
@@ -582,7 +662,9 @@ const CreateSPK = () => {
           <div className="flex items-center gap-2 mb-5 flex-wrap">
             <span className="bg-blue-600 text-white text-xs font-bold rounded-full w-6 h-6 flex items-center justify-center shrink-0">2</span>
             <h2 className="text-base sm:text-lg font-bold text-gray-800">Daftar Dugaan Kerusakan &amp; Foto Awal</h2>
-            <span className="ml-auto text-xs text-gray-500 font-medium">Lembar 1 &amp; 4</span>
+            <span className="ml-auto text-xs text-gray-500 font-medium">
+              {formData.daftarKerusakan.length} / 17 item • Lembar 1, 3, 4 &amp; 5
+            </span>
           </div>
           <div className="space-y-2">
             {formData.daftarKerusakan.map((kerusakan, i) => (
@@ -590,9 +672,11 @@ const CreateSPK = () => {
                 <span className="text-sm font-bold text-gray-500 w-6 text-right shrink-0">{i + 1}.</span>
                 <input
                   type="text"
+                  name={`daftarKerusakan_${i + 1}`}
+                  maxLength={250}
                   aria-label={`Deskripsi kerusakan ke-${i + 1}`}
                   className="flex-1 p-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                  placeholder="Deskripsi kerusakan..."
+                  placeholder="Contoh: Kanvas rem depan berbunyi saat direm..."
                   value={kerusakan}
                   onChange={e => handleKerusakanChange(i, e.target.value)}
                   required
@@ -610,15 +694,21 @@ const CreateSPK = () => {
               </div>
             ))}
           </div>
-          {formData.daftarKerusakan.length < 17 && (
-            <button
-              type="button"
-              onClick={addKerusakan}
-              className="cursor-pointer mt-3 text-sm text-blue-600 hover:text-blue-800 font-semibold hover:underline"
-            >
-              + Tambah Kerusakan
-            </button>
-          )}
+          <div className="mt-3 flex items-center justify-between gap-2 flex-wrap">
+            {formData.daftarKerusakan.length < 17 ? (
+              <button
+                type="button"
+                onClick={addKerusakan}
+                className="cursor-pointer text-sm text-blue-600 hover:text-blue-800 font-semibold hover:underline"
+              >
+                + Tambah Kerusakan
+              </button>
+            ) : (
+              <span className="text-xs text-amber-700 font-medium">
+                Batas maksimal 17 item kerusakan per pengajuan telah tercapai.
+              </span>
+            )}
+          </div>
 
           <div className="mt-6 pt-5 border-t border-gray-200">
             <label htmlFor="create-spk-photo" className={labelClass}>
@@ -651,7 +741,10 @@ const CreateSPK = () => {
                 <button
                   type="button"
                   disabled={uploadingPhoto || submitting}
-                  onClick={() => setFormData(prev => ({ ...prev, foto_kondisi_awal: '' }))}
+                  onClick={() => {
+                    setFormData(prev => ({ ...prev, foto_kondisi_awal: '' }));
+                    setPhotoUploadedNotice(false);
+                  }}
                   className="cursor-pointer px-3 py-2 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-semibold"
                 >
                   Hapus Foto
@@ -659,20 +752,39 @@ const CreateSPK = () => {
               )}
             </div>
             {formData.foto_kondisi_awal && (
-              <div className="mt-3 flex items-start gap-3">
-                <img src={formData.foto_kondisi_awal} alt="Pratinjau foto kondisi awal kendaraan" className="h-32 w-auto rounded-lg border border-gray-300 object-cover shadow-2xs" />
-                <a
-                  href={formData.foto_kondisi_awal}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-xs font-semibold text-blue-600 hover:text-blue-800 underline"
-                >
-                  Buka gambar ukuran penuh &rarr;
-                </a>
+              <div className="mt-3 flex flex-col sm:flex-row sm:items-start gap-3">
+                <img src={formData.foto_kondisi_awal} alt="Pratinjau foto kondisi awal kendaraan" className="h-32 w-auto rounded-lg border border-gray-300 object-cover shadow-2xs self-start" />
+                <div className="space-y-1.5">
+                  {photoUploadedNotice && (
+                    <p role="status" className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full">
+                      <span>✓</span> Foto tersimpan di cloud — siap dilampirkan ke SPK
+                    </p>
+                  )}
+                  <div>
+                    <a
+                      href={formData.foto_kondisi_awal}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-xs font-semibold text-blue-600 hover:text-blue-800 underline"
+                    >
+                      Buka gambar ukuran penuh &rarr;
+                    </a>
+                  </div>
+                </div>
               </div>
             )}
           </div>
         </div>
+
+        {/* Info Alur untuk Pengemudi (CLIENT) */}
+        {isClient && (
+          <div className="bg-blue-50 border border-blue-200 rounded-xl p-5 text-sm text-blue-900">
+            <p className="font-bold mb-1">Alur Setelah Pengajuan Dikirim</p>
+            <p className="text-blue-800 leading-relaxed text-xs sm:text-sm">
+              Pengajuan Anda akan masuk ke daftar Riwayat SPK dengan status <strong>Pengajuan</strong> (masih dapat diedit atau dibatalkan sebelum disetujui). Selanjutnya Administrator Rektorat akan memverifikasi keluhan, menunjuk bengkel rekanan, dan menerbitkan Nomor SPK resmi secara real-time.
+            </p>
+          </div>
+        )}
 
         {/* SECTION 3 & 4 khusus ADMIN (opsional saat pengajuan awal) */}
         {isAdmin && (
@@ -842,7 +954,7 @@ const CreateSPK = () => {
           </button>
           <button
             type="submit"
-            disabled={submitting || uploadingPhoto}
+            disabled={submitting || uploadingPhoto || isClientUnlinked}
             className="cursor-pointer inline-flex items-center justify-center gap-2 bg-blue-600 text-white px-8 py-3 rounded-xl font-bold text-sm sm:text-base hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed transition-all shadow-lg hover:shadow-xl"
           >
             <IconSend />

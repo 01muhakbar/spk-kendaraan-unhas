@@ -225,6 +225,7 @@ test('GET /spk/events rejects unauthenticated client and isolates real-time upda
 test('POST /spk/bulk-transition broadcasts RBAC-scoped BULK_TRANSITIONED and SCOPE_REVOKED via SSE', async () => {
   const vehBId = randomUUID();
   vehicles.set(vehBId, { id: vehBId, nomor_polisi: 'DD 9999 BB', merek_type: 'Suzuki Ertiga' });
+  clientB.kendaraan_id = vehBId;
 
   const cA1 = await (await fetch(`${base}/spk`, {
     method: 'POST',

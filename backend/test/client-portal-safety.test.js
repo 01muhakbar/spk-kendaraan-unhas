@@ -17,7 +17,9 @@ const app = require('../index');
 let server;
 let base;
 let clientCookie;
+let unlinkedClientCookie;
 let storedSpk;
+let createdSpks;
 
 before(async () => {
   server = app.listen(0, '127.0.0.1');
@@ -33,6 +35,7 @@ after(async () => {
 
 beforeEach(() => {
   mock.restoreAll();
+  createdSpks = [];
 
   const clientUser = {
     id: 'client-portal-1',
@@ -42,7 +45,16 @@ beforeEach(() => {
     status_akun: 'ACTIVE',
     kendaraan_id: 'veh-hakim-1'
   };
+  const unlinkedClientUser = {
+    id: 'client-unlinked-1',
+    nama_lengkap: 'Sopir Belum Terikat',
+    email: 'unlinked@unhas.ac.id',
+    role: 'CLIENT',
+    status_akun: 'ACTIVE',
+    kendaraan_id: null
+  };
   clientCookie = `access_token=${signAccessToken(clientUser)}`;
+  unlinkedClientCookie = `access_token=${signAccessToken(unlinkedClientUser)}`;
 
   storedSpk = {
     id: 'spk-client-pengajuan-1',
@@ -79,7 +91,25 @@ beforeEach(() => {
     if (typeof callback === 'function') return callback(tx);
     return tx;
   });
-  mock.method(models.User, 'findByPk', async (id) => (id === clientUser.id ? clientUser : null));
+  mock.method(models.User, 'findByPk', async (id) => {
+    if (id === clientUser.id) return clientUser;
+    if (id === unlinkedClientUser.id) return unlinkedClientUser;
+    return null;
+  });
+  mock.method(models.Vehicle, 'findAll', async () => [
+    { id: 'veh-hakim-1', nomor_polisi: 'DD 1890 MM', merek_type: 'TOYOTA/ KIJANG' },
+    { id: 'veh-rektor-1', nomor_polisi: 'DD 1 UH', merek_type: 'TOYOTA ALPHARD' }
+  ]);
+  mock.method(models.Vehicle, 'findByPk', async (id) => (
+    id === 'veh-hakim-1'
+      ? { id: 'veh-hakim-1', nomor_polisi: 'DD 1890 MM', merek_type: 'TOYOTA/ KIJANG', nama_sopir: 'Hakim / Rumah Tangga' }
+      : null
+  ));
+  mock.method(models.SPK, 'create', async (payload) => {
+    const row = { id: 'spk-created-client-1', ...payload };
+    createdSpks.push(row);
+    return row;
+  });
   mock.method(models.SPK, 'findByPk', async (id) => (id === storedSpk.id ? storedSpk : null));
   mock.method(models.AuditLog, 'create', async (entry) => entry);
 });
@@ -146,4 +176,48 @@ test('PUT /spk/:id blocks CLIENT vehicleId switch, strips vendor-only fields, an
   assert.equal(storedSpk.foto_hasil_perbaikan, null);
   assert.equal(storedSpk.nota_url, null);
   assert.equal(storedSpk.rincian_biaya, null);
+});
+
+test('Unlinked CLIENT cannot list vehicles or create SPK, while linked CLIENT auto-populates Lembar 3 & 5', async () => {
+  // 1. Unlinked CLIENT gets empty vehicle list (never leaks other vehicles)
+  const vehRes = await fetch(`${base}/vehicles`, {
+    headers: { Cookie: unlinkedClientCookie }
+  });
+  assert.equal(vehRes.status, 200);
+  const vehList = await vehRes.json();
+  assert.deepEqual(vehList, []);
+
+  // 2. Unlinked CLIENT cannot submit SPK even if passing another vehicleId
+  const blockedPost = await fetch(`${base}/spk`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: unlinkedClientCookie },
+    body: JSON.stringify({
+      vehicleId: 'veh-hakim-1',
+      tanggalLaporan: '2026-12-30',
+      daftarKerusakan: ['Ganti oli mesin']
+    })
+  });
+  assert.equal(blockedPost.status, 403);
+
+  // 3. Linked CLIENT submitting only daftarKerusakan auto-populates tabelPengecekan & tabelPekerjaan
+  const okPost = await fetch(`${base}/spk`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: clientCookie },
+    body: JSON.stringify({
+      vehicleId: 'veh-hakim-1',
+      tanggalLaporan: '2026-12-30',
+      daftarKerusakan: ['  Kanvas rem bunyi ', 'AC kurang dingin']
+    })
+  });
+  assert.equal(okPost.status, 201);
+  const created = createdSpks.at(-1);
+  assert.deepEqual(created.daftarKerusakan, ['Kanvas rem bunyi', 'AC kurang dingin']);
+  assert.deepEqual(created.tabelPengecekan, [
+    { komponenRusak: 'Kanvas rem bunyi', rekomendasi: '', keterangan: '' },
+    { komponenRusak: 'AC kurang dingin', rekomendasi: '', keterangan: '' }
+  ]);
+  assert.deepEqual(created.tabelPekerjaan, [
+    { jenisPekerjaan: 'Kanvas rem bunyi', satuan: '', kuantitas: '' },
+    { jenisPekerjaan: 'AC kurang dingin', satuan: '', kuantitas: '' }
+  ]);
 });

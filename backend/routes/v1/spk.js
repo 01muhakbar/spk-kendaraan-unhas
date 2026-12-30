@@ -850,6 +850,14 @@ router.post('/', authorizeRoles('ADMIN', 'CLIENT'), async (req, res) => {
       foto_kondisi_awal
     } = req.body;
 
+    if (req.user.role === 'CLIENT' && !req.user.kendaraan_id) {
+      await t.rollback();
+      return res.status(403).json({
+        message: 'Akun Anda belum terhubung dengan kendaraan dinas. Silakan hubungi Admin Rektorat terlebih dahulu.',
+        error: 'Akun Anda belum terhubung dengan kendaraan dinas. Silakan hubungi Admin Rektorat terlebih dahulu.'
+      });
+    }
+
     const vehicleId = (req.user.role === 'CLIENT' && req.user.kendaraan_id)
       ? req.user.kendaraan_id
       : requestedVehicleId;
@@ -945,7 +953,9 @@ router.post('/', authorizeRoles('ADMIN', 'CLIENT'), async (req, res) => {
             keterangan: typeof row.keterangan === 'string' ? row.keterangan.trim() : ''
           }))
           .filter((row) => row.komponenRusak || row.rekomendasi || row.keterangan)
-      : [];
+      : (tabelPengecekan === undefined
+          ? cleanedKerusakan.map((item) => ({ komponenRusak: item, rekomendasi: '', keterangan: '' }))
+          : []);
 
     const cleanedPekerjaan = Array.isArray(tabelPekerjaan)
       ? tabelPekerjaan
@@ -956,7 +966,9 @@ router.post('/', authorizeRoles('ADMIN', 'CLIENT'), async (req, res) => {
             kuantitas: row.kuantitas !== undefined && row.kuantitas !== null ? String(row.kuantitas).trim() : ''
           }))
           .filter((row) => row.jenisPekerjaan || row.satuan || row.kuantitas)
-      : [];
+      : (tabelPekerjaan === undefined && safeTabelPekerjaanType === 'Otomatis'
+          ? cleanedKerusakan.map((item) => ({ jenisPekerjaan: item, satuan: '', kuantitas: '' }))
+          : []);
 
     const parsedYear = parseInt(resolvedTanggalLaporan.slice(0, 4), 10);
     const resolvedTahun = Number.isInteger(parsedYear) ? parsedYear : new Date().getFullYear();
