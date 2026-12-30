@@ -120,8 +120,12 @@ const MasterDashboard = ({ onSettingsSaved }) => {
   
   const [searchKeyword, setSearchKeyword] = useState('');
   const [vehicleSearchQuery, setVehicleSearchQuery] = useState('');
+  const [vehicleStatusFilter, setVehicleStatusFilter] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
   const [spkSortMode, setSpkSortMode] = useState('nomor_desc');
+  const [vehicleLiveConnected, setVehicleLiveConnected] = useState(false);
+  const [savingVehicle, setSavingVehicle] = useState(false);
+  const vehicleSaveLock = useRef(false);
   
   // Pagination State
   const [spkPage, setSpkPage] = useState(1);
@@ -183,6 +187,11 @@ const MasterDashboard = ({ onSettingsSaved }) => {
   // Side Drawer Detail Kendaraan & STNK
   const [selectedVehicleDetail, setSelectedVehicleDetail] = useState(null);
   const [showDetailDrawer, setShowDetailDrawer] = useState(false);
+  const [drawerNotice, setDrawerNotice] = useState('');
+  const [vehicleToDelete, setVehicleToDelete] = useState(null);
+  const [vehicleDeleteConfirmText, setVehicleDeleteConfirmText] = useState('');
+  const [deletingVehicle, setDeletingVehicle] = useState(false);
+  const [vehicleDeleteError, setVehicleDeleteError] = useState('');
   
   // Cetak Surat Rekomendasi & Kuasa SAMSAT
   const [showCetakSuratModal, setShowCetakSuratModal] = useState(false);
@@ -251,6 +260,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
 
     if (typeof EventSource === 'undefined') return undefined;
     let userEs = null;
+    let vehicleEs = null;
     try {
       userEs = new EventSource(`${API}/admin/users/events`, { withCredentials: true });
       userEs.addEventListener('user_update', () => {
@@ -259,8 +269,48 @@ const MasterDashboard = ({ onSettingsSaved }) => {
     } catch {
       // fallback ignore
     }
+
+    const silentRefreshVehicles = async () => {
+      try {
+        const res = await axios.get(`${API}/vehicles`);
+        const list = Array.isArray(res.data) ? res.data : [];
+        setVehicles(list);
+        setSelectedVehicleDetail((prev) => (prev ? (list.find((v) => v.id === prev.id) || prev) : null));
+      } catch {
+        // silent ignore
+      }
+    };
+
+    try {
+      vehicleEs = new EventSource(`${API}/vehicles/events`, { withCredentials: true });
+      vehicleEs.addEventListener('connected', () => setVehicleLiveConnected(true));
+      vehicleEs.addEventListener('vehicle_update', (event) => {
+        try {
+          const payload = JSON.parse(event.data);
+          if (payload?.type === 'VEHICLE_DELETED' && payload?.vehicleId) {
+            setVehicles((prev) => prev.filter((v) => v.id !== payload.vehicleId));
+            setSelectedVehicleDetail((prev) => (prev?.id === payload.vehicleId ? null : prev));
+            return;
+          }
+          if (payload?.type === 'VEHICLE_UPDATED' && payload?.vehicle) {
+            setVehicles((prev) => prev.map((v) => (v.id === payload.vehicle.id ? payload.vehicle : v)));
+            setSelectedVehicleDetail((prev) => (prev?.id === payload.vehicle.id ? payload.vehicle : prev));
+            return;
+          }
+        } catch {
+          // fallback refresh
+        }
+        silentRefreshVehicles();
+      });
+      vehicleEs.onerror = () => setVehicleLiveConnected(false);
+    } catch {
+      // fallback ignore
+    }
+
     return () => {
       if (userEs) userEs.close();
+      if (vehicleEs) vehicleEs.close();
+      setVehicleLiveConnected(false);
     };
   }, [isAdmin, loadPendingUsersCount, loadTrashedSpks]);
 
@@ -506,47 +556,83 @@ const MasterDashboard = ({ onSettingsSaved }) => {
   // Vehicle
   const handleSaveVehicle = async (e) => {
     e.preventDefault();
+    if (vehicleSaveLock.current) return;
+    vehicleSaveLock.current = true;
+    setSavingVehicle(true);
     setErrorMsg('');
     try {
+      const normalizedPlate = (vehicleForm.nomor_polisi || '').trim().replace(/\s+/g, ' ').toUpperCase();
+      const rawCc = vehicleForm.isi_silinder !== undefined && vehicleForm.isi_silinder !== null
+        ? String(vehicleForm.isi_silinder).trim()
+        : '';
       const payload = {
         ...vehicleForm,
-        nomor_polisi: (vehicleForm.nomor_polisi || '').trim().toUpperCase(),
+        nomor_polisi: normalizedPlate,
         merek_type: (vehicleForm.merek_type || '').trim(),
         jenis_kendaraan: (vehicleForm.jenis_kendaraan || '').trim(),
         nama_sopir: vehicleForm.nama_sopir?.trim() || null,
         model: vehicleForm.model?.trim() || null,
         warna: vehicleForm.warna?.trim() || null,
-        isi_silinder: vehicleForm.isi_silinder !== '' && vehicleForm.isi_silinder !== null ? parseInt(vehicleForm.isi_silinder, 10) : null,
+        isi_silinder: rawCc !== '' ? parseInt(rawCc, 10) : null,
         jumlah_roda: vehicleForm.jumlah_roda ? parseInt(vehicleForm.jumlah_roda, 10) : 4,
         no_rangka: vehicleForm.no_rangka?.trim() ? vehicleForm.no_rangka.trim().toUpperCase() : null,
         no_mesin: vehicleForm.no_mesin?.trim() ? vehicleForm.no_mesin.trim().toUpperCase() : null
       };
 
-      if (editData) {
-        await axios.put(`${API}/vehicles/${editData.id}`, payload);
-      } else {
-        await axios.post(`${API}/vehicles`, payload);
-      }
+      const response = editData
+        ? await axios.put(`${API}/vehicles/${editData.id}`, payload)
+        : await axios.post(`${API}/vehicles`, payload);
+      const savedVehicle = response?.data || payload;
+
       setShowVehicleModal(false);
+      setDrawerNotice('');
+      setSuccessMsg(
+        editData
+          ? `Data kendaraan ${savedVehicle.nomor_polisi || normalizedPlate} berhasil diperbarui.`
+          : `Kendaraan baru ${savedVehicle.nomor_polisi || normalizedPlate} berhasil ditambahkan.`
+      );
+      setTimeout(() => setSuccessMsg(''), 5000);
       fetchData('vehicles');
       if (selectedVehicleDetail && editData && selectedVehicleDetail.id === editData.id) {
-        setSelectedVehicleDetail(prev => ({ ...prev, ...payload }));
+        setSelectedVehicleDetail(savedVehicle);
       }
-    } catch (err) { 
+    } catch (err) {
       const errMsg = getErrorMessage(err);
-      if (err.response?.status === 409 || errMsg.includes('Nomor Rangka/Mesin sudah terdaftar')) {
-        setErrorMsg('Gagal menyimpan: Nomor Rangka/Mesin sudah terdaftar pada kendaraan lain.');
-      } else if (errMsg.includes('Validation error')) {
-        setErrorMsg('Nomor Polisi tersebut sudah terdaftar di sistem.');
-      } else {
-        setErrorMsg(`Gagal menyimpan data kendaraan: ${errMsg}`);
-      }
+      setErrorMsg(errMsg.startsWith('Gagal') || errMsg.startsWith('Nomor') ? errMsg : `Gagal menyimpan data kendaraan: ${errMsg}`);
+    } finally {
+      vehicleSaveLock.current = false;
+      setSavingVehicle(false);
     }
   };
-  const handleDeleteVehicle = async (id) => {
-    if (window.confirm('Yakin hapus kendaraan ini?')) {
-      await axios.delete(`${API}/vehicles/${id}`);
-      fetchData('vehicles');
+
+  const openDeleteVehicleModal = (vehicle) => {
+    setVehicleToDelete(vehicle);
+    setVehicleDeleteConfirmText('');
+    setVehicleDeleteError('');
+  };
+
+  const handleConfirmDeleteVehicle = async () => {
+    if (!vehicleToDelete || deletingVehicle) return;
+    const expectedPlate = (vehicleToDelete.nomor_polisi || '').trim().toUpperCase();
+    if (vehicleDeleteConfirmText.trim().toUpperCase() !== expectedPlate) return;
+
+    setDeletingVehicle(true);
+    setVehicleDeleteError('');
+    try {
+      await axios.delete(`${API}/vehicles/${vehicleToDelete.id}`);
+      setVehicles((prev) => prev.filter((v) => v.id !== vehicleToDelete.id));
+      if (selectedVehicleDetail?.id === vehicleToDelete.id) {
+        setSelectedVehicleDetail(null);
+        setShowDetailDrawer(false);
+      }
+      setSuccessMsg(`Kendaraan ${vehicleToDelete.nomor_polisi} berhasil dihapus dari Master Kendaraan.`);
+      setVehicleToDelete(null);
+      setVehicleDeleteConfirmText('');
+      setTimeout(() => setSuccessMsg(''), 5000);
+    } catch (err) {
+      setVehicleDeleteError(getErrorMessage(err));
+    } finally {
+      setDeletingVehicle(false);
     }
   };
 
@@ -790,15 +876,16 @@ const MasterDashboard = ({ onSettingsSaved }) => {
     }
   };
 
-  const handleExportVehicleCSV = () => {
-    const exportData = vehicles.map(v => ({
+  const handleExportVehicleCSV = (sourceList = vehicles) => {
+    const rowsToExport = Array.isArray(sourceList) ? sourceList : vehicles;
+    const exportData = rowsToExport.map(v => ({
       Nomor_Polisi: v.nomor_polisi || '',
       Merek_Type: v.merek_type || '',
       Jenis_Kendaraan: v.jenis_kendaraan || '',
       Pengguna_Sopir: v.nama_sopir || '',
       Model: v.model || '',
       Warna: v.warna || '',
-      Isi_Silinder: v.isi_silinder != null ? `${v.isi_silinder} cc` : '',
+      Isi_Silinder: v.isi_silinder != null ? v.isi_silinder : '',
       Jumlah_Roda: v.jumlah_roda || 4,
       No_Rangka: v.no_rangka || '',
       No_Mesin: v.no_mesin || '',
@@ -811,31 +898,38 @@ const MasterDashboard = ({ onSettingsSaved }) => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `Master_Kendaraan_${new Date().toISOString().slice(0, 10)}.csv`;
+    const suffix = vehicleStatusFilter ? `_${vehicleStatusFilter.toLowerCase()}` : '';
+    link.download = `Master_Kendaraan${suffix}_${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
     link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
   };
 
   const handleImportVehicleFile = (e) => {
     const file = e.target.files[0];
     if (!file) return;
+    setErrorMsg('');
+    setSuccessMsg('');
     
     Papa.parse(file, {
       header: true,
       skipEmptyLines: true,
       complete: async (results) => {
+        if (!Array.isArray(results.data) || results.data.length === 0) {
+          setErrorMsg('File CSV kosong atau tidak memiliki baris data yang valid.');
+          if (vehicleFileInputRef.current) vehicleFileInputRef.current.value = '';
+          return;
+        }
         try {
           setLoading(true);
-          await axios.post(`${API}/vehicles/bulk`, results.data);
-          setSuccessMsg('Data Kendaraan berhasil diimpor!');
+          const res = await axios.post(`${API}/vehicles/bulk`, results.data);
+          setSuccessMsg(res.data?.message || 'Data Kendaraan berhasil diimpor!');
           fetchData('vehicles');
-          setTimeout(() => setSuccessMsg(''), 5000);
+          setTimeout(() => setSuccessMsg(''), 8000);
         } catch (err) {
           const errMsg = getErrorMessage(err);
-          if (err.response?.status === 409 || errMsg.includes('Nomor Rangka/Mesin sudah terdaftar')) {
-            setErrorMsg('Gagal mengimpor data kendaraan: Nomor Rangka/Mesin sudah terdaftar pada kendaraan lain.');
-          } else {
-            setErrorMsg(`Gagal mengimpor data kendaraan: ${errMsg}`);
-          }
+          setErrorMsg(errMsg.startsWith('Gagal') || errMsg.startsWith('Validasi') ? errMsg : `Gagal mengimpor data kendaraan: ${errMsg}`);
         } finally {
           setLoading(false);
           if (vehicleFileInputRef.current) vehicleFileInputRef.current.value = '';
@@ -867,7 +961,10 @@ const MasterDashboard = ({ onSettingsSaved }) => {
     const link = document.createElement("a");
     link.href = url;
     link.download = "Template_Master_Kendaraan.csv";
+    document.body.appendChild(link);
     link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
   };
 
   // Signatory
@@ -1789,8 +1886,25 @@ const MasterDashboard = ({ onSettingsSaved }) => {
 
             {/* TAB: VEHICLES */}
             {activeTab === 'vehicles' && (() => {
+              const isStnkIncomplete = (v) => !v.no_rangka || !v.no_mesin || !v.warna || v.isi_silinder == null;
+              const vehicleStats = vehicles.reduce(
+                (acc, v) => {
+                  const st = v.status_legalitas || 'AKTIF';
+                  if (st === 'AKTIF') acc.AKTIF += 1;
+                  else if (st === 'WARNING') acc.WARNING += 1;
+                  else if (st === 'EXPIRED') acc.EXPIRED += 1;
+                  if (isStnkIncomplete(v)) acc.INCOMPLETE_STNK += 1;
+                  return acc;
+                },
+                { AKTIF: 0, WARNING: 0, EXPIRED: 0, INCOMPLETE_STNK: 0 }
+              );
+
               const query = (vehicleSearchQuery || '').trim().toLowerCase();
               const filteredVehicles = vehicles.filter(v => {
+                if (vehicleStatusFilter === 'INCOMPLETE_STNK' && !isStnkIncomplete(v)) return false;
+                if (['AKTIF', 'WARNING', 'EXPIRED'].includes(vehicleStatusFilter) && (v.status_legalitas || 'AKTIF') !== vehicleStatusFilter) {
+                  return false;
+                }
                 if (!query) return true;
                 return (
                   (v.nomor_polisi || '').toLowerCase().includes(query) ||
@@ -1805,70 +1919,155 @@ const MasterDashboard = ({ onSettingsSaved }) => {
               });
 
               const { items: currentVehicles, currentPage: safeVehiclePage } = paginateItems(filteredVehicles, vehiclePage, ROWS_PER_PAGE);
+              const hasVehicleFilter = Boolean(vehicleSearchQuery || vehicleStatusFilter);
+
               return (
               <div>
+                <SuccessAlert message={successMsg} onClose={() => setSuccessMsg('')} />
                 <div className="flex flex-col gap-3 mb-4">
-                  <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3">
-                    <h2 className="text-lg sm:text-xl font-bold text-gray-800">Data Kendaraan Dinas</h2>
-                    <div className="relative w-full sm:w-80">
-                      <input
-                        type="text"
-                        placeholder="Cari Nopol, Merek, Sopir, Rangka, Mesin..."
-                        className="border border-gray-300 rounded-lg pl-9 pr-8 py-2 text-sm w-full focus:outline-none focus:ring-2 focus:ring-blue-500"
-                        value={vehicleSearchQuery}
-                        onChange={(e) => {
-                          setVehicleSearchQuery(e.target.value);
-                          setVehiclePage(1);
-                        }}
-                      />
-                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm pointer-events-none">
-                        🔍
+                  {/* Baris 1: Judul + Live Sync + Tombol Aksi Data */}
+                  <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                      <h2 className="text-lg sm:text-xl font-bold text-gray-800">Data Kendaraan Dinas</h2>
+                      <span
+                        className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full border whitespace-nowrap shrink-0 ${
+                          vehicleLiveConnected
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-gray-100 text-gray-500 border-gray-200'
+                        }`}
+                        title={vehicleLiveConnected ? 'Terhubung ke sinkronisasi real-time Master Kendaraan (SSE)' : 'Menyambungkan pembaruan otomatis...'}
+                      >
+                        <span className={`w-2 h-2 rounded-full shrink-0 ${vehicleLiveConnected ? 'bg-emerald-500 animate-pulse' : 'bg-gray-400'}`}></span>
+                        {vehicleLiveConnected ? 'Live Sync' : 'Connecting...'}
                       </span>
-                      {vehicleSearchQuery && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setVehicleSearchQuery('');
-                            setVehiclePage(1);
-                          }}
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-0.5 rounded-full hover:bg-gray-100 transition-colors"
-                          title="Hapus pencarian"
-                        >
-                          ✕
-                        </button>
-                      )}
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 items-center">
+                      <button
+                        type="button"
+                        onClick={downloadVehicleTemplate}
+                        className="cursor-pointer bg-white hover:bg-blue-50 text-blue-700 px-3 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm font-semibold border border-blue-200 flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                      >
+                        <span>📄</span> Template CSV
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleExportVehicleCSV(hasVehicleFilter ? filteredVehicles : vehicles)}
+                        className="cursor-pointer bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm font-medium border border-gray-300 flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap"
+                        title={hasVehicleFilter ? `Export ${filteredVehicles.length} kendaraan sesuai filter aktif` : `Export semua ${vehicles.length} kendaraan ke CSV`}
+                      >
+                        <span>📥</span> Export CSV
+                      </button>
+                      <button
+                        type="button"
+                        disabled={loading}
+                        onClick={() => vehicleFileInputRef.current?.click()}
+                        className="cursor-pointer disabled:cursor-not-allowed col-span-2 sm:col-span-1 bg-blue-50 hover:bg-blue-100 text-blue-700 px-3 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm font-semibold border border-blue-200 flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50 whitespace-nowrap"
+                        title="Impor kendaraan baru dari CSV (duplikat otomatis dilewati agar data lama tetap aman)"
+                      >
+                        <span>📤</span> Import CSV
+                      </button>
+                      <input type="file" accept=".csv" className="hidden" ref={vehicleFileInputRef} onChange={handleImportVehicleFile} disabled={loading} />
+                      <button
+                        type="button"
+                        onClick={() => openModal('vehicle')}
+                        className={`col-span-2 sm:col-span-1 ${btnClass} whitespace-nowrap flex items-center justify-center py-2 sm:py-1.5`}
+                      >
+                        + Tambah Kendaraan
+                      </button>
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 items-center justify-end">
+
+                  {/* Baris 2: Strip Ringkasan & Filter Cepat Status Legalitas */}
+                  <div className="flex flex-wrap gap-1.5">
                     <button
                       type="button"
-                      onClick={downloadVehicleTemplate}
-                      className="bg-white hover:bg-blue-50 text-blue-600 px-3 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm font-semibold border border-blue-200 flex items-center justify-center gap-1.5 transition-colors"
+                      onClick={() => { setVehicleStatusFilter(''); setVehiclePage(1); }}
+                      className={`cursor-pointer px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors ${
+                        !vehicleStatusFilter
+                          ? 'bg-blue-700 text-white border-blue-700 shadow-2xs'
+                          : 'bg-gray-50 hover:bg-gray-100 text-gray-700 border-gray-200'
+                      }`}
                     >
-                      <span>📄</span> Template CSV
+                      Semua ({vehicles.length})
                     </button>
                     <button
                       type="button"
-                      onClick={handleExportVehicleCSV}
-                      className="bg-gray-100 hover:bg-gray-200 text-gray-700 px-3 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm font-medium border border-gray-300 flex items-center justify-center gap-1.5 transition-colors"
+                      onClick={() => { setVehicleStatusFilter(vehicleStatusFilter === 'AKTIF' ? '' : 'AKTIF'); setVehiclePage(1); }}
+                      className={`cursor-pointer px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors ${
+                        vehicleStatusFilter === 'AKTIF'
+                          ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
+                          : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200'
+                      }`}
                     >
-                      <span>📥</span> Export CSV
+                      Aktif ({vehicleStats.AKTIF})
                     </button>
                     <button
                       type="button"
-                      onClick={() => vehicleFileInputRef.current?.click()}
-                      className="col-span-2 sm:col-span-1 bg-blue-50 hover:bg-blue-100 text-blue-700 px-3 py-2 sm:py-1.5 rounded-lg text-xs sm:text-sm font-semibold border border-blue-200 flex items-center justify-center gap-1.5 transition-colors"
+                      onClick={() => { setVehicleStatusFilter(vehicleStatusFilter === 'WARNING' ? '' : 'WARNING'); setVehiclePage(1); }}
+                      className={`cursor-pointer px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors ${
+                        vehicleStatusFilter === 'WARNING'
+                          ? 'bg-amber-600 text-white border-amber-600 shadow-2xs'
+                          : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-200'
+                      }`}
                     >
-                      <span>📤</span> Import CSV
+                      Pajak &lt; 30 Hari ({vehicleStats.WARNING})
                     </button>
-                    <input type="file" accept=".csv" className="hidden" ref={vehicleFileInputRef} onChange={handleImportVehicleFile} />
                     <button
                       type="button"
-                      onClick={() => openModal('vehicle')}
-                      className={`col-span-2 sm:col-span-1 ${btnClass} whitespace-nowrap flex items-center justify-center py-2.5 sm:py-2`}
+                      onClick={() => { setVehicleStatusFilter(vehicleStatusFilter === 'EXPIRED' ? '' : 'EXPIRED'); setVehiclePage(1); }}
+                      className={`cursor-pointer px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors ${
+                        vehicleStatusFilter === 'EXPIRED'
+                          ? 'bg-red-600 text-white border-red-600 shadow-2xs'
+                          : 'bg-red-50 hover:bg-red-100 text-red-700 border-red-200'
+                      }`}
                     >
-                      + Tambah Kendaraan
+                      Expired ({vehicleStats.EXPIRED})
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => { setVehicleStatusFilter(vehicleStatusFilter === 'INCOMPLETE_STNK' ? '' : 'INCOMPLETE_STNK'); setVehiclePage(1); }}
+                      className={`cursor-pointer px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors ${
+                        vehicleStatusFilter === 'INCOMPLETE_STNK'
+                          ? 'bg-slate-700 text-white border-slate-700 shadow-2xs'
+                          : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
+                      }`}
+                      title="Kendaraan yang Warna, Isi Silinder, No. Rangka, atau No. Mesin-nya belum lengkap"
+                    >
+                      STNK Belum Lengkap ({vehicleStats.INCOMPLETE_STNK})
+                    </button>
+                  </div>
+
+                  {/* Baris 3: Kolom Pencarian Lega (Tidak Terpotong) */}
+                  <div className="relative w-full sm:max-w-md">
+                    <input
+                      type="text"
+                      aria-label="Cari kendaraan dinas"
+                      placeholder="Cari No. Polisi, Merek, Sopir, Rangka/Mesin..."
+                      className="border border-gray-300 rounded-lg pl-9 pr-8 py-2 text-sm w-full focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+                      value={vehicleSearchQuery}
+                      onChange={(e) => {
+                        setVehicleSearchQuery(e.target.value);
+                        setVehiclePage(1);
+                      }}
+                    />
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm pointer-events-none">
+                      🔍
+                    </span>
+                    {vehicleSearchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setVehicleSearchQuery('');
+                          setVehiclePage(1);
+                        }}
+                        className="cursor-pointer absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-0.5 rounded-full hover:bg-gray-100 transition-colors"
+                        title="Hapus pencarian"
+                        aria-label="Hapus pencarian"
+                      >
+                        ✕
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -1876,24 +2075,22 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                 <div className="md:hidden space-y-3">
                   {currentVehicles.length === 0 ? (
                     <div className="p-6 text-center text-gray-500 bg-gray-50 rounded-xl border border-gray-200">
-                      {vehicleSearchQuery ? (
+                      {hasVehicleFilter ? (
                         <div className="flex flex-col items-center justify-center gap-2">
                           <span className="text-2xl">🔍</span>
                           <p className="font-medium text-sm text-gray-700">
-                            Tidak ada kendaraan yang cocok dengan &quot;{vehicleSearchQuery}&quot;
-                          </p>
-                          <p className="text-xs text-gray-400">
-                            Coba periksa kata kunci Nomor Polisi, Merek, Sopir, No. Rangka, atau No. Mesin.
+                            Tidak ada kendaraan yang sesuai dengan filter{vehicleSearchQuery ? ` "${vehicleSearchQuery}"` : ''}.
                           </p>
                           <button
                             type="button"
                             onClick={() => {
                               setVehicleSearchQuery('');
+                              setVehicleStatusFilter('');
                               setVehiclePage(1);
                             }}
-                            className="mt-2 text-xs font-semibold text-blue-600 hover:text-blue-800 underline"
+                            className="cursor-pointer mt-2 text-xs font-semibold text-blue-600 hover:text-blue-800 underline"
                           >
-                            Reset Pencarian
+                            Reset Filter &amp; Pencarian
                           </button>
                         </div>
                       ) : (
@@ -1906,7 +2103,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                         <div className="flex items-start justify-between gap-2 pb-2 border-b border-gray-100">
                           <div>
                             <div className="font-bold text-base text-gray-900 uppercase">{v.nomor_polisi}</div>
-                            <div className="text-xs text-gray-600 capitalize">{v.merek_type?.toLowerCase()}</div>
+                            <div className="text-xs text-gray-700">{v.merek_type || '-'}</div>
                           </div>
                           <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold whitespace-nowrap shrink-0 ${
                             v.status_legalitas === 'AKTIF' ? 'bg-green-100 text-green-700' :
@@ -1918,35 +2115,35 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                         </div>
                         <div className="grid grid-cols-2 gap-2 text-xs">
                           <div>
-                            <span className="text-gray-400 block text-[11px]">Jenis Kendaraan</span>
-                            <span className="font-medium text-gray-800 capitalize">{v.jenis_kendaraan?.toLowerCase() || '-'}</span>
+                            <span className="text-gray-500 block text-[11px]">Jenis Kendaraan</span>
+                            <span className="font-medium text-gray-800">{v.jenis_kendaraan || '-'}</span>
                           </div>
                           <div>
-                            <span className="text-gray-400 block text-[11px]">Pengguna / Sopir</span>
-                            <span className="font-medium text-gray-800 capitalize">{v.nama_sopir?.toLowerCase() || '-'}</span>
+                            <span className="text-gray-500 block text-[11px]">Pengguna / Sopir</span>
+                            <span className="font-medium text-gray-800">{v.nama_sopir || <span className="text-gray-400">-</span>}</span>
                           </div>
                         </div>
                         <div className="flex flex-wrap gap-1.5 pt-2 border-t border-gray-100">
                           <button
                             type="button"
-                            onClick={() => { setSelectedVehicleDetail(v); setShowDetailDrawer(true); }}
-                            className="flex-1 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1"
+                            onClick={() => { setDrawerNotice(''); setSelectedVehicleDetail(v); setShowDetailDrawer(true); }}
+                            className="cursor-pointer flex-1 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1"
                           >
-                            <span>👁️</span> Detail STNK
+                            <IconEye /> Detail STNK
                           </button>
                           <button
                             type="button"
                             onClick={() => openModal('vehicle', v)}
-                            className="bg-gray-100 hover:bg-green-50 text-gray-700 hover:text-green-700 border border-gray-200 px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1"
+                            className="cursor-pointer bg-gray-100 hover:bg-green-50 text-gray-700 hover:text-green-700 border border-gray-200 px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1"
                           >
-                            <span>✏️</span> Edit
+                            <IconEdit /> Edit
                           </button>
                           <button
                             type="button"
-                            onClick={() => handleDeleteVehicle(v.id)}
-                            className="bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1"
+                            onClick={() => openDeleteVehicleModal(v)}
+                            className="cursor-pointer bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1"
                           >
-                            <span>🗑️</span> Hapus
+                            <IconTrash /> Hapus
                           </button>
                         </div>
                       </div>
@@ -1957,7 +2154,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                 {/* Desktop Table (>= md) */}
                 <div className="hidden md:block overflow-x-auto">
                   <table className="w-full text-left text-sm text-gray-600">
-                    <thead className="bg-gray-50 border-b">
+                    <thead className="bg-gray-50 border-b text-gray-700">
                       <tr>
                         <th className="p-3 whitespace-nowrap">No. Polisi</th>
                         <th className="p-3 whitespace-nowrap">Merek / Type</th>
@@ -1971,11 +2168,11 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                       {currentVehicles.length === 0 ? (
                         <tr>
                           <td colSpan={6} className="p-8 text-center text-gray-500">
-                            {vehicleSearchQuery ? (
+                            {hasVehicleFilter ? (
                               <div className="flex flex-col items-center justify-center gap-2">
                                 <span className="text-2xl">🔍</span>
                                 <p className="font-medium text-gray-700">
-                                  Tidak ada kendaraan yang cocok dengan &quot;{vehicleSearchQuery}&quot;
+                                  Tidak ada kendaraan yang sesuai dengan filter{vehicleSearchQuery ? ` "${vehicleSearchQuery}"` : ''}.
                                 </p>
                                 <p className="text-xs text-gray-400">
                                   Coba periksa kata kunci Nomor Polisi, Merek, Sopir, No. Rangka, atau No. Mesin.
@@ -1984,11 +2181,12 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                                   type="button"
                                   onClick={() => {
                                     setVehicleSearchQuery('');
+                                    setVehicleStatusFilter('');
                                     setVehiclePage(1);
                                   }}
-                                  className="mt-2 text-xs font-semibold text-blue-600 hover:text-blue-800 underline"
+                                  className="cursor-pointer mt-2 text-xs font-semibold text-blue-600 hover:text-blue-800 underline"
                                 >
-                                  Reset Pencarian
+                                  Reset Filter &amp; Pencarian
                                 </button>
                               </div>
                             ) : (
@@ -1999,12 +2197,12 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                       ) : (
                         currentVehicles.map(v => (
                           <tr key={v.id} className="border-b hover:bg-gray-50">
-                            <td className="p-3 font-bold uppercase">{v.nomor_polisi}</td>
-                            <td className="p-3 capitalize">{v.merek_type?.toLowerCase()}</td>
-                            <td className="p-3 hidden md:table-cell capitalize">{v.jenis_kendaraan?.toLowerCase()}</td>
-                            <td className="p-3 capitalize">{v.nama_sopir?.toLowerCase()}</td>
+                            <td className="p-3 font-bold uppercase text-gray-900 whitespace-nowrap">{v.nomor_polisi}</td>
+                            <td className="p-3 text-gray-800">{v.merek_type || '-'}</td>
+                            <td className="p-3 hidden md:table-cell text-gray-700">{v.jenis_kendaraan || '-'}</td>
+                            <td className="p-3 text-gray-700">{v.nama_sopir || <span className="text-gray-400">-</span>}</td>
                             <td className="p-3">
-                              <span className={`px-2 py-1 rounded-full text-xs font-bold whitespace-nowrap ${
+                              <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold whitespace-nowrap ${
                                 v.status_legalitas === 'AKTIF' ? 'bg-green-100 text-green-700' :
                                 v.status_legalitas === 'WARNING' ? 'bg-yellow-100 text-yellow-700' :
                                 'bg-red-100 text-red-700'
@@ -2012,10 +2210,36 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                                 {v.status_legalitas === 'WARNING' ? 'Pajak < 30 Hari' : (v.status_legalitas || 'AKTIF')}
                               </span>
                             </td>
-                            <td className="p-3 text-center space-x-3 whitespace-nowrap">
-                              <button type="button" onClick={() => { setSelectedVehicleDetail(v); setShowDetailDrawer(true); }} className="text-gray-600 hover:text-blue-600 transition-colors p-1 hover:bg-blue-50 rounded" title="Detail Legalitas (STNK)">👁️</button>
-                              <button type="button" onClick={() => openModal('vehicle', v)} className="text-gray-600 hover:text-green-600 transition-colors p-1 hover:bg-green-50 rounded" title="Edit">✏️</button>
-                              <button type="button" onClick={() => handleDeleteVehicle(v.id)} className="text-gray-600 hover:text-red-600 transition-colors p-1 hover:bg-red-50 rounded" title="Hapus">🗑️</button>
+                            <td className="p-3 text-center whitespace-nowrap">
+                              <div className="inline-flex items-center justify-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => { setDrawerNotice(''); setSelectedVehicleDetail(v); setShowDetailDrawer(true); }}
+                                  className="cursor-pointer p-1.5 rounded-md text-gray-600 hover:text-blue-700 hover:bg-blue-50 transition-colors"
+                                  title="Detail Legalitas & STNK"
+                                  aria-label={`Detail STNK ${v.nomor_polisi}`}
+                                >
+                                  <IconEye />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openModal('vehicle', v)}
+                                  className="cursor-pointer p-1.5 rounded-md text-gray-600 hover:text-green-700 hover:bg-green-50 transition-colors"
+                                  title="Edit Data Kendaraan"
+                                  aria-label={`Edit ${v.nomor_polisi}`}
+                                >
+                                  <IconEdit />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openDeleteVehicleModal(v)}
+                                  className="cursor-pointer p-1.5 rounded-md text-gray-500 hover:text-red-700 hover:bg-red-50 transition-colors"
+                                  title="Hapus Kendaraan (dilindungi jika masih memiliki riwayat)"
+                                  aria-label={`Hapus ${v.nomor_polisi}`}
+                                >
+                                  <IconTrash />
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         ))
@@ -2030,7 +2254,7 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                   totalItems={filteredVehicles.length}
                   pageSize={ROWS_PER_PAGE}
                   onPageChange={setVehiclePage}
-                  filterSuffix={vehicleSearchQuery ? (
+                  filterSuffix={hasVehicleFilter ? (
                     <span className="text-xs text-gray-500 ml-1">
                       (difilter dari total {vehicles.length} kendaraan)
                     </span>
@@ -2687,200 +2911,237 @@ const MasterDashboard = ({ onSettingsSaved }) => {
         </div>
       )}
 
-      {/* Modal Vehicle (Fase 2: Redesain UI Form Tambah/Edit Kendaraan 2 Kolom Grid) */}
+      {/* Modal Vehicle (Redesain UI Form Tambah/Edit Kendaraan 2 Kolom Grid + Sticky Footer + Aksesibilitas) */}
       {showVehicleModal && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center z-50 p-4">
-          <div className="bg-white p-6 md:p-8 rounded-xl w-full max-w-4xl shadow-2xl max-h-[92vh] overflow-y-auto">
-            <div className="flex justify-between items-center mb-5 pb-3 border-b">
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center z-50 p-3 sm:p-4">
+          <div className="bg-white rounded-xl w-full max-w-4xl shadow-2xl max-h-[92vh] flex flex-col overflow-hidden">
+            <div className="flex justify-between items-center px-5 py-4 md:px-7 border-b bg-white shrink-0">
               <div>
-                <h3 className="text-xl font-bold text-gray-800">
+                <h3 className="text-lg md:text-xl font-bold text-gray-800">
                   {editData ? 'Edit Kendaraan' : 'Tambah Kendaraan Baru'}
                 </h3>
-                <p className="text-xs text-gray-500 mt-1">
+                <p className="text-xs text-gray-500 mt-0.5">
                   Kelola data operasional dan legalitas STNK kendaraan dinas.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setShowVehicleModal(false)}
-                className="text-gray-400 hover:text-gray-600 p-1.5 rounded-lg hover:bg-gray-100 transition-colors"
+                className="cursor-pointer text-gray-400 hover:text-gray-700 p-1.5 rounded-lg hover:bg-gray-100 transition-colors"
                 title="Tutup Modal"
+                aria-label="Tutup Modal Kendaraan"
               >
                 ✕
               </button>
             </div>
 
-            <ErrorAlert message={errorMsg} />
+            <form className="flex flex-col flex-1 min-h-0" onSubmit={handleSaveVehicle}>
+              <div className="overflow-y-auto px-5 py-4 md:px-7 flex-1">
+                <ErrorAlert message={errorMsg} />
 
-            <form className="grid grid-cols-1 md:grid-cols-2 gap-6" onSubmit={handleSaveVehicle}>
-              {/* Kolom Kiri: Identitas Operasional */}
-              <div className="space-y-4 md:border-r md:pr-6">
-                <h3 className="font-semibold text-gray-700 border-b pb-2 flex items-center gap-2">
-                  <span>🚗</span> Informasi Operasional
-                </h3>
-                <div>
-                  <label className="block text-xs font-semibold mb-1 text-gray-600">
-                    Nomor Polisi <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    className={`${inputClass} mb-0 uppercase`}
-                    value={vehicleForm.nomor_polisi}
-                    onChange={e => setVehicleForm({...vehicleForm, nomor_polisi: e.target.value.toUpperCase()})}
-                    placeholder="DD 1234 XX"
-                  />
-                  <p className="text-[11px] text-gray-400 mt-1">Format plat resmi (contoh: DD 1234 XX)</p>
-                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  {/* Kolom Kiri: Identitas Operasional */}
+                  <div className="space-y-3.5 md:border-r md:pr-6">
+                    <h4 className="font-semibold text-gray-700 border-b pb-2 flex items-center gap-2 text-sm">
+                      <span>🚗</span> Informasi Operasional
+                    </h4>
+                    <div>
+                      <label htmlFor="veh-nopol" className="block text-xs font-semibold mb-1 text-gray-600">
+                        Nomor Polisi <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        id="veh-nopol"
+                        type="text"
+                        required
+                        maxLength={30}
+                        disabled={savingVehicle}
+                        className={`${inputClass} mb-0 uppercase`}
+                        value={vehicleForm.nomor_polisi}
+                        onChange={e => setVehicleForm({...vehicleForm, nomor_polisi: e.target.value.toUpperCase()})}
+                        placeholder="DD 1234 XX"
+                      />
+                      <p className="text-[11px] text-gray-400 mt-1">Format plat resmi (contoh: DD 1234 XX)</p>
+                    </div>
 
-                <div>
-                  <label className="block text-xs font-semibold mb-1 text-gray-600">
-                    Merek / Type <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    className={`${inputClass} mb-0`}
-                    value={vehicleForm.merek_type}
-                    onChange={e => setVehicleForm({...vehicleForm, merek_type: e.target.value})}
-                    placeholder="Toyota Innova Reborn"
-                  />
-                </div>
+                    <div>
+                      <label htmlFor="veh-merek" className="block text-xs font-semibold mb-1 text-gray-600">
+                        Merek / Type <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        id="veh-merek"
+                        type="text"
+                        required
+                        maxLength={100}
+                        disabled={savingVehicle}
+                        className={`${inputClass} mb-0`}
+                        value={vehicleForm.merek_type}
+                        onChange={e => setVehicleForm({...vehicleForm, merek_type: e.target.value})}
+                        placeholder="Toyota Innova Reborn"
+                      />
+                    </div>
 
-                <div>
-                  <label className="block text-xs font-semibold mb-1 text-gray-600">
-                    Jenis Kendaraan <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    className={`${inputClass} mb-0`}
-                    value={vehicleForm.jenis_kendaraan}
-                    onChange={e => setVehicleForm({...vehicleForm, jenis_kendaraan: e.target.value})}
-                    placeholder="Minibus / Sedan / SUV / Pick Up"
-                  />
-                </div>
+                    <div>
+                      <label htmlFor="veh-jenis" className="block text-xs font-semibold mb-1 text-gray-600">
+                        Jenis Kendaraan <span className="text-red-500">*</span>
+                      </label>
+                      <input
+                        id="veh-jenis"
+                        type="text"
+                        required
+                        maxLength={100}
+                        disabled={savingVehicle}
+                        className={`${inputClass} mb-0`}
+                        value={vehicleForm.jenis_kendaraan}
+                        onChange={e => setVehicleForm({...vehicleForm, jenis_kendaraan: e.target.value})}
+                        placeholder="Minibus / Sedan / SUV / Pick Up"
+                      />
+                    </div>
 
-                <div>
-                  <label className="block text-xs font-semibold mb-1 text-gray-600">
-                    Pengguna / Nama Sopir
-                  </label>
-                  <input
-                    type="text"
-                    className={`${inputClass} mb-0`}
-                    value={vehicleForm.nama_sopir || ''}
-                    onChange={e => setVehicleForm({...vehicleForm, nama_sopir: e.target.value})}
-                    placeholder="Nama Lengkap Pengguna / Sopir Dinas"
-                  />
+                    <div>
+                      <label htmlFor="veh-sopir" className="block text-xs font-semibold mb-1 text-gray-600">
+                        Pengguna / Nama Sopir
+                      </label>
+                      <input
+                        id="veh-sopir"
+                        type="text"
+                        maxLength={120}
+                        disabled={savingVehicle}
+                        className={`${inputClass} mb-0`}
+                        value={vehicleForm.nama_sopir || ''}
+                        onChange={e => setVehicleForm({...vehicleForm, nama_sopir: e.target.value})}
+                        placeholder="Nama Lengkap Pengguna / Sopir Dinas"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Kolom Kanan: Identitas Sesuai STNK */}
+                  <div className="space-y-3.5 md:pl-2">
+                    <h4 className="font-semibold text-gray-700 border-b pb-2 flex items-center gap-2 text-sm">
+                      <span>📄</span> Identitas Legal (STNK)
+                    </h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      <div>
+                        <label htmlFor="veh-model" className="block text-xs font-semibold mb-1 text-gray-600">
+                          Model
+                        </label>
+                        <input
+                          id="veh-model"
+                          type="text"
+                          maxLength={100}
+                          disabled={savingVehicle}
+                          className={`${inputClass} mb-0`}
+                          value={vehicleForm.model || ''}
+                          onChange={e => setVehicleForm({...vehicleForm, model: e.target.value})}
+                          placeholder="Misal: Minibus"
+                        />
+                      </div>
+
+                      <div>
+                        <label htmlFor="veh-warna" className="block text-xs font-semibold mb-1 text-gray-600">
+                          Warna
+                        </label>
+                        <input
+                          id="veh-warna"
+                          type="text"
+                          maxLength={60}
+                          disabled={savingVehicle}
+                          className={`${inputClass} mb-0`}
+                          value={vehicleForm.warna || ''}
+                          onChange={e => setVehicleForm({...vehicleForm, warna: e.target.value})}
+                          placeholder="Misal: Hitam Metalik"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      <div className="relative">
+                        <label htmlFor="veh-cc" className="block text-xs font-semibold mb-1 text-gray-600">
+                          Isi Silinder
+                        </label>
+                        <input
+                          id="veh-cc"
+                          type="number"
+                          min="0"
+                          disabled={savingVehicle}
+                          className={`${inputClass} mb-0 pr-10`}
+                          value={vehicleForm.isi_silinder !== undefined && vehicleForm.isi_silinder !== null ? vehicleForm.isi_silinder : ''}
+                          onChange={e => setVehicleForm({...vehicleForm, isi_silinder: e.target.value})}
+                          placeholder="1500"
+                        />
+                        <span className="absolute right-3 top-7 text-gray-500 text-sm font-medium pointer-events-none">cc</span>
+                      </div>
+
+                      <div>
+                        <label htmlFor="veh-roda" className="block text-xs font-semibold mb-1 text-gray-600">
+                          Jumlah Roda (SAMSAT)
+                        </label>
+                        <select
+                          id="veh-roda"
+                          disabled={savingVehicle}
+                          className={`${inputClass} mb-0 bg-white`}
+                          value={vehicleForm.jumlah_roda !== undefined && vehicleForm.jumlah_roda !== null ? vehicleForm.jumlah_roda : 4}
+                          onChange={e => setVehicleForm({...vehicleForm, jumlah_roda: parseInt(e.target.value, 10)})}
+                        >
+                          <option value={4}>Roda 4 (Mobil / Minibus / Sedan / Pick Up)</option>
+                          <option value={2}>Roda 2 (Sepeda Motor)</option>
+                          <option value={6}>Roda 6 (Bus Kampus / Truk)</option>
+                          <option value={3}>Roda 3 (Motor Roda Tiga / Viar)</option>
+                          <option value={10}>Roda 10 (Truk Tronton / Alat Berat)</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label htmlFor="veh-rangka" className="block text-xs font-semibold mb-1 text-gray-600">
+                        Nomor Rangka
+                      </label>
+                      <input
+                        id="veh-rangka"
+                        type="text"
+                        maxLength={60}
+                        disabled={savingVehicle}
+                        className={`${inputClass} mb-0 uppercase tracking-wide font-mono`}
+                        value={vehicleForm.no_rangka || ''}
+                        onChange={e => setVehicleForm({...vehicleForm, no_rangka: e.target.value.toUpperCase()})}
+                        placeholder="MHKW1234..."
+                      />
+                    </div>
+
+                    <div>
+                      <label htmlFor="veh-mesin" className="block text-xs font-semibold mb-1 text-gray-600">
+                        Nomor Mesin
+                      </label>
+                      <input
+                        id="veh-mesin"
+                        type="text"
+                        maxLength={60}
+                        disabled={savingVehicle}
+                        className={`${inputClass} mb-0 uppercase tracking-wide font-mono`}
+                        value={vehicleForm.no_mesin || ''}
+                        onChange={e => setVehicleForm({...vehicleForm, no_mesin: e.target.value.toUpperCase()})}
+                        placeholder="1TR1234..."
+                      />
+                    </div>
+                  </div>
                 </div>
               </div>
 
-              {/* Kolom Kanan: Identitas Sesuai STNK */}
-              <div className="space-y-4 md:pl-2">
-                <h3 className="font-semibold text-gray-700 border-b pb-2 flex items-center gap-2">
-                  <span>📄</span> Identitas Legal (STNK)
-                </h3>
-                <div>
-                  <label className="block text-xs font-semibold mb-1 text-gray-600">
-                    Model
-                  </label>
-                  <input
-                    type="text"
-                    className={`${inputClass} mb-0`}
-                    value={vehicleForm.model || ''}
-                    onChange={e => setVehicleForm({...vehicleForm, model: e.target.value})}
-                    placeholder="Misal: Minibus"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold mb-1 text-gray-600">
-                    Warna
-                  </label>
-                  <input
-                    type="text"
-                    className={`${inputClass} mb-0`}
-                    value={vehicleForm.warna || ''}
-                    onChange={e => setVehicleForm({...vehicleForm, warna: e.target.value})}
-                    placeholder="Misal: Hitam Metalik"
-                  />
-                </div>
-
-                {/* Tambahkan suffix 'cc' menggunakan absolute positioning Tailwind */}
-                <div className="relative">
-                  <label className="block text-xs font-semibold mb-1 text-gray-600">
-                    Isi Silinder
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    className={`${inputClass} mb-0 pr-10`}
-                    value={vehicleForm.isi_silinder !== undefined && vehicleForm.isi_silinder !== null ? vehicleForm.isi_silinder : ''}
-                    onChange={e => setVehicleForm({...vehicleForm, isi_silinder: e.target.value})}
-                    placeholder="1500"
-                  />
-                  <span className="absolute right-3 top-8 text-gray-500 text-sm font-medium">cc</span>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold mb-1 text-gray-600">
-                    Jumlah Roda (SAMSAT)
-                  </label>
-                  <select
-                    className={`${inputClass} mb-0`}
-                    value={vehicleForm.jumlah_roda !== undefined && vehicleForm.jumlah_roda !== null ? vehicleForm.jumlah_roda : 4}
-                    onChange={e => setVehicleForm({...vehicleForm, jumlah_roda: parseInt(e.target.value, 10)})}
-                  >
-                    <option value={4}>Roda 4 (Mobil Penumpang / Minibus / Sedan / Pick Up)</option>
-                    <option value={2}>Roda 2 (Sepeda Motor)</option>
-                    <option value={6}>Roda 6 (Bus Kampus / Truk Operasional)</option>
-                    <option value={3}>Roda 3 (Motor Roda Tiga / Viar)</option>
-                    <option value={10}>Roda 10 (Truk Tronton / Alat Berat)</option>
-                  </select>
-                  <p className="text-[11px] text-gray-400 mt-1">Konfigurasi roda untuk dokumen resmi SAMSAT</p>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold mb-1 text-gray-600">
-                    Nomor Rangka
-                  </label>
-                  <input
-                    type="text"
-                    className={`${inputClass} mb-0 uppercase tracking-wide font-mono`}
-                    value={vehicleForm.no_rangka || ''}
-                    onChange={e => setVehicleForm({...vehicleForm, no_rangka: e.target.value.toUpperCase()})}
-                    placeholder="MHKW1234..."
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold mb-1 text-gray-600">
-                    Nomor Mesin
-                  </label>
-                  <input
-                    type="text"
-                    className={`${inputClass} mb-0 uppercase tracking-wide font-mono`}
-                    value={vehicleForm.no_mesin || ''}
-                    onChange={e => setVehicleForm({...vehicleForm, no_mesin: e.target.value.toUpperCase()})}
-                    placeholder="1TR1234..."
-                  />
-                </div>
-              </div>
-
-              {/* Tombol Aksi membentang penuh di bawah */}
-              <div className="col-span-1 md:col-span-2 flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 mt-4 pt-4 border-t">
+              {/* Sticky Footer Tombol Aksi */}
+              <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 px-5 py-3.5 md:px-7 border-t bg-gray-50 shrink-0">
                 <button
                   type="button"
+                  disabled={savingVehicle}
                   onClick={() => setShowVehicleModal(false)}
-                  className="w-full sm:w-auto px-4 py-2.5 sm:py-2 text-gray-600 bg-gray-100 sm:bg-transparent hover:bg-gray-100 rounded-lg text-sm font-medium transition-colors"
+                  className="cursor-pointer w-full sm:w-auto px-4 py-2 text-gray-700 bg-white hover:bg-gray-100 border border-gray-300 rounded-lg text-sm font-medium transition-colors"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className={`${btnClass} w-full sm:w-auto px-5 py-2.5 sm:py-2 text-sm font-medium`}
+                  disabled={savingVehicle}
+                  className={`${btnClass} disabled:opacity-60 disabled:cursor-not-allowed w-full sm:w-auto px-5 py-2 text-sm font-semibold`}
                 >
-                  Simpan Kendaraan
+                  {savingVehicle ? 'Menyimpan...' : 'Simpan Kendaraan'}
                 </button>
               </div>
             </form>
@@ -2888,7 +3149,87 @@ const MasterDashboard = ({ onSettingsSaved }) => {
         </div>
       )}
 
-      {/* Side Drawer Detail Kendaraan & STNK (Fase 3: Tampilan Detail) */}
+      {/* Modal Konfirmasi Hapus Kendaraan (Pengaman Ketik Nomor Polisi + Proteksi Relasi 409) */}
+      {vehicleToDelete && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-white p-5 sm:p-6 rounded-xl w-full max-w-md shadow-2xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-2 pb-3 border-b mb-4">
+              <div>
+                <h3 className="text-lg font-bold text-red-700">Konfirmasi Hapus Kendaraan</h3>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  Tindakan ini menghapus unit dari Master Kendaraan secara permanen.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => { setVehicleToDelete(null); setVehicleDeleteError(''); }}
+                className="cursor-pointer text-gray-400 hover:text-gray-700 font-bold text-lg"
+                aria-label="Tutup modal hapus kendaraan"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 mb-4 text-xs space-y-1">
+              <p><span className="text-gray-500">Nomor Polisi:</span> <strong className="text-gray-900 uppercase">{vehicleToDelete.nomor_polisi}</strong></p>
+              <p><span className="text-gray-500">Merek / Type:</span> <strong className="text-gray-800">{vehicleToDelete.merek_type || '-'}</strong></p>
+              <p><span className="text-gray-500">Pengguna / Sopir:</span> <strong className="text-gray-800">{vehicleToDelete.nama_sopir || '-'}</strong></p>
+            </div>
+
+            <div className="bg-blue-50 border-l-4 border-blue-600 text-blue-900 p-3 rounded text-xs mb-4 leading-relaxed">
+              <strong>Perlindungan Data:</strong> Sistem otomatis menolak penghapusan apabila kendaraan ini masih memiliki Riwayat SPK, Riwayat Legalitas, atau terikat dengan Akun Sopir.
+            </div>
+
+            {vehicleDeleteError && (
+              <div role="alert" className="bg-red-50 border-l-4 border-red-500 text-red-700 p-3 rounded text-xs mb-4 leading-relaxed">
+                {vehicleDeleteError}
+              </div>
+            )}
+
+            <div className="mb-5">
+              <label htmlFor="delete-vehicle-confirm" className="block text-xs font-semibold text-gray-700 mb-1">
+                Ketik Nomor Polisi <code className="bg-red-50 text-red-700 px-1.5 py-0.5 rounded font-bold uppercase">{vehicleToDelete.nomor_polisi}</code> untuk mengonfirmasi:
+              </label>
+              <input
+                id="delete-vehicle-confirm"
+                type="text"
+                autoComplete="off"
+                value={vehicleDeleteConfirmText}
+                onChange={(e) => {
+                  setVehicleDeleteConfirmText(e.target.value);
+                  if (vehicleDeleteError) setVehicleDeleteError('');
+                }}
+                placeholder={vehicleToDelete.nomor_polisi}
+                className="w-full p-2.5 border border-gray-300 rounded-lg text-sm uppercase focus:outline-none focus:ring-2 focus:ring-red-500"
+              />
+            </div>
+
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-3 border-t">
+              <button
+                type="button"
+                disabled={deletingVehicle}
+                onClick={() => { setVehicleToDelete(null); setVehicleDeleteError(''); }}
+                className="cursor-pointer w-full sm:w-auto px-4 py-2 text-sm rounded-lg bg-gray-100 hover:bg-gray-200 font-medium text-gray-700"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={
+                  deletingVehicle ||
+                  vehicleDeleteConfirmText.trim().toUpperCase() !== (vehicleToDelete.nomor_polisi || '').trim().toUpperCase()
+                }
+                onClick={handleConfirmDeleteVehicle}
+                className="cursor-pointer disabled:cursor-not-allowed w-full sm:w-auto px-5 py-2 text-sm rounded-lg bg-red-600 hover:bg-red-700 text-white font-semibold disabled:opacity-50"
+              >
+                {deletingVehicle ? 'Memproses...' : 'Hapus Kendaraan'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Side Drawer Detail Kendaraan & STNK */}
       {showDetailDrawer && (
         <div
           className="fixed inset-0 bg-black/40 backdrop-blur-xs z-40 transition-opacity"
@@ -2900,33 +3241,43 @@ const MasterDashboard = ({ onSettingsSaved }) => {
           showDetailDrawer && selectedVehicleDetail ? 'translate-x-0' : 'translate-x-full'
         }`}
       >
-        {selectedVehicleDetail && (
+        {selectedVehicleDetail && (() => {
+          const missingStnkFields = [];
+          if (!selectedVehicleDetail.warna) missingStnkFields.push('Warna');
+          if (selectedVehicleDetail.isi_silinder == null) missingStnkFields.push('Isi Silinder (cc)');
+          if (!selectedVehicleDetail.no_rangka) missingStnkFields.push('Nomor Rangka');
+          if (!selectedVehicleDetail.no_mesin) missingStnkFields.push('Nomor Mesin');
+          const stnkIncomplete = missingStnkFields.length > 0;
+
+          return (
           <>
             {/* Drawer Header */}
             <div className="p-5 border-b border-gray-200 bg-gray-50 flex items-center justify-between">
               <div>
                 <span className="text-xs font-bold uppercase tracking-wider text-blue-600 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
-                  Detail Legalitas & STNK
+                  Detail Legalitas &amp; STNK
                 </span>
                 <h3 className="text-lg font-bold text-gray-800 mt-1 flex items-center gap-2">
                   <span>🚗</span> {selectedVehicleDetail.nomor_polisi}
                 </h3>
               </div>
               <button
+                type="button"
                 onClick={() => setShowDetailDrawer(false)}
-                className="text-gray-400 hover:text-gray-600 p-2 rounded-lg hover:bg-gray-200 transition-colors"
+                className="cursor-pointer text-gray-400 hover:text-gray-700 p-2 rounded-lg hover:bg-gray-200 transition-colors"
                 title="Tutup Detail"
+                aria-label="Tutup Detail Kendaraan"
               >
                 ✕
               </button>
             </div>
 
             {/* Drawer Content */}
-            <div className="p-6 overflow-y-auto flex-1 space-y-6">
+            <div className="p-5 overflow-y-auto flex-1 space-y-5">
               {/* Card Status Legalitas */}
               <div className="bg-white border rounded-xl p-4 shadow-xs">
                 <div className="flex items-center justify-between pb-3 border-b mb-3">
-                  <span className="text-xs font-semibold text-gray-500 uppercase">Status Pajak & Legalitas</span>
+                  <span className="text-xs font-semibold text-gray-500 uppercase">Status Pajak &amp; Legalitas</span>
                   <span className={`px-2.5 py-1 rounded-full text-xs font-bold ${
                     selectedVehicleDetail.status_legalitas === 'AKTIF' ? 'bg-green-100 text-green-700 border border-green-200' :
                     selectedVehicleDetail.status_legalitas === 'WARNING' ? 'bg-yellow-100 text-yellow-700 border border-yellow-200' :
@@ -2957,21 +3308,21 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                   <span>📋</span> Data Operasional
                 </h4>
                 <div className="space-y-2.5 text-sm">
-                  <div className="flex justify-between">
-                    <span className="text-gray-500 text-xs">Nomor Polisi:</span>
-                    <span className="font-bold text-gray-800">{selectedVehicleDetail.nomor_polisi}</span>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-gray-500 text-xs shrink-0">Nomor Polisi:</span>
+                    <span className="font-bold text-gray-800 text-right">{selectedVehicleDetail.nomor_polisi}</span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-gray-500 text-xs">Merek / Type:</span>
-                    <span className="font-medium text-gray-800">{selectedVehicleDetail.merek_type}</span>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-gray-500 text-xs shrink-0">Merek / Type:</span>
+                    <span className="font-medium text-gray-800 text-right">{selectedVehicleDetail.merek_type}</span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-gray-500 text-xs">Jenis Kendaraan:</span>
-                    <span className="font-medium text-gray-800">{selectedVehicleDetail.jenis_kendaraan}</span>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-gray-500 text-xs shrink-0">Jenis Kendaraan:</span>
+                    <span className="font-medium text-gray-800 text-right">{selectedVehicleDetail.jenis_kendaraan}</span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-gray-500 text-xs">Pengguna / Sopir:</span>
-                    <span className="font-medium text-gray-800">{selectedVehicleDetail.nama_sopir || '-'}</span>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-gray-500 text-xs shrink-0">Pengguna / Sopir:</span>
+                    <span className="font-medium text-gray-800 text-right">{selectedVehicleDetail.nama_sopir || '-'}</span>
                   </div>
                 </div>
               </div>
@@ -2982,23 +3333,23 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                   <span>📄</span> Identitas Legal (STNK)
                 </h4>
                 <div className="space-y-2.5 text-sm">
-                  <div className="flex justify-between">
-                    <span className="text-gray-500 text-xs">Model:</span>
-                    <span className="font-medium text-gray-800">{selectedVehicleDetail.model || '-'}</span>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-gray-500 text-xs shrink-0">Model:</span>
+                    <span className="font-medium text-gray-800 text-right">{selectedVehicleDetail.model || '-'}</span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-gray-500 text-xs">Warna:</span>
-                    <span className="font-medium text-gray-800">{selectedVehicleDetail.warna || '-'}</span>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-gray-500 text-xs shrink-0">Warna:</span>
+                    <span className="font-medium text-gray-800 text-right">{selectedVehicleDetail.warna || '-'}</span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-gray-500 text-xs">Isi Silinder:</span>
-                    <span className="font-medium text-gray-800">
+                  <div className="flex justify-between gap-3">
+                    <span className="text-gray-500 text-xs shrink-0">Isi Silinder:</span>
+                    <span className="font-medium text-gray-800 text-right">
                       {selectedVehicleDetail.isi_silinder != null ? `${selectedVehicleDetail.isi_silinder} cc` : '-'}
                     </span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-gray-500 text-xs">Jumlah Roda:</span>
-                    <span className="font-medium text-gray-800">
+                  <div className="flex justify-between gap-3">
+                    <span className="text-gray-500 text-xs shrink-0">Jumlah Roda:</span>
+                    <span className="font-medium text-gray-800 text-right">
                       {selectedVehicleDetail.jumlah_roda === 2 ? 'Roda 2 (dua)' :
                        selectedVehicleDetail.jumlah_roda === 6 ? 'Roda 6 (enam)' :
                        selectedVehicleDetail.jumlah_roda === 3 ? 'Roda 3 (tiga)' :
@@ -3027,19 +3378,41 @@ const MasterDashboard = ({ onSettingsSaved }) => {
 
             {/* Drawer Footer */}
             <div className="p-4 border-t border-gray-200 bg-gray-50 space-y-2.5">
+              {(stnkIncomplete || drawerNotice) && (
+                <div
+                  role={drawerNotice ? 'alert' : 'status'}
+                  className={`rounded-lg p-3 text-xs border-l-4 leading-relaxed ${
+                    drawerNotice
+                      ? 'bg-red-50 border-red-500 text-red-800'
+                      : 'bg-amber-50 border-amber-500 text-amber-900'
+                  }`}
+                >
+                  <p className="font-semibold mb-0.5">
+                    {drawerNotice ? 'Tidak dapat mencetak Surat SAMSAT' : 'Data STNK Belum Lengkap untuk Cetak SAMSAT'}
+                  </p>
+                  <p>
+                    Kolom wajib yang masih kosong: <strong>{missingStnkFields.join(', ')}</strong>. Lengkapi terlebih dahulu melalui tombol <strong>Edit Kendaraan</strong> di bawah.
+                  </p>
+                </div>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
-                  if (!selectedVehicleDetail.no_rangka || !selectedVehicleDetail.no_mesin || !selectedVehicleDetail.warna || !selectedVehicleDetail.isi_silinder) {
-                    setErrorMsg("Gagal mencetak! Lengkapi data spesifikasi STNK (No. Rangka, Mesin, Warna, cc) melalui tombol Edit terlebih dahulu.");
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  if (stnkIncomplete) {
+                    setDrawerNotice(`Lengkapi data STNK (${missingStnkFields.join(', ')}) terlebih dahulu.`);
                     return;
                   }
+                  setDrawerNotice('');
                   setErrorMsg('');
                   setVehicleForCetakSurat(selectedVehicleDetail);
                   setShowCetakSuratModal(true);
                 }}
-                className="w-full bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white py-2.5 px-4 rounded-lg text-sm font-semibold transition-all flex items-center justify-center gap-2 shadow-xs"
+                className={`cursor-pointer w-full py-2.5 px-4 rounded-lg text-sm font-semibold transition-all flex items-center justify-center gap-2 shadow-xs ${
+                  stnkIncomplete
+                    ? 'bg-emerald-600/70 hover:bg-emerald-600/80 text-white'
+                    : 'bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white'
+                }`}
               >
                 <span>📄</span> Cetak Surat SAMSAT
               </button>
@@ -3047,24 +3420,26 @@ const MasterDashboard = ({ onSettingsSaved }) => {
                 <button
                   type="button"
                   onClick={() => {
+                    setDrawerNotice('');
                     setShowDetailDrawer(false);
                     openModal('vehicle', selectedVehicleDetail);
                   }}
-                  className="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-2 px-3 rounded-lg text-sm font-medium transition-colors flex items-center justify-center gap-1.5 shadow-sm"
+                  className="cursor-pointer flex-1 bg-blue-600 hover:bg-blue-700 text-white py-2 px-3 rounded-lg text-sm font-medium transition-colors flex items-center justify-center gap-1.5 shadow-sm"
                 >
-                  <span>✏️</span> Edit Kendaraan
+                  <IconEdit /> {stnkIncomplete ? 'Lengkapi Data STNK' : 'Edit Kendaraan'}
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowDetailDrawer(false)}
-                  className="px-4 py-2 bg-white hover:bg-gray-100 text-gray-700 border border-gray-300 rounded-lg text-sm font-medium transition-colors"
+                  className="cursor-pointer px-4 py-2 bg-white hover:bg-gray-100 text-gray-700 border border-gray-300 rounded-lg text-sm font-medium transition-colors"
                 >
                   Tutup
                 </button>
               </div>
             </div>
           </>
-        )}
+          );
+        })()}
       </aside>
 
       {/* Modal Signatory */}

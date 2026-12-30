@@ -51,6 +51,7 @@ beforeEach(() => {
   clientCookie = `access_token=${signAccessToken(clientUser)}`;
 
   mock.method(models.User, 'findByPk', async (id) => users.get(id) || null);
+  mock.method(models.Vehicle, 'findAll', async () => []);
   mock.method(models.AuditLog, 'create', async (payload) => {
     const entry = {
       id: auditLogs.length + 1,
