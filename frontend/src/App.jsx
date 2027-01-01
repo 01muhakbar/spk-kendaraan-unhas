@@ -118,8 +118,9 @@ const AppShell = () => {
   const isRegisterPage = location.pathname === '/register';
   const isAdminDashboard = location.pathname === '/' && user?.role === 'ADMIN';
   const isAdminCreateSpk = location.pathname === '/create-spk' && user?.role === 'ADMIN';
+  const isAdminEditSpk = location.pathname.startsWith('/edit-spk/') && user?.role === 'ADMIN';
   const isAdminPrintSpk = location.pathname.startsWith('/print/') && user?.role === 'ADMIN';
-  const hideTopNav = isLoginPage || isRegisterPage || isAdminDashboard || isAdminCreateSpk || isAdminPrintSpk;
+  const hideTopNav = isLoginPage || isRegisterPage || isAdminDashboard || isAdminCreateSpk || isAdminEditSpk || isAdminPrintSpk;
 
   return (
     <div
@@ -128,7 +129,7 @@ const AppShell = () => {
           ? 'bg-white lg:bg-[#eef2f9]'
           : isRegisterPage
             ? 'bg-[#091c49] lg:bg-[#eef2f9]'
-            : isAdminDashboard || isAdminCreateSpk || isAdminPrintSpk
+            : isAdminDashboard || isAdminCreateSpk || isAdminEditSpk || isAdminPrintSpk
               ? 'bg-[#f1f5fb]'
               : 'bg-gray-100'
       }`}
@@ -242,7 +243,7 @@ const AppShell = () => {
             path="/edit-spk/:id"
             element={
               <ProtectedRoute allowedRoles={['ADMIN', 'CLIENT']}>
-                <EditSPK />
+                <EditSPK appTitle={appTitle} logoUrl={effectiveLogoUrl} />
               </ProtectedRoute>
             }
           />
