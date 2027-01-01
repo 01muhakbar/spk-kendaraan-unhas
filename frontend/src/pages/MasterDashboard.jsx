@@ -7,7 +7,7 @@ import { useAuth } from '../context/AuthContext';
 import ModulLegalitas from './ModulLegalitas';
 import BudgetWidget from './BudgetWidget';
 import ModalCetakSuratSamsat from '../components/ModalCetakSuratSamsat';
-import UserManagementPanel from '../components/UserManagementPanel';
+import AdminSettingsTab from '../components/AdminSettingsTab';
 import SpkTransitionModal from '../components/SpkTransitionModal';
 import BulkStatusModal from '../components/BulkStatusModal';
 import VendorNoteModal from '../components/VendorNoteModal';
@@ -1913,7 +1913,7 @@ const MasterDashboard = ({ onSettingsSaved, appTitle = 'SPK Kendaraan UNHAS', lo
       {/* Content Area */}
       <div
         className={
-          isAdmin && (activeTab === 'spk' || activeTab === 'vehicles' || activeTab === 'legalitas')
+          isAdmin && (activeTab === 'spk' || activeTab === 'vehicles' || activeTab === 'legalitas' || activeTab === 'settings')
             ? ''
             : isAdmin
               ? 'bg-white rounded-2xl border border-[#e3eaf5] shadow-[0_2px_10px_-4px_rgba(15,29,56,0.06)] p-4 sm:p-6 min-h-[420px] sm:min-h-[500px]'
@@ -4308,614 +4308,52 @@ const MasterDashboard = ({ onSettingsSaved, appTitle = 'SPK Kendaraan UNHAS', lo
             )}
             {/* TAB: SETTINGS */}
             {activeTab === 'settings' && isAdmin && (
-              <div>
-                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 mb-4">
-                  <div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <h2 className="text-lg sm:text-xl font-bold text-gray-800">Pengaturan Sistem</h2>
-                      <span
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
-                          settingsLiveConnected
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            : 'bg-gray-100 text-gray-500 border-gray-200'
-                        }`}
-                        title={settingsLiveConnected ? 'Pengaturan tersinkronisasi secara realtime' : 'Menghubungkan sinkronisasi realtime...'}
-                      >
-                        <span className={`w-2 h-2 rounded-full ${settingsLiveConnected ? 'bg-emerald-500 animate-pulse' : 'bg-gray-400'}`}></span>
-                        {settingsLiveConnected ? 'Live Sync' : 'Offline'}
-                      </span>
-                    </div>
-                    <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
-                      Kelola akun pengguna, identitas &amp; kop surat institusi, penomoran SPK tahunan, serta teks standar lembar cetak SPK.
-                    </p>
-                  </div>
-                </div>
-
-                {/* Navigasi Sub-Tab Pengaturan */}
-                <div className="flex border-b border-gray-200 mb-5 overflow-x-auto" role="tablist" aria-label="Sub-tab Pengaturan Sistem">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={settingsSubTab === 'users'}
-                    onClick={() => setSettingsSubTab('users')}
-                    className={`cursor-pointer px-4 py-2.5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap inline-flex items-center gap-1.5 transition-colors ${
-                      settingsSubTab === 'users'
-                        ? 'border-blue-600 text-blue-700 bg-blue-50/70'
-                        : 'border-transparent text-gray-600 hover:text-gray-900 hover:bg-gray-50'
-                    }`}
-                  >
-                    <span>Manajemen Akun</span>
-                    {pendingUsersCount > 0 && (
-                      <span className="bg-amber-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full leading-none">
-                        {pendingUsersCount}
-                      </span>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={settingsSubTab === 'identity'}
-                    onClick={() => setSettingsSubTab('identity')}
-                    className={`cursor-pointer px-4 py-2.5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-colors ${
-                      settingsSubTab === 'identity'
-                        ? 'border-blue-600 text-blue-700 bg-blue-50/70'
-                        : 'border-transparent text-gray-600 hover:text-gray-900 hover:bg-gray-50'
-                    }`}
-                  >
-                    Identitas &amp; Kop Surat
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={settingsSubTab === 'lembar'}
-                    onClick={() => setSettingsSubTab('lembar')}
-                    className={`cursor-pointer px-4 py-2.5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-colors ${
-                      settingsSubTab === 'lembar'
-                        ? 'border-blue-600 text-blue-700 bg-blue-50/70'
-                        : 'border-transparent text-gray-600 hover:text-gray-900 hover:bg-gray-50'
-                    }`}
-                  >
-                    Teks Lembar Cetak (1–5)
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={settingsSubTab === 'numbering'}
-                    onClick={() => setSettingsSubTab('numbering')}
-                    className={`cursor-pointer px-4 py-2.5 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition-colors ${
-                      settingsSubTab === 'numbering'
-                        ? 'border-blue-600 text-blue-700 bg-blue-50/70'
-                        : 'border-transparent text-gray-600 hover:text-gray-900 hover:bg-gray-50'
-                    }`}
-                  >
-                    Penomoran SPK
-                  </button>
-                </div>
-
-                {/* SUB-TAB 1: MANAJEMEN AKUN */}
-                {settingsSubTab === 'users' && (
-                  <div className="mb-6">
-                    <UserManagementPanel />
-                  </div>
-                )}
-
-                {/* SUB-TAB 2: IDENTITAS APLIKASI & KOP SURAT */}
-                {settingsSubTab === 'identity' && (
-                  <div className="space-y-6 max-w-4xl">
-                    {/* Identitas Aplikasi & Logo */}
-                    <div className="bg-gray-50 p-4 sm:p-6 rounded-xl border border-gray-200">
-                      <h3 className="font-semibold text-base sm:text-lg text-gray-800 mb-1">Identitas Aplikasi &amp; Logo Institusi</h3>
-                      <p className="text-xs sm:text-sm text-gray-500 mb-4">
-                        Ubah judul aplikasi dan logo resmi yang tampil pada navbar, halaman login/register, dokumen SPK, surat SAMSAT, dan SPJ Excel.
-                      </p>
-
-                      {kopError && (
-                        <div role="alert" className="bg-red-50 border-l-4 border-red-500 p-3 mb-4 text-sm text-red-700 rounded shadow-sm">
-                          <p>{kopError}</p>
-                          <button type="button" onClick={() => fetchData('settings')} className="cursor-pointer text-blue-700 underline mt-1 text-xs font-semibold">Coba Muat Ulang</button>
-                        </div>
-                      )}
-                      <SuccessAlert message={titleSuccess} onClose={() => setTitleSuccess('')} />
-
-                      <fieldset disabled={!kopLoaded || savingKop} className="mb-6 min-w-0 disabled:opacity-60">
-                        <label htmlFor="setting-app-title" className="block text-xs font-semibold mb-1 text-gray-700">
-                          Judul Aplikasi <span className="text-red-500">*</span>
-                        </label>
-                        <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center">
-                          <input
-                            id="setting-app-title"
-                            type="text"
-                            maxLength={150}
-                            className="flex-1 p-2.5 border border-gray-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                            value={kopSettings.APP_TITLE || ''}
-                            onChange={e => setKopSettings({ ...kopSettings, APP_TITLE: e.target.value })}
-                            placeholder="SPK Kendaraan UNHAS"
-                          />
-                          <button
-                            type="button"
-                            onClick={e => handleSaveKopSettings(e, true)}
-                            disabled={!kopLoaded || savingKop}
-                            className="cursor-pointer disabled:opacity-50 w-full sm:w-auto bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-lg font-semibold text-sm transition-colors shadow-xs shrink-0"
-                          >
-                            {savingKop ? 'Menyimpan...' : 'Simpan Judul'}
-                          </button>
-                        </div>
-                      </fieldset>
-
-                      <hr className="my-5 border-gray-300" />
-
-                      <h4 className="font-semibold text-sm text-gray-800 mb-2">Logo Institusi</h4>
-                      {logoError && (
-                        <div role="alert" className="bg-red-50 border-l-4 border-red-500 p-3 mb-4 text-sm text-red-700 rounded shadow-sm flex justify-between items-center gap-2">
-                          <span>{logoError}</span>
-                          <button type="button" onClick={() => setLogoError('')} className="cursor-pointer font-bold text-lg leading-none" aria-label="Tutup error logo">&times;</button>
-                        </div>
-                      )}
-                      <SuccessAlert message={logoSuccess} onClose={() => setLogoSuccess('')} />
-
-                      <div className="flex flex-col sm:flex-row sm:items-center gap-4 mb-4">
-                        <div className="w-24 h-24 shrink-0 bg-white border border-gray-300 rounded-lg flex items-center justify-center overflow-hidden p-2 mx-auto sm:mx-0">
-                          {logoPreview ? (
-                            <img src={logoPreview} alt="Pratinjau Logo Institusi" className="max-w-full max-h-full object-contain" />
-                          ) : (
-                            <span className="text-xs text-gray-400">Tanpa Logo</span>
-                          )}
-                        </div>
-                        <div className="min-w-0 max-w-full flex-1 space-y-2">
-                          <input
-                            ref={logoInput}
-                            id="setting-logo-file"
-                            aria-label="Logo Institusi"
-                            type="file"
-                            accept="image/jpeg,image/png,image/gif"
-                            disabled={savingLogo}
-                            onChange={handleLogoSelection}
-                            className="block w-full text-xs sm:text-sm text-gray-600 file:cursor-pointer file:mr-3 file:py-2 file:px-3.5 file:rounded-lg file:border-0 file:text-xs sm:file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
-                          />
-                          <p className="text-[11px] text-gray-500">
-                            Format yang didukung: <strong>JPG, PNG, atau GIF</strong> • Ukuran maksimal <strong>4 MB</strong>. Logo disimpan permanen di Cloudinary &amp; database.
-                          </p>
-                          <button
-                            type="button"
-                            onClick={handleSaveLogo}
-                            disabled={!logoFile || savingLogo}
-                            aria-busy={savingLogo}
-                            className={`${btnClass} w-full sm:w-auto min-w-36 py-2 disabled:opacity-50 disabled:cursor-not-allowed`}
-                          >
-                            {savingLogo ? 'Mengunggah...' : 'Simpan Logo'}
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Teks & Tata Letak Kop Surat + Live Preview */}
-                    <div className="bg-gray-50 p-4 sm:p-6 rounded-xl border border-gray-200">
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
-                        <div>
-                          <h3 className="font-semibold text-base sm:text-lg text-gray-800">Teks &amp; Tata Letak Kop Surat</h3>
-                          <p className="text-xs sm:text-sm text-gray-500">Atur baris teks identitas institusi (kiri) dan alamat/kontak (kanan).</p>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={!kopLoaded || savingKop}
-                          onClick={() => setKopSettings((prev) => ({ ...prev, ...DEFAULT_KOP_TEXTS }))}
-                          className="cursor-pointer px-3 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-xs font-semibold text-gray-700 self-start sm:self-auto"
-                          title="Mengisi ulang form dengan teks default UNHAS (belum tersimpan sebelum klik Simpan)"
-                        >
-                          Muat Teks Default
-                        </button>
-                      </div>
-
-                      {/* Pratinjau Langsung Kop Surat */}
-                      <div className="bg-white border border-gray-300 rounded-lg p-4 mb-5 shadow-2xs">
-                        <span className="block text-[10px] font-bold uppercase tracking-wider text-gray-400 mb-2">Pratinjau Kop Surat Dokumen</span>
-                        <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pb-3 border-b-2 border-gray-800">
-                          <div className="flex items-center gap-3">
-                            <div className="w-14 h-14 shrink-0 flex items-center justify-center">
-                              {logoPreview ? (
-                                <img src={logoPreview} alt="Logo Kop" className="max-w-full max-h-full object-contain" />
-                              ) : (
-                                <span className="text-[10px] text-gray-400 border border-dashed border-gray-300 p-2 rounded">Logo</span>
-                              )}
-                            </div>
-                            <div className="text-center sm:text-left leading-tight">
-                              {kopSettings.KOP_KIRI_1 && <p className="text-xs font-semibold text-gray-900">{kopSettings.KOP_KIRI_1}</p>}
-                              {kopSettings.KOP_KIRI_2 && <p className="text-xs font-semibold text-gray-900">{kopSettings.KOP_KIRI_2}</p>}
-                              {kopSettings.KOP_KIRI_3 && <p className="text-sm font-extrabold text-gray-900">{kopSettings.KOP_KIRI_3}</p>}
-                              {kopSettings.KOP_KIRI_4 && <p className="text-xs font-semibold text-gray-800">{kopSettings.KOP_KIRI_4}</p>}
-                            </div>
-                          </div>
-                          <div className="text-center sm:text-right text-[11px] text-gray-700 leading-snug">
-                            {kopSettings.KOP_KANAN_1 && <p>{kopSettings.KOP_KANAN_1}</p>}
-                            {kopSettings.KOP_KANAN_2 && <p>{kopSettings.KOP_KANAN_2}</p>}
-                            {kopSettings.KOP_KANAN_3 && <p>{kopSettings.KOP_KANAN_3}</p>}
-                            {kopSettings.KOP_KANAN_4 && <p>{kopSettings.KOP_KANAN_4}</p>}
-                            {kopSettings.KOP_KANAN_5 && <p>{kopSettings.KOP_KANAN_5}</p>}
-                          </div>
-                        </div>
-                      </div>
-
-                      <SuccessAlert message={kopSuccess} onClose={() => setKopSuccess('')} />
-
-                      <form onSubmit={handleSaveKopSettings} className="space-y-6">
-                        <fieldset disabled={!kopLoaded || savingKop} className="min-w-0 space-y-6 disabled:opacity-60">
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                            {/* Bagian Kiri */}
-                            <div className="space-y-2">
-                              <h4 className="font-semibold text-gray-700 border-b border-gray-300 pb-2 mb-3 text-sm">Teks Utama (Sebelah Logo)</h4>
-                              <div>
-                                <label htmlFor="kop-kiri-1" className="block text-xs font-semibold mb-1 text-gray-600">Baris 1</label>
-                                <input id="kop-kiri-1" type="text" maxLength={200} className={inputClass} value={kopSettings.KOP_KIRI_1 || ''} onChange={e => setKopSettings({ ...kopSettings, KOP_KIRI_1: e.target.value })} placeholder="KEMENTERIAN PENDIDIKAN TINGGI, SAINS," />
-                              </div>
-                              <div>
-                                <label htmlFor="kop-kiri-2" className="block text-xs font-semibold mb-1 text-gray-600">Baris 2</label>
-                                <input id="kop-kiri-2" type="text" maxLength={200} className={inputClass} value={kopSettings.KOP_KIRI_2 || ''} onChange={e => setKopSettings({ ...kopSettings, KOP_KIRI_2: e.target.value })} placeholder="DAN TEKNOLOGI" />
-                              </div>
-                              <div>
-                                <label htmlFor="kop-kiri-3" className="block text-xs font-semibold mb-1 text-gray-600">Baris 3</label>
-                                <input id="kop-kiri-3" type="text" maxLength={200} className={inputClass} value={kopSettings.KOP_KIRI_3 || ''} onChange={e => setKopSettings({ ...kopSettings, KOP_KIRI_3: e.target.value })} placeholder="UNIVERSITAS HASANUDDIN" />
-                              </div>
-                              <div>
-                                <label htmlFor="kop-kiri-4" className="block text-xs font-semibold mb-1 text-gray-600">Baris 4 (Opsional)</label>
-                                <input id="kop-kiri-4" type="text" maxLength={200} className={inputClass} value={kopSettings.KOP_KIRI_4 || ''} onChange={e => setKopSettings({ ...kopSettings, KOP_KIRI_4: e.target.value })} placeholder="Cth: FAKULTAS KEDOKTERAN (opsional)" />
-                              </div>
-                            </div>
-
-                            {/* Bagian Kanan */}
-                            <div className="space-y-2">
-                              <h4 className="font-semibold text-gray-700 border-b border-gray-300 pb-2 mb-3 text-sm">Teks Alamat &amp; Kontak (Kanan)</h4>
-                              <div>
-                                <label htmlFor="kop-kanan-1" className="block text-xs font-semibold mb-1 text-gray-600">Baris 1</label>
-                                <input id="kop-kanan-1" type="text" maxLength={200} className={inputClass} value={kopSettings.KOP_KANAN_1 || ''} onChange={e => setKopSettings({ ...kopSettings, KOP_KANAN_1: e.target.value })} placeholder="Jalan Perintis Kemerdekaan Km. 10" />
-                              </div>
-                              <div>
-                                <label htmlFor="kop-kanan-2" className="block text-xs font-semibold mb-1 text-gray-600">Baris 2</label>
-                                <input id="kop-kanan-2" type="text" maxLength={200} className={inputClass} value={kopSettings.KOP_KANAN_2 || ''} onChange={e => setKopSettings({ ...kopSettings, KOP_KANAN_2: e.target.value })} placeholder="Tamalanrea, Makassar 90245" />
-                              </div>
-                              <div>
-                                <label htmlFor="kop-kanan-3" className="block text-xs font-semibold mb-1 text-gray-600">Baris 3</label>
-                                <input id="kop-kanan-3" type="text" maxLength={200} className={inputClass} value={kopSettings.KOP_KANAN_3 || ''} onChange={e => setKopSettings({ ...kopSettings, KOP_KANAN_3: e.target.value })} placeholder="Telepon (0411) 586200" />
-                              </div>
-                              <div>
-                                <label htmlFor="kop-kanan-4" className="block text-xs font-semibold mb-1 text-gray-600">Baris 4</label>
-                                <input id="kop-kanan-4" type="text" maxLength={200} className={inputClass} value={kopSettings.KOP_KANAN_4 || ''} onChange={e => setKopSettings({ ...kopSettings, KOP_KANAN_4: e.target.value })} placeholder="e-mail: office@unhas.ac.id" />
-                              </div>
-                              <div>
-                                <label htmlFor="kop-kanan-5" className="block text-xs font-semibold mb-1 text-gray-600">Baris 5</label>
-                                <input id="kop-kanan-5" type="text" maxLength={200} className={inputClass} value={kopSettings.KOP_KANAN_5 || ''} onChange={e => setKopSettings({ ...kopSettings, KOP_KANAN_5: e.target.value })} placeholder="Laman: www.unhas.ac.id" />
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-2 border-t border-gray-200">
-                            <span className="text-xs text-gray-500">Perubahan Kop Surat langsung berlaku untuk cetak SPK, SAMSAT, dan Excel.</span>
-                            <button type="submit" disabled={!kopLoaded || savingKop} className={`${btnClass} w-full sm:w-auto py-2.5 sm:py-2 px-5 disabled:opacity-50`}>
-                              {savingKop ? 'Menyimpan...' : 'Simpan Pengaturan Kop'}
-                            </button>
-                          </div>
-                        </fieldset>
-                      </form>
-                    </div>
-                  </div>
-                )}
-
-                {/* SUB-TAB 3: PENGATURAN TEKS LEMBAR CETAK (1-5) */}
-                {settingsSubTab === 'lembar' && (
-                  <div className="bg-gray-50 p-4 sm:p-6 rounded-xl border border-gray-200 max-w-4xl mb-8">
-                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 mb-4">
-                      <div>
-                        <h3 className="font-semibold text-base sm:text-lg text-gray-800 mb-1">Pengaturan Teks Lembar Cetak (1–5)</h3>
-                        <p className="text-xs sm:text-sm text-gray-500 leading-relaxed">
-                          Ubah teks statis pada masing-masing lembar SPK. Variabel dinamis yang didukung:{' '}
-                          <code className="bg-white border border-gray-200 px-1.5 py-0.5 rounded text-blue-700">{'{{tanggal_laporan}}'}</code>,{' '}
-                          <code className="bg-white border border-gray-200 px-1.5 py-0.5 rounded text-blue-700">{'{{tanggal_masuk_bengkel}}'}</code>, dan{' '}
-                          <code className="bg-white border border-gray-200 px-1.5 py-0.5 rounded text-blue-700">{'{{tanggal_masuk_terbilang}}'}</code>.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={!lembarLoaded || savingLembar}
-                        onClick={() => setLembarSettings({ ...DEFAULT_LEMBAR_TEXTS })}
-                        className="cursor-pointer px-3 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-xs font-semibold text-gray-700 shrink-0 self-start"
-                        title="Mengisi ulang form dengan teks default (belum tersimpan sebelum klik Simpan)"
-                      >
-                        Muat Teks Default
-                      </button>
-                    </div>
-
-                    {lembarError && (
-                      <div role="alert" className="bg-red-50 border-l-4 border-red-500 p-3 mb-4 text-sm text-red-700 rounded shadow-sm">
-                        <p>{lembarError}</p>
-                      </div>
-                    )}
-
-                    <form onSubmit={handleSaveLembarSettings} className="space-y-5">
-                      <fieldset disabled={!lembarLoaded || savingLembar} className="min-w-0 space-y-5 disabled:opacity-60">
-                        {/* LEMBAR 1 */}
-                        <div className="p-4 border border-gray-300 rounded-lg bg-white shadow-2xs">
-                          <h4 className="font-bold text-gray-800 mb-3 text-base border-b pb-2">Lembar 1 — Laporan Kerusakan Kendaraan</h4>
-                          <div className="space-y-3">
-                            <div>
-                              <label htmlFor="lembar1-pengantar" className="block text-xs font-semibold mb-1 text-gray-600">Teks Pengantar</label>
-                              <textarea id="lembar1-pengantar" maxLength={1000} className={inputClass} rows="2" value={lembarSettings.LEMBAR1_PENGANTAR || ''} onChange={e => setLembarSettings({ ...lembarSettings, LEMBAR1_PENGANTAR: e.target.value })}></textarea>
-                            </div>
-                            <div>
-                              <label htmlFor="lembar1-dugaan" className="block text-xs font-semibold mb-1 text-gray-600">Teks Dugaan Kerusakan</label>
-                              <textarea id="lembar1-dugaan" maxLength={1000} className={inputClass} rows="2" value={lembarSettings.LEMBAR1_DUGAAN || ''} onChange={e => setLembarSettings({ ...lembarSettings, LEMBAR1_DUGAAN: e.target.value })}></textarea>
-                            </div>
-                            <div>
-                              <label htmlFor="lembar1-penutup" className="block text-xs font-semibold mb-1 text-gray-600">Teks Penutup</label>
-                              <textarea id="lembar1-penutup" maxLength={1000} className={inputClass} rows="2" value={lembarSettings.LEMBAR1_PENUTUP || ''} onChange={e => setLembarSettings({ ...lembarSettings, LEMBAR1_PENUTUP: e.target.value })}></textarea>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* LEMBAR 2 */}
-                        <div className="p-4 border border-gray-300 rounded-lg bg-white shadow-2xs">
-                          <h4 className="font-bold text-gray-800 mb-3 text-base border-b pb-2">Lembar 2 — Surat Pengantar Pemeriksaan</h4>
-                          <div className="space-y-3">
-                            <div>
-                              <label htmlFor="lembar2-judul" className="block text-xs font-semibold mb-1 text-gray-600">Judul Lembar</label>
-                              <input id="lembar2-judul" type="text" maxLength={1000} className={inputClass} value={lembarSettings.LEMBAR2_JUDUL || ''} onChange={e => setLembarSettings({ ...lembarSettings, LEMBAR2_JUDUL: e.target.value })} />
-                            </div>
-                            <div>
-                              <label htmlFor="lembar2-pengantar" className="block text-xs font-semibold mb-1 text-gray-600">Teks Pengantar (Gunakan {'{{tanggal_laporan}}'})</label>
-                              <textarea id="lembar2-pengantar" maxLength={1000} className={inputClass} rows="3" value={lembarSettings.LEMBAR2_PENGANTAR || ''} onChange={e => setLembarSettings({ ...lembarSettings, LEMBAR2_PENGANTAR: e.target.value })}></textarea>
-                            </div>
-                            <div>
-                              <label htmlFor="lembar2-penutup" className="block text-xs font-semibold mb-1 text-gray-600">Teks Penutup</label>
-                              <textarea id="lembar2-penutup" maxLength={1000} className={inputClass} rows="2" value={lembarSettings.LEMBAR2_PENUTUP || ''} onChange={e => setLembarSettings({ ...lembarSettings, LEMBAR2_PENUTUP: e.target.value })}></textarea>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* LEMBAR 3 */}
-                        <div className="p-4 border border-gray-300 rounded-lg bg-white shadow-2xs">
-                          <h4 className="font-bold text-gray-800 mb-3 text-base border-b pb-2">Lembar 3 — Bukti Pengecekan Fisik Teknisi</h4>
-                          <div className="space-y-3">
-                            <div>
-                              <label htmlFor="lembar3-judul" className="block text-xs font-semibold mb-1 text-gray-600">Judul Lembar</label>
-                              <input id="lembar3-judul" type="text" maxLength={1000} className={inputClass} value={lembarSettings.LEMBAR3_JUDUL || ''} onChange={e => setLembarSettings({ ...lembarSettings, LEMBAR3_JUDUL: e.target.value })} />
-                            </div>
-                            <div>
-                              <label htmlFor="lembar3-penutup" className="block text-xs font-semibold mb-1 text-gray-600">Teks Penutup</label>
-                              <textarea id="lembar3-penutup" maxLength={1000} className={inputClass} rows="2" value={lembarSettings.LEMBAR3_PENUTUP || ''} onChange={e => setLembarSettings({ ...lembarSettings, LEMBAR3_PENUTUP: e.target.value })}></textarea>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* LEMBAR 4 */}
-                        <div className="p-4 border border-gray-300 rounded-lg bg-white shadow-2xs">
-                          <h4 className="font-bold text-gray-800 mb-3 text-base border-b pb-2">Lembar 4 — Permintaan Pemeriksaan / Perbaikan ke Bengkel</h4>
-                          <div className="space-y-3">
-                            <div>
-                              <label htmlFor="lembar4-judul" className="block text-xs font-semibold mb-1 text-gray-600">Judul Lembar</label>
-                              <input id="lembar4-judul" type="text" maxLength={1000} className={inputClass} value={lembarSettings.LEMBAR4_JUDUL || ''} onChange={e => setLembarSettings({ ...lembarSettings, LEMBAR4_JUDUL: e.target.value })} />
-                            </div>
-                            <div>
-                              <label htmlFor="lembar4-pengantar" className="block text-xs font-semibold mb-1 text-gray-600">Teks Pengantar</label>
-                              <textarea id="lembar4-pengantar" maxLength={1000} className={inputClass} rows="2" value={lembarSettings.LEMBAR4_PENGANTAR || ''} onChange={e => setLembarSettings({ ...lembarSettings, LEMBAR4_PENGANTAR: e.target.value })}></textarea>
-                            </div>
-                            <div>
-                              <label htmlFor="lembar4-pekerjaan" className="block text-xs font-semibold mb-1 text-gray-600">Teks Pekerjaan</label>
-                              <textarea id="lembar4-pekerjaan" maxLength={1000} className={inputClass} rows="2" value={lembarSettings.LEMBAR4_PEKERJAAN || ''} onChange={e => setLembarSettings({ ...lembarSettings, LEMBAR4_PEKERJAAN: e.target.value })}></textarea>
-                            </div>
-                            <div>
-                              <label htmlFor="lembar4-penutup" className="block text-xs font-semibold mb-1 text-gray-600">Teks Penutup</label>
-                              <textarea id="lembar4-penutup" maxLength={1000} className={inputClass} rows="2" value={lembarSettings.LEMBAR4_PENUTUP || ''} onChange={e => setLembarSettings({ ...lembarSettings, LEMBAR4_PENUTUP: e.target.value })}></textarea>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* LEMBAR 5 */}
-                        <div className="p-4 border border-gray-300 rounded-lg bg-white shadow-2xs">
-                          <h4 className="font-bold text-gray-800 mb-3 text-base border-b pb-2">Lembar 5 — Tanda Terima Pekerjaan Perbaikan</h4>
-                          <div className="space-y-3">
-                            <div>
-                              <label htmlFor="lembar5-judul" className="block text-xs font-semibold mb-1 text-gray-600">Judul Lembar</label>
-                              <input id="lembar5-judul" type="text" maxLength={1000} className={inputClass} value={lembarSettings.LEMBAR5_JUDUL || ''} onChange={e => setLembarSettings({ ...lembarSettings, LEMBAR5_JUDUL: e.target.value })} />
-                            </div>
-                            <div>
-                              <label htmlFor="lembar5-pengantar" className="block text-xs font-semibold mb-1 text-gray-600">Teks Pengantar (Gunakan {'{{tanggal_masuk_bengkel}}'} dan {'{{tanggal_masuk_terbilang}}'})</label>
-                              <textarea id="lembar5-pengantar" maxLength={1000} className={inputClass} rows="3" value={lembarSettings.LEMBAR5_PENGANTAR || ''} onChange={e => setLembarSettings({ ...lembarSettings, LEMBAR5_PENGANTAR: e.target.value })}></textarea>
-                            </div>
-                          </div>
-                        </div>
-
-                        <SuccessAlert message={lembarSuccess} onClose={() => setLembarSuccess('')} />
-
-                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-2 border-t border-gray-200">
-                          <span className="text-xs text-gray-500">Perubahan langsung diterapkan ke Pratinjau Cetak &amp; PDF SPK.</span>
-                          <button type="submit" disabled={!lembarLoaded || savingLembar} className={`${btnClass} w-full sm:w-auto py-2.5 sm:py-2 px-5 disabled:opacity-50`}>
-                            {savingLembar ? 'Menyimpan...' : 'Simpan Pengaturan Teks Lembar'}
-                          </button>
-                        </div>
-                      </fieldset>
-                    </form>
-                  </div>
-                )}
-
-                {/* SUB-TAB 4: KONFIGURASI PENOMORAN SPK TAHUNAN */}
-                {settingsSubTab === 'numbering' && (() => {
-                  const padLen = Number(spkNumbering.paddingDigits) === 4 ? 4 : 3;
-                  const startNum = Math.max(1, parseInt(spkNumbering.startingNumber, 10) || 1);
-                  const cleanKode = String(spkNumbering.kodeFormat || 'RT/P-Kend').trim().replace(/^\/+|\/+$/g, '') || 'RT/P-Kend';
-                  const curYear = spkNumberingPreviews?.currentYear?.tahun || new Date().getFullYear();
-                  const nextYear = spkNumberingPreviews?.nextYear?.tahun || (curYear + 1);
-                  const baseCurrentUrut = spkNumberingPreviews?.currentYear?.nomorUrut || startNum;
-                  const liveCurUrut = Math.max(baseCurrentUrut, startNum);
-                  const liveNextUrut = spkNumbering.autoResetTahunan
-                    ? Math.max(spkNumberingPreviews?.nextYear?.nomorUrut || 1, startNum)
-                    : liveCurUrut;
-                  const liveCurPreview = `${String(liveCurUrut).padStart(padLen, '0')}/${cleanKode}/${curYear}`;
-                  const liveNextPreview = `${String(liveNextUrut).padStart(padLen, '0')}/${cleanKode}/${nextYear}`;
-
-                  return (
-                    <div className="bg-gray-50 p-4 sm:p-6 rounded-xl border border-gray-200 max-w-4xl mb-8 space-y-5">
-                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
-                        <div>
-                          <h3 className="font-semibold text-base sm:text-lg text-gray-800 mb-1">
-                            Pengaturan Penomoran SPK Otomatis &amp; Reset Tahunan (RKAT)
-                          </h3>
-                          <p className="text-xs sm:text-sm text-gray-500 leading-relaxed">
-                            Penomoran SPK dibaca otomatis dari <strong>Tahun pada Tanggal Laporan</strong> (bukan jam server), sehingga input susulan (<em>backdate</em>) di awal Januari tetap menyambung ke tahun anggaran sebelumnya.
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={!spkNumberingLoaded || savingSpkNumbering}
-                          onClick={() => setSpkNumbering({
-                            autoResetTahunan: true,
-                            paddingDigits: 3,
-                            startingNumber: 1,
-                            kodeFormat: 'RT/P-Kend'
-                          })}
-                          className="cursor-pointer px-3 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-xs font-semibold text-gray-700 shrink-0 self-start"
-                          title="Mengisi ulang form ke standar UNHAS (belum tersimpan sebelum klik Simpan)"
-                        >
-                          Muat Default
-                        </button>
-                      </div>
-
-                      {/* Live Preview Nomor Berikutnya */}
-                      <div className="bg-white border border-blue-200 rounded-xl p-4 shadow-2xs">
-                        <span className="block text-[11px] font-bold uppercase tracking-wider text-blue-700 mb-2.5">
-                          Pratinjau Nomor SPK Berikutnya (Live)
-                        </span>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <div className="bg-blue-50/70 border border-blue-200 rounded-lg p-3">
-                            <span className="text-[11px] text-gray-600 block">Jika Tanggal Laporan Tahun {curYear}</span>
-                            <p className="font-mono font-bold text-base text-blue-900 mt-0.5">{liveCurPreview}</p>
-                          </div>
-                          <div className="bg-emerald-50/70 border border-emerald-200 rounded-lg p-3">
-                            <span className="text-[11px] text-gray-600 block">
-                              Jika Tanggal Laporan Tahun {nextYear} ({spkNumbering.autoResetTahunan ? 'Reset Tahunan Aktif' : 'Lanjut Berkesinambungan'})
-                            </span>
-                            <p className="font-mono font-bold text-base text-emerald-900 mt-0.5">{liveNextPreview}</p>
-                          </div>
-                        </div>
-                      </div>
-
-                      {spkNumberingError && (
-                        <div role="alert" className="bg-red-50 border-l-4 border-red-500 p-3 text-sm text-red-700 rounded shadow-sm">
-                          <p>{spkNumberingError}</p>
-                        </div>
-                      )}
-                      <SuccessAlert message={spkNumberingSuccess} onClose={() => setSpkNumberingSuccess('')} />
-
-                      <form onSubmit={handleSaveSpkNumbering} className="space-y-4">
-                        <fieldset disabled={!spkNumberingLoaded || savingSpkNumbering} className="min-w-0 space-y-4 disabled:opacity-60">
-                          {/* Sakelar Auto-Reset Tahunan */}
-                          <label
-                            htmlFor="spk-auto-reset-toggle"
-                            className="flex items-start justify-between gap-4 p-4 bg-white border border-gray-300 rounded-xl cursor-pointer hover:border-blue-400 transition-colors"
-                          >
-                            <div className="space-y-1">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="font-semibold text-sm text-gray-900">Auto-Reset Nomor Urut Setiap Awal Tahun Anggaran</span>
-                                <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${spkNumbering.autoResetTahunan ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-gray-100 text-gray-600 border-gray-300'}`}>
-                                  {spkNumbering.autoResetTahunan ? 'AKTIF' : 'NONAKTIF'}
-                                </span>
-                              </div>
-                              <p className="text-xs text-gray-500 leading-relaxed">
-                                {spkNumbering.autoResetTahunan
-                                  ? 'Aktif: Setiap tahun anggaran baru (1 Jan – 31 Des berdasarkan Tanggal Laporan), nomor urut otomatis dimulai ulang dari Nomor Awal (mis. 001/RT/P-Kend/2027), sementara SPK backdate 2026 tetap melanjutkan nomor 2026.'
-                                  : 'Nonaktif: Nomor urut berjalan terus menerus lintas tahun (tidak di-reset di awal tahun).'}
-                              </p>
-                            </div>
-                            <input
-                              id="spk-auto-reset-toggle"
-                              type="checkbox"
-                              checked={Boolean(spkNumbering.autoResetTahunan)}
-                              onChange={(e) => setSpkNumbering((prev) => ({ ...prev, autoResetTahunan: e.target.checked }))}
-                              className="mt-1 w-5 h-5 accent-blue-600 cursor-pointer shrink-0"
-                            />
-                          </label>
-
-                          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                            <div className="bg-white p-4 border border-gray-300 rounded-xl">
-                              <label htmlFor="spk-padding-digits" className="block text-xs font-semibold text-gray-700 mb-1.5">
-                                Digit Zero-Padding <span className="text-red-500">*</span>
-                              </label>
-                              <select
-                                id="spk-padding-digits"
-                                value={spkNumbering.paddingDigits}
-                                onChange={(e) => setSpkNumbering((prev) => ({ ...prev, paddingDigits: Number(e.target.value) }))}
-                                className="w-full p-2.5 border border-gray-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-blue-500"
-                              >
-                                <option value={3}>3 Digit (001, 002, ..., 418)</option>
-                                <option value={4}>4 Digit (0001, 0002, ..., 0418)</option>
-                              </select>
-                              <p className="text-[11px] text-gray-500 mt-1.5">
-                                Menjaga pengurutan rapi secara alfabetis &amp; numerik di Excel/CSV.
-                              </p>
-                            </div>
-
-                            <div className="bg-white p-4 border border-gray-300 rounded-xl">
-                              <label htmlFor="spk-starting-number" className="block text-xs font-semibold text-gray-700 mb-1.5">
-                                Nomor Awal (Starting Number) <span className="text-red-500">*</span>
-                              </label>
-                              <input
-                                id="spk-starting-number"
-                                type="number"
-                                min={1}
-                                max={999999}
-                                required
-                                value={spkNumbering.startingNumber}
-                                onChange={(e) => setSpkNumbering((prev) => ({ ...prev, startingNumber: e.target.value }))}
-                                className="w-full p-2.5 border border-gray-300 rounded-lg text-sm font-mono focus:ring-2 focus:ring-blue-500"
-                              />
-                              <p className="text-[11px] text-gray-500 mt-1.5">
-                                Berlaku sebagai batas bawah — tidak pernah menimpa nomor lama yang lebih tinggi.
-                              </p>
-                            </div>
-
-                            <div className="bg-white p-4 border border-gray-300 rounded-xl">
-                              <label htmlFor="spk-kode-format" className="block text-xs font-semibold text-gray-700 mb-1.5">
-                                Kode Format Tengah <span className="text-red-500">*</span>
-                              </label>
-                              <input
-                                id="spk-kode-format"
-                                type="text"
-                                required
-                                minLength={2}
-                                maxLength={40}
-                                value={spkNumbering.kodeFormat}
-                                onChange={(e) => setSpkNumbering((prev) => ({ ...prev, kodeFormat: e.target.value }))}
-                                placeholder="RT/P-Kend"
-                                className="w-full p-2.5 border border-gray-300 rounded-lg text-sm font-mono focus:ring-2 focus:ring-blue-500"
-                              />
-                              <p className="text-[11px] text-gray-500 mt-1.5">
-                                Format utuh: <code>{'{NOMOR}'}/{cleanKode}/{'{TAHUN}'}</code>
-                              </p>
-                            </div>
-                          </div>
-
-                          <div className="bg-blue-50 border-l-4 border-blue-600 p-3.5 rounded-r text-xs text-blue-900 leading-relaxed space-y-1">
-                            <p className="font-bold">Jaminan Integritas Audit &amp; Keamanan Data</p>
-                            <ul className="list-disc pl-4 space-y-0.5 text-blue-800">
-                              <li>Nomor dari <strong>SPK Terhapus (Soft Delete)</strong> tetap dicatat sebagai nomor batal (<em>void</em>) dan tidak pernah digunakan ulang.</li>
-                              <li>Pengubahan konfigurasi hanya berlaku untuk SPK baru yang diterbitkan setelah ini — seluruh nomor SPK historis tetap utuh.</li>
-                              <li>Setiap penerbitan SPK dikunci dengan transaksi database, <em>unique constraint</em>, dan <em>auto-retry</em> agar tidak pernah terjadi nomor ganda.</li>
-                            </ul>
-                          </div>
-
-                          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-2 border-t border-gray-200">
-                            <span className="text-xs text-gray-500">Perubahan dicatat permanen ke Log Aktivitas (Audit Trail).</span>
-                            <button
-                              type="submit"
-                              disabled={!spkNumberingLoaded || savingSpkNumbering}
-                              className={`${btnClass} w-full sm:w-auto py-2.5 sm:py-2 px-5 disabled:opacity-50`}
-                            >
-                              {savingSpkNumbering ? 'Menyimpan...' : 'Simpan Pengaturan Penomoran'}
-                            </button>
-                          </div>
-                        </fieldset>
-                      </form>
-                    </div>
-                  );
-                })()}
-              </div>
+              <AdminSettingsTab
+                settingsSubTab={settingsSubTab}
+                setSettingsSubTab={setSettingsSubTab}
+                settingsLiveConnected={settingsLiveConnected}
+                pendingUsersCount={pendingUsersCount}
+                onReloadSettings={() => fetchData('settings')}
+                kopLoaded={kopLoaded}
+                savingKop={savingKop}
+                kopError={kopError}
+                kopSettings={kopSettings}
+                setKopSettings={setKopSettings}
+                titleSuccess={titleSuccess}
+                setTitleSuccess={setTitleSuccess}
+                kopSuccess={kopSuccess}
+                setKopSuccess={setKopSuccess}
+                handleSaveKopSettings={handleSaveKopSettings}
+                defaultKopTexts={DEFAULT_KOP_TEXTS}
+                logoInput={logoInput}
+                logoPreview={logoPreview}
+                logoFile={logoFile}
+                savingLogo={savingLogo}
+                logoError={logoError}
+                setLogoError={setLogoError}
+                logoSuccess={logoSuccess}
+                setLogoSuccess={setLogoSuccess}
+                handleLogoSelection={handleLogoSelection}
+                handleSaveLogo={handleSaveLogo}
+                lembarLoaded={lembarLoaded}
+                savingLembar={savingLembar}
+                lembarError={lembarError}
+                lembarSuccess={lembarSuccess}
+                setLembarSuccess={setLembarSuccess}
+                lembarSettings={lembarSettings}
+                setLembarSettings={setLembarSettings}
+                handleSaveLembarSettings={handleSaveLembarSettings}
+                defaultLembarTexts={DEFAULT_LEMBAR_TEXTS}
+                spkNumberingLoaded={spkNumberingLoaded}
+                savingSpkNumbering={savingSpkNumbering}
+                spkNumberingError={spkNumberingError}
+                spkNumberingSuccess={spkNumberingSuccess}
+                setSpkNumberingSuccess={setSpkNumberingSuccess}
+                spkNumbering={spkNumbering}
+                setSpkNumbering={setSpkNumbering}
+                spkNumberingPreviews={spkNumberingPreviews}
+                handleSaveSpkNumbering={handleSaveSpkNumbering}
+              />
             )}
 
             {/* TAB: TAGIHAN & PEMBAYARAN (INVOICE BATCHING — ADMIN & VENDOR) */}

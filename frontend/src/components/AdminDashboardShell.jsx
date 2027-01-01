@@ -201,7 +201,9 @@ const AdminDashboardShell = ({
 
   const otherMobileModules = ALL_ADMIN_MODULES.filter((item) => item.id !== activeTab);
   const activeModuleMeta = ALL_ADMIN_MODULES.find((item) => item.id === activeTab);
-  const showMobileBottomNav = activeTab === 'vehicles' || activeTab === 'legalitas';
+  const showMobileBottomNav =
+    activeTab === 'vehicles' || activeTab === 'legalitas' || activeTab === 'settings';
+  const isMenuBottomActive = activeTab === 'settings';
 
   return (
     <div className="min-h-dvh w-full bg-[#f1f5fb] flex flex-col lg:flex-row">
@@ -536,7 +538,11 @@ const AdminDashboardShell = ({
             <button
               type="button"
               onClick={scrollToMobileModules}
-              className="cursor-pointer flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-xl text-[11px] font-semibold text-[#64748b] hover:text-[#0f1d38] transition-colors"
+              className={`cursor-pointer flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-xl text-[11px] font-semibold transition-colors ${
+                isMenuBottomActive
+                  ? 'bg-[#edf3ff] text-[#1f4bb3]'
+                  : 'text-[#64748b] hover:text-[#0f1d38]'
+              }`}
             >
               <svg
                 xmlns="http://www.w3.org/2000/svg"
