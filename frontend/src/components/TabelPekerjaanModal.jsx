@@ -5,6 +5,44 @@ import { buildEditableTabelPekerjaan, parseSpkJsonArray, resolveVendorRate } fro
 import ItemsBillingEditor from './ItemsBillingEditor';
 import { formatSpkStatus } from '../constants/spkStatuses';
 
+const IconEdit = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
+    <path d="M9.5 15h5.75" />
+    <path d="M12.35 3.35a1.65 1.65 0 1 1 2.35 2.35L6 14.4l-3.1.75.75-3.1 8.7-8.7Z" />
+  </svg>
+);
+
+const IconHistory = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
+    <path d="M3.25 9a5.75 5.75 0 1 0 1.68-4.07L3.25 6.6" />
+    <path d="M3.25 3.5v3.1h3.1" />
+    <path d="M9 6.25V9l2 1.25" />
+  </svg>
+);
+
+const IconInfo = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="w-[18px] h-[18px] shrink-0 text-[#1f4bb3]" aria-hidden="true">
+    <circle cx="10" cy="10" r="7.5" />
+    <path d="M10 9.25v4.25" />
+    <circle cx="10" cy="6.6" r="0.85" fill="currentColor" stroke="none" />
+  </svg>
+);
+
+const IconClock = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="w-3.5 h-3.5 shrink-0 text-[#64748b]" aria-hidden="true">
+    <circle cx="8" cy="8" r="6" />
+    <path d="M8 4.75V8l2.1 1.2" />
+  </svg>
+);
+
+const IconSave = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4 shrink-0" aria-hidden="true">
+    <path d="M4.5 3.25h8.75L16.5 6.5v9.75a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5V4.75a1.5 1.5 0 0 1 1-1.5Z" />
+    <path d="M6.5 3.25v4.5h6V3.25" />
+    <rect x="6.5" y="11.25" width="7" height="5.5" rx="0.75" />
+  </svg>
+);
+
 /** Native <dialog> modal for VENDOR field adjustments and ADMIN monitoring/correction of Lembar 5 Tabel Pekerjaan + Billing. */
 const TabelPekerjaanModal = ({ spk, initialTab = 'editor', onClose, onSaved }) => {
   const { user } = useAuth();
@@ -18,10 +56,12 @@ const TabelPekerjaanModal = ({ spk, initialTab = 'editor', onClose, onSaved }) =
   const tarifJasaPersen = resolveVendorRate(spk?.vendor);
 
   const [activeTab, setActiveTab] = useState(canEdit ? initialTab : 'history');
-  const [rows, setRows] = useState(() => buildEditableTabelPekerjaan(spk, {
-    defaultTanggalBeli: spk?.tanggalMasukBengkel || '',
-    tarifJasaPersen
-  }));
+  const [rows, setRows] = useState(() =>
+    buildEditableTabelPekerjaan(spk, {
+      defaultTanggalBeli: spk?.tanggalMasukBengkel || '',
+      tarifJasaPersen
+    })
+  );
   const [alasanPerubahan, setAlasanPerubahan] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -77,7 +117,7 @@ const TabelPekerjaanModal = ({ spk, initialTab = 'editor', onClose, onSaved }) =
       String(r.jasaService || '').trim()
     ));
     if (nonBlankRows.length === 0) {
-      setError('Tabel Pekerjaan wajib berisi minimal 1 Keterangan / Item Pekerjaan. Ketik nama pekerjaan atau klik "↺ Muat dari Laporan Sopir".');
+      setError('Tabel Pekerjaan wajib berisi minimal 1 Keterangan / Item Pekerjaan. Ketik nama pekerjaan atau klik "Muat dari Laporan Sopir".');
       return;
     }
     setSaving(true);
@@ -116,76 +156,149 @@ const TabelPekerjaanModal = ({ spk, initialTab = 'editor', onClose, onSaved }) =
         e.preventDefault();
         if (!saving) onClose?.();
       }}
-      className="m-auto p-0 rounded-xl w-[calc(100%-1.5rem)] max-w-5xl shadow-2xl border border-gray-200 bg-white max-h-[92vh] overflow-y-auto backdrop:bg-black/50 backdrop:backdrop-blur-xs print:hidden"
+      onClick={(e) => {
+        if (e.target === dialogRef.current && !saving) onClose?.();
+      }}
+      className="m-auto p-0 w-full sm:w-[calc(100%-2rem)] max-w-[1060px] min-h-dvh sm:min-h-0 max-h-dvh sm:max-h-[92dvh] rounded-none sm:rounded-[22px] shadow-[0_28px_70px_-18px_rgba(7,22,59,0.45)] border-0 sm:border sm:border-[#dce5f2] bg-[#f7faff] overflow-y-auto backdrop:bg-[#07163b]/55 backdrop:backdrop-blur-xs print:hidden"
     >
-      <div className="p-5 sm:p-6">
-        <div className="flex justify-between items-start gap-2 pb-3 border-b mb-4">
-          <div>
-            <h1 id="tabel-pekerjaan-modal-title" className="text-lg font-bold text-gray-800">
-              Tabel Pekerjaan &amp; Rincian Biaya — Lembar 5 &amp; 5B
-            </h1>
-            <p className="text-xs text-gray-500 mt-0.5">
-              No. SPK: <strong className="text-gray-800">{spk.nomorSPK || '-'}</strong> • No. Polisi:{' '}
-              <strong className="text-gray-800">{spk.vehicle?.nomor_polisi || '-'}</strong> • Bengkel:{' '}
-              <strong className="text-gray-800">{spk.vendor?.nama_bengkel || '-'}</strong> • Status:{' '}
-              <strong className="text-gray-800">{formatSpkStatus(spk.status)}</strong>
+      {/* Header Navy */}
+      <header
+        className="px-5 py-5 sm:px-7 sm:py-6 text-white relative overflow-hidden"
+        style={{
+          background: 'linear-gradient(125deg, #07163b 0%, #102a63 58%, #193e8f 100%)'
+        }}
+      >
+        <div className="relative z-10 flex items-start justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <p className="text-[10.5px] font-semibold uppercase tracking-[0.14em] text-[#9eb6e3]">
+              Dokumen SPK &nbsp;/&nbsp; Lembar 5 &amp; 5B
             </p>
+            <h1
+              id="tabel-pekerjaan-modal-title"
+              className="mt-2 text-[22px] sm:text-[26px] font-bold text-white tracking-[-0.025em] leading-tight"
+            >
+              Tabel Pekerjaan &amp; Rincian Biaya
+            </h1>
           </div>
+
           <button
             type="button"
             disabled={saving}
             onClick={onClose}
             aria-label="Tutup modal tabel pekerjaan"
-            className="cursor-pointer p-1 text-gray-400 hover:text-gray-700 font-bold text-lg leading-none disabled:opacity-50"
+            className="cursor-pointer shrink-0 w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 active:bg-white/25 border border-white/15 text-white inline-flex items-center justify-center text-base font-medium transition-colors disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
           >
             ✕
           </button>
         </div>
 
-        <div className="flex border-b mb-4 gap-1 sm:gap-2 overflow-x-auto">
-          {canEdit && (
-            <button
-              type="button"
-              onClick={() => setActiveTab('editor')}
-              className={`cursor-pointer px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold border-b-2 transition-colors whitespace-nowrap ${
-                effectiveTab === 'editor'
-                  ? 'border-blue-600 text-blue-700 bg-blue-50/50'
-                  : 'border-transparent text-gray-500 hover:text-gray-700'
-              }`}
-            >
-              ✏️ {isAdmin ? 'Koreksi / Sesuaikan Pekerjaan & Biaya' : 'Sesuaikan Pekerjaan & Biaya'}
-            </button>
-          )}
+        {/* Metadata Bar */}
+        <div className="relative z-10 mt-4 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-start gap-x-6 gap-y-2.5 text-xs">
+            <div>
+              <span className="block text-[11px] text-[#9eb6e3]">No. SPK</span>
+              <span className="block mt-0.5 font-bold text-[13.5px] text-white font-mono">
+                {spk.nomorSPK || '-'}
+              </span>
+            </div>
+            <div>
+              <span className="block text-[11px] text-[#9eb6e3]">No. Polisi</span>
+              <span className="block mt-0.5 font-bold text-[13.5px] text-white uppercase">
+                {spk.vehicle?.nomor_polisi || '-'}
+              </span>
+            </div>
+            <div className="col-span-2 sm:col-span-1 flex items-end justify-between sm:block gap-2">
+              <div className="min-w-0">
+                <span className="block text-[11px] text-[#9eb6e3]">Bengkel</span>
+                <span className="block mt-0.5 font-bold text-[13.5px] text-white truncate">
+                  {spk.vendor?.nama_bengkel || '-'}
+                </span>
+              </div>
+              <span className="sm:hidden inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11.5px] font-semibold bg-[#e6f7ee] text-[#047857] whitespace-nowrap shrink-0">
+                <span className="w-2 h-2 rounded-full bg-[#10b981]" aria-hidden="true" />
+                <span>{formatSpkStatus(spk.status)}</span>
+              </span>
+            </div>
+          </div>
+
+          <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[12px] font-semibold bg-[#e6f7ee] text-[#047857] whitespace-nowrap shrink-0">
+            <span className="w-2 h-2 rounded-full bg-[#10b981]" aria-hidden="true" />
+            <span>{formatSpkStatus(spk.status)}</span>
+          </span>
+        </div>
+      </header>
+
+      {/* Bar Tab Pill */}
+      <div
+        role="tablist"
+        aria-label="Mode tampilan tabel pekerjaan"
+        className="bg-white border-b border-[#e6ecf4] px-4 py-3 sm:px-7 grid grid-cols-2 sm:flex sm:items-center gap-2"
+      >
+        {canEdit && (
           <button
             type="button"
-            onClick={() => setActiveTab('history')}
-            className={`cursor-pointer px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold border-b-2 transition-colors whitespace-nowrap ${
-              effectiveTab === 'history'
-                ? 'border-blue-600 text-blue-700 bg-blue-50/50'
-                : 'border-transparent text-gray-500 hover:text-gray-700'
+            role="tab"
+            aria-selected={effectiveTab === 'editor'}
+            onClick={() => setActiveTab('editor')}
+            className={`cursor-pointer inline-flex items-center justify-center gap-2 px-3.5 py-2.5 sm:py-2 rounded-xl text-[12px] sm:text-[13px] font-semibold transition-colors text-left sm:text-center leading-snug focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2451b8] ${
+              effectiveTab === 'editor'
+                ? 'bg-[#1f4bb3] text-white shadow-[0_4px_12px_-3px_rgba(31,75,179,0.45)]'
+                : 'text-[#475569] hover:text-[#0f1d38] hover:bg-[#f4f7fd]'
             }`}
           >
-            📋 Riwayat Penyesuaian ({history.length})
+            <span className="hidden sm:inline-flex">
+              <IconEdit />
+            </span>
+            <span>{isAdmin ? 'Koreksi / Sesuaikan Pekerjaan & Biaya' : 'Sesuaikan Pekerjaan & Biaya'}</span>
           </button>
-        </div>
+        )}
+        <button
+          type="button"
+          role="tab"
+          aria-selected={effectiveTab === 'history'}
+          onClick={() => setActiveTab('history')}
+          className={`cursor-pointer inline-flex items-center justify-center gap-2 px-3.5 py-2.5 sm:py-2 rounded-xl text-[12px] sm:text-[13px] font-semibold transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2451b8] ${
+            effectiveTab === 'history'
+              ? 'bg-[#1f4bb3] text-white shadow-[0_4px_12px_-3px_rgba(31,75,179,0.45)]'
+              : 'text-[#475569] hover:text-[#0f1d38] hover:bg-[#f4f7fd]'
+          }`}
+        >
+          <IconHistory />
+          <span>Riwayat Penyesuaian ({history.length})</span>
+        </button>
+      </div>
 
+      {/* Konten Modal */}
+      <div className="px-4 py-5 sm:px-7 sm:py-6 space-y-4 bg-[#f7faff] sm:bg-white">
         {error && (
-          <div role="alert" className="bg-red-50 border-l-4 border-red-500 text-red-700 p-3 rounded text-sm mb-4">
+          <div role="alert" className="bg-red-50 border border-red-200 text-red-800 px-4 py-3 rounded-xl text-sm font-medium">
             {error}
           </div>
         )}
         {success && (
-          <div role="status" className="bg-emerald-50 border-l-4 border-emerald-500 text-emerald-800 p-3 rounded text-sm mb-4">
+          <div role="status" className="bg-[#ecfdf5] border border-[#bbf7d0] text-[#047857] px-4 py-3 rounded-xl text-sm font-medium">
             {success}
           </div>
         )}
 
+        {/* TAB 1: EDITOR KOREKSI PEKERJAAN & BIAYA */}
         {effectiveTab === 'editor' && canEdit && (
           <form onSubmit={handleSave} className="space-y-4">
-            <div className="bg-blue-50 border-l-4 border-blue-600 text-blue-900 p-3 rounded text-xs leading-relaxed">
-              {isVendor
-                ? 'Sesuaikan item pekerjaan, tanggal beli, biaya sparepart, dan jasa service sesuai realisasi lapangan. Daftar dugaan kerusakan awal Sopir (Lembar 1 & 4) tetap terjaga, dan perubahan langsung tersinkron ke Rektorat.'
-                : 'Mode Admin: Anda dapat mengoreksi atau mengimpor rincian item (maks 100 baris) pada Lembar 5 & 5B. Semua revisi terekam di Riwayat Monitoring.'}
+            {/* Banner Mode Admin / Vendor */}
+            <div className="rounded-2xl bg-[#eff4fc] border border-[#dce7f8] px-4 py-3.5 flex items-start gap-2.5">
+              <div className="mt-0.5">
+                <IconInfo />
+              </div>
+              <div className="min-w-0 text-xs leading-relaxed">
+                <p className="font-bold text-[#143580]">
+                  {isAdmin ? 'Mode Admin' : 'Mode Bengkel Rekanan'}
+                </p>
+                <p className="text-[#475569] mt-0.5">
+                  {isVendor
+                    ? 'Sesuaikan item pekerjaan, tanggal beli, biaya sparepart, dan jasa service sesuai realisasi lapangan. Daftar dugaan kerusakan awal Sopir (Lembar 1 & 4) tetap terjaga, dan perubahan langsung tersinkron ke Rektorat.'
+                    : 'Anda dapat mengoreksi atau mengimpor rincian item (maks. 100 baris) pada Lembar 5 & 5B. Semua revisi terekam di Riwayat Monitoring.'}
+                </p>
+              </div>
             </div>
 
             <ItemsBillingEditor
@@ -199,8 +312,9 @@ const TabelPekerjaanModal = ({ spk, initialTab = 'editor', onClose, onSaved }) =
               maxRows={100}
             />
 
+            {/* Catatan Penyesuaian */}
             <div>
-              <label htmlFor="pekerjaan-alasan-perubahan" className="block text-xs font-semibold text-gray-700 mb-1">
+              <label htmlFor="pekerjaan-alasan-perubahan" className="block text-[13px] font-bold text-[#0f1d38] mb-1.5">
                 Alasan / Catatan Penyesuaian Pekerjaan {isVendor ? '*' : '(Opsional)'}
               </label>
               <textarea
@@ -215,107 +329,142 @@ const TabelPekerjaanModal = ({ spk, initialTab = 'editor', onClose, onSaved }) =
                     ? 'Contoh: Setelah pengecekan bengkel, hanya 2 ban yang perlu diganti + penambahan spooring'
                     : 'Contoh: Koreksi rincian biaya dan tanggal beli sesuai nota final bengkel'
                 }
-                className="w-full p-2.5 border border-gray-300 rounded-lg text-sm"
+                className="w-full px-3.5 py-2.5 bg-white border border-[#d6dfec] rounded-xl text-[14px] text-[#0f1d38] placeholder:text-[#8694ab] focus:outline-none focus:border-[#2451b8] focus:ring-[3px] focus:ring-[#2451b8]/12"
               />
             </div>
 
-            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-3 border-t">
+            {/* Footer Aksi */}
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 pt-4 border-t border-[#e6ecf4]">
               <button
                 type="button"
                 disabled={saving}
                 onClick={onClose}
-                className="cursor-pointer w-full sm:w-auto px-4 py-2.5 sm:py-2 text-sm rounded-lg bg-gray-100 hover:bg-gray-200 font-medium text-gray-700"
+                className="cursor-pointer w-full sm:w-auto min-h-[44px] sm:min-h-[40px] px-5 py-2 rounded-xl bg-white hover:bg-[#f4f7fd] border border-[#d6dfec] text-[#1f4bb3] sm:text-[#334155] font-semibold text-[13.5px] transition-colors"
               >
                 Tutup
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="cursor-pointer disabled:cursor-not-allowed w-full sm:w-auto px-5 py-2.5 sm:py-2 text-sm rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-semibold disabled:opacity-60"
+                className="cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 w-full sm:w-auto min-h-[44px] sm:min-h-[40px] px-5 py-2 rounded-xl bg-gradient-to-b from-[#2856c7] to-[#214bb2] hover:from-[#224cb5] hover:to-[#1a3e99] text-white font-semibold text-[13.5px] shadow-[0_6px_16px_-4px_rgba(33,75,178,0.45)] transition-all inline-flex items-center justify-center gap-2"
               >
-                {saving ? 'Menyimpan...' : 'Simpan Tabel Pekerjaan & Biaya'}
+                <IconSave />
+                <span>{saving ? 'Menyimpan...' : 'Simpan Tabel Pekerjaan & Biaya'}</span>
               </button>
             </div>
           </form>
         )}
 
+        {/* TAB 2: RIWAYAT PENYESUAIAN */}
         {effectiveTab === 'history' && (
-          <div className="space-y-3">
+          <div className="space-y-4">
             {!canEdit && isVendor && (
-              <div className="bg-slate-50 border border-slate-200 text-slate-700 rounded-lg p-3 text-xs">
+              <div className="bg-[#f4f7fd] border border-[#dce7f8] text-[#334155] rounded-xl p-3.5 text-xs">
                 SPK ini sudah berstatus <strong>{formatSpkStatus(spk.status)}</strong>. Penyesuaian Tabel Pekerjaan oleh bengkel telah terkunci (mode baca riwayat).
               </div>
             )}
+
             {loadingHistory ? (
-              <p className="text-sm text-gray-500 animate-pulse">Memuat riwayat perubahan...</p>
+              <div className="bg-white border border-[#e3eaf5] rounded-2xl p-8 text-center">
+                <p className="text-sm text-[#64748b] animate-pulse">Memuat riwayat perubahan...</p>
+              </div>
             ) : history.length === 0 ? (
-              <p className="text-sm text-gray-500 bg-gray-50 p-4 rounded-lg border border-gray-200">
+              <div className="bg-white border border-[#e3eaf5] rounded-2xl p-6 text-center text-sm text-[#64748b]">
                 Belum ada penyesuaian Tabel Pekerjaan yang tercatat. Saat ini masih menggunakan daftar awal pengajuan.
-              </p>
+              </div>
             ) : (
-              history.map((entry, idx) => (
-                <div key={entry.id || idx} className="border border-gray-200 rounded-lg p-4 bg-gray-50 text-xs space-y-2.5">
-                  <div className="flex flex-wrap justify-between items-center gap-2 border-b pb-2">
-                    <span className="font-bold text-gray-800">
-                      {entry.actor_name}{' '}
-                      <span className="px-2 py-0.5 rounded-full bg-slate-200 text-slate-800 text-[10px]">
-                        {entry.actor_role || '-'}
-                      </span>{' '}
-                      <span className="text-gray-500 font-normal">({formatSpkStatus(entry.status)})</span>
-                    </span>
-                    <span className="text-gray-500">
-                      {entry.created_at ? new Date(entry.created_at).toLocaleString('id-ID') : '-'}
-                    </span>
-                  </div>
-                  {entry.alasan_perubahan && (
-                    <p className="text-gray-700 bg-white border border-gray-200 rounded p-2">
-                      <strong>Catatan:</strong> {entry.alasan_perubahan}
-                    </p>
-                  )}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    <div className="bg-white border border-red-200 rounded p-2.5">
-                      <p className="font-bold text-red-700 mb-1">Sebelum ({entry.sebelum.length} item)</p>
-                      <ul className="list-disc pl-4 space-y-0.5 text-gray-600">
-                        {entry.sebelum.map((r, i) => (
-                          <li key={i}>
-                            {r.jenisPekerjaan}
-                            {(r.satuan || r.kuantitas) ? ` (${r.kuantitas || '-'} ${r.satuan || ''})` : ''}
-                            {(Number(r.biayaSparepart) > 0 || Number(r.jasaService) > 0) && (
-                              <span className="text-gray-500">
-                                {' '}— Rp {((Number(r.biayaSparepart) || 0) + (Number(r.jasaService) || 0)).toLocaleString('id-ID')}
-                              </span>
-                            )}
-                          </li>
-                        ))}
-                      </ul>
+              <div className="space-y-3.5">
+                {history.map((entry, idx) => (
+                  <article
+                    key={entry.id || idx}
+                    className="bg-white border border-[#e3eaf5] rounded-2xl p-4 sm:p-5 space-y-3 shadow-[0_1px_3px_rgba(15,29,56,0.04)]"
+                  >
+                    {/* Header Kartu Riwayat */}
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                      <div>
+                        <p className="text-[14.5px] font-bold text-[#0f1d38] leading-snug">
+                          {entry.actor_name}
+                        </p>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          <span className="px-2 py-0.5 rounded-md bg-[#e8f0fe] text-[#1f4bb3] text-[10.5px] font-bold uppercase">
+                            {entry.actor_role || '-'}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-md bg-[#e6f7ee] text-[#047857] text-[11px] font-semibold">
+                            {formatSpkStatus(entry.status)}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="inline-flex items-center gap-1.5 text-[12px] text-[#64748b] tabular-nums">
+                        <IconClock />
+                        <span>
+                          {entry.created_at ? new Date(entry.created_at).toLocaleString('id-ID') : '-'}
+                        </span>
+                      </div>
                     </div>
-                    <div className="bg-white border border-emerald-200 rounded p-2.5">
-                      <p className="font-bold text-emerald-700 mb-1">Sesudah ({entry.sesudah.length} item)</p>
-                      <ul className="list-disc pl-4 space-y-0.5 text-gray-800 font-medium">
-                        {entry.sesudah.map((r, i) => (
-                          <li key={i}>
-                            {r.jenisPekerjaan}
-                            {(r.satuan || r.kuantitas) ? ` (${r.kuantitas || '-'} ${r.satuan || ''})` : ''}
-                            {(Number(r.biayaSparepart) > 0 || Number(r.jasaService) > 0) && (
-                              <span className="text-emerald-700">
-                                {' '}— Rp {((Number(r.biayaSparepart) || 0) + (Number(r.jasaService) || 0)).toLocaleString('id-ID')}
-                                {r.jasaManual ? ' [Manual]' : ''}
-                              </span>
-                            )}
-                          </li>
-                        ))}
-                      </ul>
+
+                    {/* Catatan */}
+                    {entry.alasan_perubahan && (
+                      <div className="rounded-xl bg-[#f8fafd] border border-[#e6ecf4] px-3.5 py-2.5 text-[12.5px] text-[#334155]">
+                        <span className="block sm:inline font-bold text-[#0f1d38] sm:mr-1.5">
+                          Catatan<span className="hidden sm:inline">:</span>
+                        </span>
+                        <span className="block sm:inline mt-0.5 sm:mt-0">{entry.alasan_perubahan}</span>
+                      </div>
+                    )}
+
+                    {/* Perbandingan Sebelum vs Sesudah */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-[12.5px]">
+                      <div className="rounded-xl bg-[#fff5f5] border border-[#fecaca] p-3.5">
+                        <p className="font-bold text-[#b91c1c] mb-1.5">
+                          Sebelum ({entry.sebelum.length} item)
+                        </p>
+                        <ul className="list-disc pl-4 space-y-1 text-[#334155]">
+                          {entry.sebelum.map((r, i) => (
+                            <li key={i} className="leading-relaxed">
+                              {r.jenisPekerjaan}
+                              {(r.satuan || r.kuantitas) ? ` (${r.kuantitas || '-'} ${r.satuan || ''})` : ''}
+                              {(Number(r.biayaSparepart) > 0 || Number(r.jasaService) > 0) && (
+                                <span className="text-[#b91c1c] font-semibold">
+                                  {' '}— Rp {((Number(r.biayaSparepart) || 0) + (Number(r.jasaService) || 0)).toLocaleString('id-ID')}
+                                </span>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+
+                      <div className="rounded-xl bg-[#f0fdf4] border border-[#bbf7d0] p-3.5">
+                        <p className="font-bold text-[#047857] mb-1.5">
+                          Sesudah ({entry.sesudah.length} item)
+                        </p>
+                        <ul className="list-disc pl-4 space-y-1 text-[#0f1d38] font-medium">
+                          {entry.sesudah.map((r, i) => (
+                            <li key={i} className="leading-relaxed">
+                              {r.jenisPekerjaan}
+                              {(r.satuan || r.kuantitas) ? ` (${r.kuantitas || '-'} ${r.satuan || ''})` : ''}
+                              {(Number(r.biayaSparepart) > 0 || Number(r.jasaService) > 0) && (
+                                <span className="text-[#047857] font-semibold">
+                                  {' '}— Rp {((Number(r.biayaSparepart) || 0) + (Number(r.jasaService) || 0)).toLocaleString('id-ID')}
+                                  {r.jasaManual ? ' [Manual]' : ''}
+                                </span>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
                     </div>
-                  </div>
-                </div>
-              ))
+                  </article>
+                ))}
+              </div>
             )}
-            <div className="flex justify-end pt-3 border-t">
+
+            <div className="flex justify-end pt-4 border-t border-[#e6ecf4]">
               <button
                 type="button"
                 autoFocus
                 onClick={onClose}
-                className="cursor-pointer px-4 py-2 text-sm rounded-lg bg-gray-100 hover:bg-gray-200 font-medium text-gray-700"
+                className="cursor-pointer w-full sm:w-auto min-h-[44px] sm:min-h-[40px] px-5 py-2 rounded-xl bg-white hover:bg-[#f4f7fd] border border-[#d6dfec] text-[#1f4bb3] sm:text-[#334155] font-semibold text-[13.5px] transition-colors"
               >
                 Tutup
               </button>

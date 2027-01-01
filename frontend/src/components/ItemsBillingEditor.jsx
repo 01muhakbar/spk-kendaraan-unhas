@@ -12,6 +12,34 @@ import {
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
+const IconRefresh = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
+    <path d="M3.25 9a5.75 5.75 0 1 0 1.68-4.07L3.25 6.6" />
+    <path d="M3.25 3.5v3.1h3.1" />
+  </svg>
+);
+
+const IconDoc = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
+    <path d="M5 2.5h5L13.75 6.25v9.25a1.25 1.25 0 0 1-1.25 1.25H5A1.25 1.25 0 0 1 3.75 15.5V3.75A1.25 1.25 0 0 1 5 2.5Z" />
+    <path d="M10 2.5v3.75h3.75M6.5 9.5h5M6.5 12.25h3.25" />
+  </svg>
+);
+
+const IconUpload = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
+    <path d="M9 12V3.5" />
+    <path d="m5.75 6.75 3.25-3.25 3.25 3.25" />
+    <path d="M3.25 12v1.75A1.25 1.25 0 0 0 4.5 15h9a1.25 1.25 0 0 0 1.25-1.25V12" />
+  </svg>
+);
+
+const IconPlus = () => (
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="w-3.5 h-3.5 shrink-0" aria-hidden="true">
+    <path d="M8 3.25v9.5M3.25 8h9.5" />
+  </svg>
+);
+
 /**
  * Reusable itemized billing & realization table editor (up to 100 rows) with:
  * - Dynamic vendor service rate (e.g. Jasa Service 10%)
@@ -19,6 +47,7 @@ const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
  * - Indicative unit price hint (read-only)
  * - Chronology soft warning when Tanggal Beli is outside Masuk..Selesai
  * - Built-in CSV Dry-Run Preview Importer & Template downloader
+ * - Responsive desktop table & mobile card layout
  */
 const ItemsBillingEditor = ({
   rows,
@@ -45,6 +74,26 @@ const ItemsBillingEditor = ({
     if (!name) return false;
     return !rows.some((r) => String(r?.jenisPekerjaan || '').trim().toLowerCase() === name);
   });
+
+  const makeEmptyRow = () => ({
+    tanggalBeli: tanggalMasukBengkel || '',
+    jenisPekerjaan: '',
+    satuan: '',
+    kuantitas: '',
+    biayaSparepart: '',
+    jasaService: '',
+    jasaManual: false,
+    catatanJasaManual: ''
+  });
+
+  const isRowEmpty = (row) => (
+    !String(row?.jenisPekerjaan || '').trim() &&
+    !String(row?.satuan || '').trim() &&
+    !String(row?.kuantitas || '').trim() &&
+    !String(row?.biayaSparepart || '').trim() &&
+    !String(row?.jasaService || '').trim() &&
+    !String(row?.catatanJasaManual || '').trim()
+  );
 
   const handlePullApprovedItems = () => {
     if (missingApprovedItems.length === 0) return;
@@ -127,26 +176,6 @@ const ItemsBillingEditor = ({
     }));
   };
 
-  const makeEmptyRow = () => ({
-    tanggalBeli: tanggalMasukBengkel || '',
-    jenisPekerjaan: '',
-    satuan: '',
-    kuantitas: '',
-    biayaSparepart: '',
-    jasaService: '',
-    jasaManual: false,
-    catatanJasaManual: ''
-  });
-
-  const isRowEmpty = (row) => (
-    !String(row?.jenisPekerjaan || '').trim() &&
-    !String(row?.satuan || '').trim() &&
-    !String(row?.kuantitas || '').trim() &&
-    !String(row?.biayaSparepart || '').trim() &&
-    !String(row?.jasaService || '').trim() &&
-    !String(row?.catatanJasaManual || '').trim()
-  );
-
   const addRow = () => {
     if (rows.length >= maxRows) return;
     onChangeRows([...rows, makeEmptyRow()]);
@@ -154,7 +183,6 @@ const ItemsBillingEditor = ({
 
   const removeRow = (idx) => {
     if (rows.length <= 1) {
-      // Minimal 1 baris wajib ada: jika tinggal 1 baris, tombol Aksi mengosongkan isi baris tersebut
       onChangeRows([makeEmptyRow()]);
       return;
     }
@@ -221,27 +249,38 @@ const ItemsBillingEditor = ({
     setCsvFileName('');
   };
 
+  const cellInputClass =
+    'w-full min-h-[38px] px-2.5 py-1.5 bg-[#f8fafd] focus:bg-white border border-[#d6dfec] rounded-lg text-[12.5px] text-[#0f1d38] placeholder:text-[#8694ab] transition-colors focus:outline-none focus:border-[#2451b8] focus:ring-2 focus:ring-[#2451b8]/12 disabled:bg-[#f1f5f9]';
+  const mobileInputClass =
+    'w-full min-h-[44px] px-3 py-2 bg-[#f8fafd] focus:bg-white border border-[#d6dfec] rounded-xl text-[15px] text-[#0f1d38] placeholder:text-[#8694ab] transition-colors focus:outline-none focus:border-[#2451b8] focus:ring-2 focus:ring-[#2451b8]/12 disabled:bg-[#f1f5f9]';
+
   return (
-    <div className="space-y-3">
-      {/* Toolbar CSV & Info Tarif */}
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
-        <div className="text-xs text-slate-700">
-          <span className="font-semibold">Tarif Jasa Service Bengkel:</span>{' '}
-          <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 font-bold">
-            {tarifJasaPersen}%
-          </span>{' '}
-          <span className="text-slate-500">(bukan PPN • input Sparepart = total per baris)</span>
+    <div className="space-y-4">
+      {/* Kartu Toolbar Tarif Jasa & Import CSV */}
+      <div className="rounded-2xl bg-white border border-[#e3eaf5] p-3.5 sm:p-4 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2.5 text-xs">
+          <div className="flex items-center justify-between sm:justify-start gap-2">
+            <span className="font-bold text-[#0f1d38] text-[13px]">Tarif Jasa Service Bengkel</span>
+            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#e8f0fe] text-[#1f4bb3] font-bold text-[11.5px]">
+              {tarifJasaPersen}%
+            </span>
+          </div>
+          <span className="text-[#64748b] text-[11.5px] sm:text-[12px]">
+            Bukan PPN · Input Sparepart = total per baris
+          </span>
         </div>
-        <div className="flex flex-wrap items-center gap-1.5">
+
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
           {missingApprovedItems.length > 0 && (
             <button
               type="button"
               disabled={disabled}
               onClick={handlePullApprovedItems}
-              className="cursor-pointer disabled:opacity-50 px-2.5 py-1 text-xs font-semibold rounded-md bg-emerald-50 border border-emerald-300 hover:bg-emerald-100 text-emerald-900"
+              className="col-span-2 sm:col-span-1 cursor-pointer disabled:opacity-50 min-h-[40px] sm:min-h-[36px] px-3.5 py-2 sm:py-1.5 text-[12.5px] font-semibold rounded-xl bg-[#ecfdf5] border border-[#a7f3d0] hover:bg-[#d1fae5] text-[#047857] inline-flex items-center justify-center gap-1.5 transition-colors"
               title="Tarik otomatis item tambahan biaya yang telah disetujui Admin"
             >
-              + Tarik Item Disetujui ({missingApprovedItems.length})
+              <IconPlus />
+              <span>Tarik Item Disetujui ({missingApprovedItems.length})</span>
             </button>
           )}
           {cleanDriverItems.length > 0 && (
@@ -249,27 +288,30 @@ const ItemsBillingEditor = ({
               type="button"
               disabled={disabled}
               onClick={handleRestoreFromDriverReport}
-              className="cursor-pointer disabled:opacity-50 px-2.5 py-1 text-xs font-semibold rounded-md bg-amber-50 border border-amber-300 hover:bg-amber-100 text-amber-900"
+              className="col-span-2 sm:col-span-1 cursor-pointer disabled:opacity-50 min-h-[40px] sm:min-h-[36px] px-3.5 py-2 sm:py-1.5 text-[12.5px] font-semibold rounded-xl bg-[#fff8e6] border border-[#f5d58c] hover:bg-[#fef0cc] text-[#8a4b08] inline-flex items-center justify-center gap-1.5 transition-colors"
               title="Kembalikan daftar item pekerjaan sesuai laporan awal sopir (biaya direset ke Rp 0)"
             >
-              ↺ Muat dari Laporan Sopir ({cleanDriverItems.length})
+              <IconRefresh />
+              <span>Muat dari Laporan Sopir ({cleanDriverItems.length})</span>
             </button>
           )}
           <button
             type="button"
             disabled={disabled}
             onClick={handleDownloadTemplate}
-            className="cursor-pointer disabled:opacity-50 px-2.5 py-1 text-xs font-semibold rounded-md bg-white border border-gray-300 hover:bg-gray-100 text-gray-700"
+            className="cursor-pointer disabled:opacity-50 min-h-[40px] sm:min-h-[36px] px-3.5 py-2 sm:py-1.5 text-[12.5px] font-semibold rounded-xl bg-white border border-[#d6dfec] hover:bg-[#f4f7fd] text-[#182640] inline-flex items-center justify-center gap-1.5 transition-colors"
           >
-            📄 Template CSV
+            <IconDoc />
+            <span>Template CSV</span>
           </button>
           <button
             type="button"
             disabled={disabled}
             onClick={() => fileInputRef.current?.click()}
-            className="cursor-pointer disabled:opacity-50 px-2.5 py-1 text-xs font-semibold rounded-md bg-indigo-50 border border-indigo-200 hover:bg-indigo-100 text-indigo-700"
+            className="cursor-pointer disabled:opacity-50 min-h-[40px] sm:min-h-[36px] px-3.5 py-2 sm:py-1.5 text-[12.5px] font-semibold rounded-xl bg-[#eff4fc] border border-[#cfe0fa] hover:bg-[#e1ecfb] text-[#1f4bb3] inline-flex items-center justify-center gap-1.5 transition-colors text-center leading-tight"
           >
-            📥 Import CSV Item (Dry-Run)
+            <IconUpload />
+            <span>Import CSV Item (Dry-Run)</span>
           </button>
           <input
             ref={fileInputRef}
@@ -283,12 +325,12 @@ const ItemsBillingEditor = ({
       </div>
 
       {restoredNotice && (
-        <div role="status" className="bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-lg px-3 py-2 text-xs flex items-center justify-between gap-2">
+        <div role="status" className="bg-[#ecfdf5] border border-[#bbf7d0] text-[#047857] rounded-xl px-3.5 py-2.5 text-xs font-medium flex items-center justify-between gap-2">
           <span>✓ {restoredNotice}</span>
           <button
             type="button"
             onClick={() => setRestoredNotice('')}
-            className="cursor-pointer font-bold text-emerald-700 hover:text-emerald-900"
+            className="cursor-pointer font-bold text-[#047857] hover:text-[#065f46]"
             aria-label="Tutup pemberitahuan"
           >
             ✕
@@ -298,13 +340,13 @@ const ItemsBillingEditor = ({
 
       {/* Dry-Run Preview Panel */}
       {dryRun && (
-        <div className="border-2 border-indigo-300 bg-indigo-50/60 rounded-xl p-3.5 space-y-2.5 text-xs">
+        <div className="border-2 border-[#a5c0f7] bg-[#eff4fc] rounded-2xl p-4 space-y-2.5 text-xs">
           <div className="flex items-start justify-between gap-2">
             <div>
-              <p className="font-bold text-indigo-900">
+              <p className="font-bold text-[#143580]">
                 Pratinjau Validasi Import CSV (Dry-Run): <span className="font-mono">{csvFileName}</span>
               </p>
-              <p className="text-indigo-800 mt-0.5">
+              <p className="text-[#334155] mt-0.5">
                 Valid: <strong>{dryRun.rows.length} baris</strong> • Error:{' '}
                 <strong className={dryRun.errors.length > 0 ? 'text-red-700' : 'text-emerald-700'}>{dryRun.errors.length}</strong> • Soft Warning:{' '}
                 <strong className={dryRun.warnings.length > 0 ? 'text-amber-700' : 'text-emerald-700'}>{dryRun.warnings.length}</strong>
@@ -313,7 +355,7 @@ const ItemsBillingEditor = ({
             <button
               type="button"
               onClick={() => { setDryRun(null); setCsvFileName(''); }}
-              className="cursor-pointer text-gray-500 hover:text-gray-800 font-bold px-1"
+              className="cursor-pointer text-[#64748b] hover:text-[#0f1d38] font-bold px-1"
               aria-label="Tutup pratinjau CSV"
             >
               ✕
@@ -321,7 +363,7 @@ const ItemsBillingEditor = ({
           </div>
 
           {dryRun.errors.length > 0 && (
-            <div role="alert" className="bg-red-50 border border-red-200 rounded-lg p-2.5 text-red-800 space-y-1 max-h-28 overflow-y-auto">
+            <div role="alert" className="bg-red-50 border border-red-200 rounded-xl p-2.5 text-red-800 space-y-1 max-h-28 overflow-y-auto">
               <p className="font-bold">Baris bermasalah (dilewati otomatis):</p>
               <ul className="list-disc pl-4 space-y-0.5">
                 {dryRun.errors.map((err, idx) => <li key={idx}>{err}</li>)}
@@ -330,7 +372,7 @@ const ItemsBillingEditor = ({
           )}
 
           {dryRun.warnings.length > 0 && (
-            <div role="status" className="bg-amber-50 border border-amber-200 rounded-lg p-2.5 text-amber-900 space-y-1 max-h-28 overflow-y-auto">
+            <div role="status" className="bg-amber-50 border border-amber-200 rounded-xl p-2.5 text-amber-900 space-y-1 max-h-28 overflow-y-auto">
               <p className="font-bold">Peringatan Lunak (tetap dapat disimpan):</p>
               <ul className="list-disc pl-4 space-y-0.5">
                 {dryRun.warnings.map((w, idx) => <li key={idx}>{w}</li>)}
@@ -339,24 +381,24 @@ const ItemsBillingEditor = ({
           )}
 
           {dryRun.rows.length > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-indigo-200 rounded-lg p-2.5">
-              <div className="flex flex-wrap gap-3 text-gray-700">
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-[#d6e2f5] rounded-xl p-3">
+              <div className="flex flex-wrap gap-3 text-[#334155]">
                 <span>Sparepart: <strong>Rp {dryRun.summary.subtotalSparepart.toLocaleString('id-ID')}</strong></span>
                 <span>Jasa ({tarifJasaPersen}%): <strong>Rp {dryRun.summary.subtotalJasa.toLocaleString('id-ID')}</strong></span>
-                <span className="text-emerald-800">Grand Total: <strong>Rp {dryRun.summary.grandTotal.toLocaleString('id-ID')}</strong></span>
+                <span className="text-[#047857]">Grand Total: <strong>Rp {dryRun.summary.grandTotal.toLocaleString('id-ID')}</strong></span>
               </div>
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={() => applyDryRunRows('append')}
-                  className="cursor-pointer px-3 py-1.5 rounded-lg bg-white border border-indigo-300 text-indigo-700 font-semibold hover:bg-indigo-50"
+                  className="cursor-pointer px-3 py-1.5 rounded-lg bg-white border border-[#cfe0fa] text-[#1f4bb3] font-semibold hover:bg-[#eff4fc]"
                 >
                   + Tambah ke Daftar
                 </button>
                 <button
                   type="button"
                   onClick={() => applyDryRunRows('replace')}
-                  className="cursor-pointer px-3 py-1.5 rounded-lg bg-indigo-700 text-white font-semibold hover:bg-indigo-800"
+                  className="cursor-pointer px-3 py-1.5 rounded-lg bg-[#1f4bb3] text-white font-semibold hover:bg-[#193d94]"
                 >
                   ✓ Ganti Seluruh Baris ({dryRun.rows.length})
                 </button>
@@ -366,28 +408,250 @@ const ItemsBillingEditor = ({
         </div>
       )}
 
-      {/* Scrollable Semantic Responsive Table */}
+      {/* Mobile Cards (< md) */}
+      <div className="md:hidden space-y-3">
+        {rows.map((row, idx) => {
+          const sp = Number(row.biayaSparepart) || 0;
+          const js = Number(row.jasaService) || 0;
+          const lineTotal = sp + js;
+          const unitIndicative = computeIndicativeUnitPrice(sp, row.kuantitas);
+          const needsReason = requiresManualJasaReason({
+            biayaSparepart: sp,
+            jasaService: js,
+            tarifJasaPersen,
+            jasaManual: row.jasaManual
+          });
+          const qtySuggestion = detectEmbeddedQtyUnit(row.jenisPekerjaan);
+          const showQtySuggestion = Boolean(
+            qtySuggestion && (
+              !String(row.kuantitas || '').trim() ||
+              String(row.kuantitas || '').trim() !== qtySuggestion.qty ||
+              !String(row.satuan || '').trim()
+            )
+          );
+          const outOfRange = Boolean(
+            row.tanggalBeli &&
+            ISO_DATE_RE.test(row.tanggalBeli) &&
+            (
+              (tanggalMasukBengkel && ISO_DATE_RE.test(tanggalMasukBengkel) && row.tanggalBeli < tanggalMasukBengkel) ||
+              (tanggalSelesaiBengkel && ISO_DATE_RE.test(tanggalSelesaiBengkel) && row.tanggalBeli > tanggalSelesaiBengkel)
+            )
+          );
+          const isOnlyRow = rows.length <= 1;
+          const cannotClear = isOnlyRow && isRowEmpty(row);
+
+          return (
+            <div key={idx} className="rounded-2xl border border-[#e3eaf5] bg-white p-4 space-y-3 shadow-[0_1px_2px_rgba(15,29,56,0.03)]">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#edf2f8]">
+                <span className="text-[14px] font-bold text-[#1f4bb3]">
+                  Pekerjaan {String(idx + 1).padStart(2, '0')}
+                </span>
+                <button
+                  type="button"
+                  disabled={disabled || cannotClear}
+                  onClick={() => removeRow(idx)}
+                  className="cursor-pointer w-8 h-8 inline-flex items-center justify-center rounded-lg bg-[#fef2f2] hover:bg-[#fee2e2] text-[#dc2626] font-bold text-xs disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
+                  aria-label={isOnlyRow ? 'Kosongkan isi baris pekerjaan 1' : `Hapus pekerjaan ${idx + 1}`}
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div>
+                <label htmlFor={`bill-tgl-m-${idx}`} className="block text-[12px] font-semibold text-[#182640] mb-1">
+                  Tgl Beli
+                </label>
+                <input
+                  id={`bill-tgl-m-${idx}`}
+                  type="date"
+                  disabled={disabled}
+                  value={row.tanggalBeli || ''}
+                  onChange={(e) => handleFieldChange(idx, 'tanggalBeli', e.target.value)}
+                  className={`${mobileInputClass} ${outOfRange ? 'border-amber-400 bg-amber-50/50' : ''}`}
+                />
+                {outOfRange && (
+                  <p className="text-[11px] text-amber-700 mt-1">
+                    Di luar rentang Masuk–Selesai (tetap valid)
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label htmlFor={`bill-item-m-${idx}`} className="block text-[12px] font-semibold text-[#182640] mb-1">
+                  Keterangan / Item Pekerjaan <span className="text-[#dc2626]" aria-hidden="true">*</span>
+                </label>
+                <textarea
+                  id={`bill-item-m-${idx}`}
+                  rows={2}
+                  maxLength={250}
+                  disabled={disabled}
+                  value={row.jenisPekerjaan}
+                  onChange={(e) => handleFieldChange(idx, 'jenisPekerjaan', e.target.value)}
+                  placeholder="Contoh: Aki GS 55D23L / Busi Vios / Oli 5W-30"
+                  className={`${mobileInputClass} leading-snug resize-y min-h-[64px]`}
+                />
+                {showQtySuggestion && (
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => applySplitQtyUnit(idx, qtySuggestion)}
+                    className="cursor-pointer mt-2 w-full text-left px-3 py-2 rounded-xl bg-[#fff8e6] hover:bg-[#fef0cc] border border-[#f5d58c] text-[11.5px] text-[#8a4b08] transition-colors disabled:opacity-50"
+                  >
+                    Terdeteksi <strong>{qtySuggestion.rawMatch}</strong> ·{' '}
+                    <span className="font-bold text-[#9a4b0b]">
+                      Pecah → Qty: {qtySuggestion.qty}, {qtySuggestion.unit}
+                    </span>
+                  </button>
+                )}
+                {row.jasaManual && (
+                  <div className="mt-2">
+                    <input
+                      type="text"
+                      maxLength={200}
+                      required={needsReason}
+                      disabled={disabled}
+                      aria-label={`Alasan jasa manual baris ${idx + 1}`}
+                      value={row.catatanJasaManual || ''}
+                      onChange={(e) => handleFieldChange(idx, 'catatanJasaManual', e.target.value)}
+                      placeholder={
+                        needsReason
+                          ? 'Alasan jasa manual (Wajib: mis. pasang khusus / borongan)...'
+                          : 'Alasan jasa manual (Opsional)...'
+                      }
+                      className={`w-full px-3 py-2 border rounded-xl text-xs ${
+                        needsReason && String(row.catatanJasaManual || '').trim().length < 3
+                          ? 'border-amber-500 bg-amber-50/70 placeholder:text-amber-800'
+                          : 'border-amber-300 bg-amber-50/40'
+                      }`}
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label htmlFor={`bill-qty-m-${idx}`} className="block text-[12px] font-semibold text-[#182640] mb-1">
+                    Qty
+                  </label>
+                  <input
+                    id={`bill-qty-m-${idx}`}
+                    type="text"
+                    inputMode="decimal"
+                    maxLength={30}
+                    disabled={disabled}
+                    value={row.kuantitas}
+                    onChange={(e) => handleFieldChange(idx, 'kuantitas', e.target.value)}
+                    placeholder="1"
+                    className={mobileInputClass}
+                  />
+                </div>
+                <div>
+                  <label htmlFor={`bill-sat-m-${idx}`} className="block text-[12px] font-semibold text-[#182640] mb-1">
+                    Satuan
+                  </label>
+                  <input
+                    id={`bill-sat-m-${idx}`}
+                    type="text"
+                    maxLength={50}
+                    disabled={disabled}
+                    value={row.satuan}
+                    onChange={(e) => handleFieldChange(idx, 'satuan', e.target.value)}
+                    placeholder="pcs"
+                    className={mobileInputClass}
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label htmlFor={`bill-sp-m-${idx}`} className="block text-[12px] font-semibold text-[#182640] mb-1">
+                    Sparepart (Rp)
+                  </label>
+                  <input
+                    id={`bill-sp-m-${idx}`}
+                    type="text"
+                    inputMode="numeric"
+                    disabled={disabled}
+                    value={formatRibuanId(row.biayaSparepart)}
+                    onChange={(e) => handleFieldChange(idx, 'biayaSparepart', e.target.value)}
+                    placeholder="0"
+                    className={`${mobileInputClass} text-right font-mono tabular-nums`}
+                  />
+                  {unitIndicative !== null && (
+                    <p className="text-[10.5px] text-[#64748b] text-right mt-1">
+                      @ Rp {unitIndicative.toLocaleString('id-ID')}{row.satuan ? `/${row.satuan}` : ''}
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <label htmlFor={`bill-js-m-${idx}`} className="block text-[12px] font-semibold text-[#182640] mb-1">
+                    Jasa ({tarifJasaPersen}%)
+                  </label>
+                  <input
+                    id={`bill-js-m-${idx}`}
+                    type="text"
+                    inputMode="numeric"
+                    disabled={disabled}
+                    value={formatRibuanId(row.jasaService)}
+                    onChange={(e) => handleFieldChange(idx, 'jasaService', e.target.value)}
+                    placeholder="0"
+                    className={`${mobileInputClass} text-right font-mono tabular-nums ${
+                      row.jasaManual ? 'border-amber-400 bg-amber-50/50' : ''
+                    }`}
+                  />
+                  {row.jasaManual && (
+                    <div className="flex items-center justify-end gap-1.5 mt-1">
+                      <span className="inline-flex px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-bold">
+                        Manual
+                      </span>
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => resetRowJasaAuto(idx)}
+                        className="cursor-pointer text-[10.5px] text-[#1f4bb3] hover:underline font-semibold"
+                      >
+                        ↺ {tarifJasaPersen}%
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-[#f4f7fd] border border-[#e3eaf5] px-3.5 py-2.5 flex items-center justify-between gap-2 text-[13px]">
+                <span className="font-semibold text-[#182640]">Jumlah (Rp)</span>
+                <span className="font-bold font-mono text-[#0f1d38] tabular-nums">
+                  {lineTotal > 0 ? `Rp ${lineTotal.toLocaleString('id-ID')}` : '—'}
+                </span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Desktop Table (>= md) */}
       <div
         tabIndex={0}
         role="region"
         aria-label="Tabel rincian pekerjaan dan biaya perbaikan"
-        className="overflow-x-auto border border-gray-200 rounded-lg bg-white max-h-[380px] overflow-y-auto"
+        className="hidden md:block overflow-x-auto border border-[#e3eaf5] rounded-2xl bg-white max-h-[380px] overflow-y-auto focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2451b8]"
       >
         <table className="w-full min-w-[820px] text-left text-xs border-collapse">
-          <thead className="bg-gray-100 border-b border-gray-200 text-gray-700 sticky top-0 z-10">
+          <thead className="bg-[#f8fafd] border-b border-[#e6ecf4] text-[#475569] text-[12px] font-semibold sticky top-0 z-10">
             <tr>
-              <th scope="col" className="p-2 text-center w-8">No</th>
-              <th scope="col" className="p-2 w-[116px]">Tgl Beli</th>
-              <th scope="col" className="p-2 min-w-[190px]">Keterangan / Item Pekerjaan *</th>
-              <th scope="col" className="p-2 w-14 text-center">Qty</th>
-              <th scope="col" className="p-2 w-20">Satuan</th>
-              <th scope="col" className="p-2 w-[128px] text-right">Sparepart (Rp)</th>
-              <th scope="col" className="p-2 w-[128px] text-right">Jasa ({tarifJasaPersen}%)</th>
-              <th scope="col" className="p-2 w-[112px] text-right">Jumlah (Rp)</th>
-              <th scope="col" className="p-2 w-9 text-center">Aksi</th>
+              <th scope="col" className="py-3 px-2.5 text-center w-9">No</th>
+              <th scope="col" className="py-3 px-2 w-[126px]">Tgl Beli</th>
+              <th scope="col" className="py-3 px-2 min-w-[220px]">
+                Keterangan / Item Pekerjaan <span className="text-[#dc2626]">*</span>
+              </th>
+              <th scope="col" className="py-3 px-1.5 w-16 text-center">Qty</th>
+              <th scope="col" className="py-3 px-1.5 w-20">Satuan</th>
+              <th scope="col" className="py-3 px-2 w-[126px] text-right">Sparepart (Rp)</th>
+              <th scope="col" className="py-3 px-2 w-[116px] text-right">Jasa ({tarifJasaPersen}%)</th>
+              <th scope="col" className="py-3 px-2 w-[112px] text-right">Jumlah (Rp)</th>
+              <th scope="col" className="py-3 px-2 w-12 text-center">Aksi</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-gray-100">
+          <tbody className="divide-y divide-[#edf2f8]">
             {rows.map((row, idx) => {
               const sp = Number(row.biayaSparepart) || 0;
               const js = Number(row.jasaService) || 0;
@@ -417,51 +681,49 @@ const ItemsBillingEditor = ({
               );
 
               return (
-                <tr key={idx} className="align-top hover:bg-slate-50/70">
-                  <td className="p-1.5 text-center text-gray-500 font-semibold pt-2.5">{idx + 1}</td>
-                  <td className="p-1.5">
+                <tr key={idx} className="align-top hover:bg-[#fafcff]">
+                  <td className="py-3 px-2.5 text-center text-[#64748b] font-semibold pt-4">{idx + 1}</td>
+                  <td className="py-2.5 px-2">
                     <input
                       type="date"
                       disabled={disabled}
                       aria-label={`Tanggal beli baris ${idx + 1}`}
                       value={row.tanggalBeli || ''}
                       onChange={(e) => handleFieldChange(idx, 'tanggalBeli', e.target.value)}
-                      className={`w-full p-1.5 border rounded text-xs bg-white ${
-                        outOfRange ? 'border-amber-400 bg-amber-50/50' : 'border-gray-300'
-                      }`}
+                      className={`${cellInputClass} ${outOfRange ? 'border-amber-400 bg-amber-50/50' : ''}`}
                     />
                     {outOfRange && (
-                      <p className="text-[10px] text-amber-700 mt-0.5 leading-tight">
-                        ⚠ Di luar rentang Masuk–Selesai (tetap valid)
+                      <p className="text-[10px] text-amber-700 mt-1 leading-tight">
+                        Di luar rentang Masuk–Selesai (tetap valid)
                       </p>
                     )}
                   </td>
-                  <td className="p-1.5">
+                  <td className="py-2.5 px-2">
                     <textarea
-                      rows={2}
+                      rows={1}
                       maxLength={250}
                       disabled={disabled}
                       aria-label={`Jenis pekerjaan baris ${idx + 1}`}
                       value={row.jenisPekerjaan}
                       onChange={(e) => handleFieldChange(idx, 'jenisPekerjaan', e.target.value)}
                       placeholder="Contoh: Aki GS 55D23L / Busi Vios / Oli 5W-30"
-                      className="w-full p-1.5 border border-gray-300 rounded text-xs bg-white leading-snug resize-y min-h-[42px]"
+                      className={`${cellInputClass} leading-snug resize-y min-h-[38px]`}
                     />
                     {showQtySuggestion && (
-                      <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5">
-                        <span>Terdeteksi <strong>{qtySuggestion.rawMatch}</strong></span>
-                        <button
-                          type="button"
-                          disabled={disabled}
-                          onClick={() => applySplitQtyUnit(idx, qtySuggestion)}
-                          className="cursor-pointer font-bold text-blue-700 hover:underline disabled:opacity-50"
-                        >
-                          ✨ Pecah → Qty: {qtySuggestion.qty}, {qtySuggestion.unit}
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => applySplitQtyUnit(idx, qtySuggestion)}
+                        className="cursor-pointer mt-1.5 w-full text-left px-2.5 py-1.5 rounded-lg bg-[#fff8e6] hover:bg-[#fef0cc] border border-[#f5d58c] text-[11px] text-[#8a4b08] transition-colors disabled:opacity-50"
+                      >
+                        Terdeteksi <strong>{qtySuggestion.rawMatch}</strong> ·{' '}
+                        <span className="font-bold text-[#9a4b0b]">
+                          Pecah → Qty: {qtySuggestion.qty}, {qtySuggestion.unit}
+                        </span>
+                      </button>
                     )}
                     {row.jasaManual && (
-                      <div className="mt-1">
+                      <div className="mt-1.5">
                         <input
                           type="text"
                           maxLength={200}
@@ -475,7 +737,7 @@ const ItemsBillingEditor = ({
                               ? 'Alasan jasa manual (Wajib: mis. pasang khusus / borongan / derek)...'
                               : 'Alasan jasa manual (Opsional: mis. pembulatan / penyesuaian)...'
                           }
-                          className={`w-full px-2 py-1 border rounded text-[11px] ${
+                          className={`w-full px-2.5 py-1.5 border rounded-lg text-[11px] ${
                             needsReason && String(row.catatanJasaManual || '').trim().length < 3
                               ? 'border-amber-500 bg-amber-50/70 placeholder:text-amber-800'
                               : 'border-amber-300 bg-amber-50/40'
@@ -484,7 +746,7 @@ const ItemsBillingEditor = ({
                       </div>
                     )}
                   </td>
-                  <td className="p-1.5">
+                  <td className="py-2.5 px-1.5">
                     <input
                       type="text"
                       inputMode="decimal"
@@ -494,10 +756,10 @@ const ItemsBillingEditor = ({
                       value={row.kuantitas}
                       onChange={(e) => handleFieldChange(idx, 'kuantitas', e.target.value)}
                       placeholder="1"
-                      className="w-full p-1.5 border border-gray-300 rounded text-xs bg-white text-center"
+                      className={`${cellInputClass} text-center`}
                     />
                   </td>
-                  <td className="p-1.5">
+                  <td className="py-2.5 px-1.5">
                     <input
                       type="text"
                       maxLength={50}
@@ -506,10 +768,10 @@ const ItemsBillingEditor = ({
                       value={row.satuan}
                       onChange={(e) => handleFieldChange(idx, 'satuan', e.target.value)}
                       placeholder="pcs"
-                      className="w-full p-1.5 border border-gray-300 rounded text-xs bg-white"
+                      className={cellInputClass}
                     />
                   </td>
-                  <td className="p-1.5">
+                  <td className="py-2.5 px-2">
                     <input
                       type="text"
                       inputMode="numeric"
@@ -518,15 +780,15 @@ const ItemsBillingEditor = ({
                       value={formatRibuanId(row.biayaSparepart)}
                       onChange={(e) => handleFieldChange(idx, 'biayaSparepart', e.target.value)}
                       placeholder="0"
-                      className="w-full p-1.5 border border-gray-300 rounded text-xs bg-white text-right font-mono tabular-nums"
+                      className={`${cellInputClass} text-right font-mono tabular-nums`}
                     />
                     {unitIndicative !== null && (
-                      <p className="text-[10px] text-slate-500 text-right mt-0.5 leading-tight" title="Harga satuan indikatif (Sparepart ÷ Qty)">
+                      <p className="text-[10px] text-[#64748b] text-right mt-1 leading-tight" title="Harga satuan indikatif (Sparepart ÷ Qty)">
                         @ Rp {unitIndicative.toLocaleString('id-ID')}{row.satuan ? `/${row.satuan}` : ''}
                       </p>
                     )}
                   </td>
-                  <td className="p-1.5">
+                  <td className="py-2.5 px-2">
                     <input
                       type="text"
                       inputMode="numeric"
@@ -535,20 +797,20 @@ const ItemsBillingEditor = ({
                       value={formatRibuanId(row.jasaService)}
                       onChange={(e) => handleFieldChange(idx, 'jasaService', e.target.value)}
                       placeholder="0"
-                      className={`w-full p-1.5 border rounded text-xs text-right font-mono tabular-nums ${
-                        row.jasaManual ? 'border-amber-400 bg-amber-50/50' : 'border-gray-300 bg-white'
+                      className={`${cellInputClass} text-right font-mono tabular-nums ${
+                        row.jasaManual ? 'border-amber-400 bg-amber-50/50' : ''
                       }`}
                     />
                     {row.jasaManual && (
-                      <div className="flex items-center justify-end gap-1 mt-0.5">
-                        <span className="inline-flex px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-bold">
+                      <div className="flex items-center justify-end gap-1 mt-1">
+                        <span className="inline-flex px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-bold">
                           Manual
                         </span>
                         <button
                           type="button"
                           disabled={disabled}
                           onClick={() => resetRowJasaAuto(idx)}
-                          className="cursor-pointer text-[10px] text-blue-700 hover:underline font-semibold"
+                          className="cursor-pointer text-[10px] text-[#1f4bb3] hover:underline font-semibold"
                           title={`Kembalikan ke ${tarifJasaPersen}% otomatis`}
                         >
                           ↺ {tarifJasaPersen}%
@@ -556,10 +818,10 @@ const ItemsBillingEditor = ({
                       </div>
                     )}
                   </td>
-                  <td className="p-1.5 text-right font-mono tabular-nums font-bold text-gray-800 pt-2.5 whitespace-nowrap">
+                  <td className="py-2.5 px-2 text-right font-mono tabular-nums font-bold text-[#0f1d38] pt-4 whitespace-nowrap">
                     {lineTotal > 0 ? `Rp ${lineTotal.toLocaleString('id-ID')}` : '—'}
                   </td>
-                  <td className="p-1.5 text-center pt-2">
+                  <td className="py-2.5 px-2 text-center pt-3">
                     {(() => {
                       const isOnlyRow = rows.length <= 1;
                       const cannotClear = isOnlyRow && isRowEmpty(row);
@@ -568,14 +830,14 @@ const ItemsBillingEditor = ({
                           type="button"
                           disabled={disabled || cannotClear}
                           onClick={() => removeRow(idx)}
-                          className="cursor-pointer p-1.5 rounded hover:bg-red-50 text-red-500 hover:text-red-700 font-bold leading-none disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-transparent transition-colors"
+                          className="cursor-pointer w-8 h-8 inline-flex items-center justify-center rounded-lg bg-[#fef2f2] hover:bg-[#fee2e2] text-[#dc2626] font-bold text-xs disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
                           aria-label={isOnlyRow ? 'Kosongkan isi baris pekerjaan 1' : `Hapus baris pekerjaan ${idx + 1}`}
                           title={
                             cannotClear
                               ? 'Baris sudah kosong (minimal 1 baris)'
                               : isOnlyRow
-                              ? 'Kosongkan isi baris ini (minimal 1 baris pekerjaan)'
-                              : 'Hapus baris ini'
+                                ? 'Kosongkan isi baris ini (minimal 1 baris pekerjaan)'
+                                : 'Hapus baris ini'
                           }
                         >
                           ✕
@@ -590,28 +852,32 @@ const ItemsBillingEditor = ({
         </table>
       </div>
 
-      {/* Add row + Read-Only Billing Totals */}
+      {/* Tambah Baris & Ringkasan Subtotal / Grand Total */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
         {rows.length < maxRows ? (
           <button
             type="button"
             disabled={disabled}
             onClick={addRow}
-            className="cursor-pointer self-start text-xs text-blue-700 font-semibold hover:underline disabled:opacity-50"
+            className="cursor-pointer self-start inline-flex items-center gap-1.5 text-[13px] text-[#1f4bb3] hover:text-[#153580] font-semibold py-1 rounded-md disabled:opacity-50"
           >
-            + Tambah Baris Pekerjaan ({rows.length}/{maxRows})
+            <IconPlus />
+            <span>Tambah Baris Pekerjaan ({rows.length}/{maxRows})</span>
           </button>
         ) : (
           <span className="text-xs text-amber-700 font-medium">Batas maksimal {maxRows} baris tercapai.</span>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 bg-emerald-50/70 border border-emerald-200 rounded-lg px-3 py-2 text-xs">
+        {/* Desktop Totals Box */}
+        <div className="hidden sm:flex items-center gap-4 bg-[#eefbf4] border border-[#cdeed9] rounded-2xl px-4 py-2.5 text-xs">
           <div>
-            <span className="text-gray-600 block text-[11px]">Subtotal Sparepart</span>
-            <strong className="font-mono text-gray-900">Rp {summary.subtotalSparepart.toLocaleString('id-ID')}</strong>
+            <span className="text-[#047857] block text-[11px] font-medium">Subtotal Sparepart</span>
+            <strong className="font-mono text-[13.5px] font-bold text-[#0f1d38] tabular-nums">
+              Rp {summary.subtotalSparepart.toLocaleString('id-ID')}
+            </strong>
           </div>
           <div>
-            <span className="text-gray-600 block text-[11px]">
+            <span className="text-[#047857] block text-[11px] font-medium">
               Jasa Service ({tarifJasaPersen}%)
               {summary.jumlahItemJasaManual > 0 && (
                 <span className="ml-1 px-1 py-0.2 rounded bg-amber-100 text-amber-800 font-bold text-[10px]">
@@ -619,11 +885,44 @@ const ItemsBillingEditor = ({
                 </span>
               )}
             </span>
-            <strong className="font-mono text-gray-900">Rp {summary.subtotalJasa.toLocaleString('id-ID')}</strong>
+            <strong className="font-mono text-[13.5px] font-bold text-[#0f1d38] tabular-nums">
+              Rp {summary.subtotalJasa.toLocaleString('id-ID')}
+            </strong>
           </div>
-          <div className="sm:border-l sm:border-emerald-200 sm:pl-3">
-            <span className="text-emerald-800 font-semibold block text-[11px]">Grand Total (Otomatis)</span>
-            <strong className="font-mono text-sm text-emerald-900">Rp {summary.grandTotal.toLocaleString('id-ID')}</strong>
+          <div className="bg-[#d7f5e5] rounded-xl px-3.5 py-1.5">
+            <span className="text-[#047857] font-semibold block text-[11px]">Grand Total (Otomatis)</span>
+            <strong className="font-mono text-[14.5px] font-bold text-[#065f46] tabular-nums">
+              Rp {summary.grandTotal.toLocaleString('id-ID')}
+            </strong>
+          </div>
+        </div>
+
+        {/* Mobile Totals Card */}
+        <div className="sm:hidden bg-[#eefbf4] border border-[#cdeed9] rounded-2xl p-3.5 space-y-2 text-[13px]">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[#047857] font-medium">Subtotal Sparepart</span>
+            <strong className="font-mono font-bold text-[#065f46] tabular-nums">
+              Rp {summary.subtotalSparepart.toLocaleString('id-ID')}
+            </strong>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[#047857] font-medium">
+              Jasa Service ({tarifJasaPersen}%)
+              {summary.jumlahItemJasaManual > 0 && (
+                <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold text-[10px]">
+                  {summary.jumlahItemJasaManual} Manual
+                </span>
+              )}
+            </span>
+            <strong className="font-mono font-bold text-[#065f46] tabular-nums">
+              Rp {summary.subtotalJasa.toLocaleString('id-ID')}
+            </strong>
+          </div>
+          <div className="bg-[#d7f5e5] rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+            <span className="text-[#065f46] font-bold">Grand Total (Otomatis)</span>
+            <strong className="font-mono text-[14.5px] font-bold text-[#065f46] tabular-nums">
+              Rp {summary.grandTotal.toLocaleString('id-ID')}
+            </strong>
           </div>
         </div>
       </div>
