@@ -200,6 +200,8 @@ const AdminDashboardShell = ({
   };
 
   const otherMobileModules = ALL_ADMIN_MODULES.filter((item) => item.id !== activeTab);
+  const activeModuleMeta = ALL_ADMIN_MODULES.find((item) => item.id === activeTab);
+  const showMobileBottomNav = activeTab === 'vehicles';
 
   return (
     <div className="min-h-dvh w-full bg-[#f1f5fb] flex flex-col lg:flex-row">
@@ -368,7 +370,45 @@ const AdminDashboardShell = ({
 
       {/* Main Content Area */}
       <div className="flex-1 min-w-0">
-        <div className="max-w-[1260px] mx-auto px-3.5 sm:px-6 lg:px-7 xl:px-8 py-4 sm:py-6 lg:py-7">
+        <div
+          className={`max-w-[1260px] mx-auto px-3.5 sm:px-6 lg:px-7 xl:px-8 py-4 sm:py-6 lg:py-7 ${
+            showMobileBottomNav ? 'pb-24 lg:pb-7' : ''
+          }`}
+        >
+          {/* Desktop Breadcrumb (ditampilkan pada modul selain Riwayat SPK, mis. Master Kendaraan) */}
+          {activeTab !== 'spk' && activeModuleMeta && (
+            <nav
+              aria-label="Breadcrumb"
+              className="hidden lg:flex items-center gap-2 text-[12.5px] text-[#55657d] mb-3.5"
+            >
+              <button
+                type="button"
+                onClick={() => onSwitchTab('spk')}
+                className="cursor-pointer inline-flex items-center gap-1.5 font-medium text-[#55657d] hover:text-[#1f4bb3] transition-colors rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2451b8]"
+              >
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.7"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="w-3.5 h-3.5 text-[#7a8ba8]"
+                  aria-hidden="true"
+                >
+                  <rect x="3" y="3" width="5.5" height="5.5" rx="1" />
+                  <rect x="11.5" y="3" width="5.5" height="5.5" rx="1" />
+                  <rect x="3" y="11.5" width="5.5" height="5.5" rx="1" />
+                  <rect x="11.5" y="11.5" width="5.5" height="5.5" rx="1" />
+                </svg>
+                <span>Portal Rektorat</span>
+              </button>
+              <span className="text-[#94a3b8]" aria-hidden="true">&rsaquo;</span>
+              <span className="font-semibold text-[#0f1d38]">{activeModuleMeta.label}</span>
+            </nav>
+          )}
+
           {/* Hero Banner Card */}
           <section
             aria-labelledby="dashboard-rektorat-heading"
@@ -459,6 +499,66 @@ const AdminDashboardShell = ({
           </section>
         </div>
       </div>
+
+      {/* Mobile Bottom Navigation Bar (Master Kendaraan) */}
+      {showMobileBottomNav && (
+        <nav
+          aria-label="Navigasi cepat mobile"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#e3eaf5] px-2 py-1.5 shadow-[0_-6px_20px_-10px_rgba(15,29,56,0.12)] print:hidden"
+        >
+          <div className="grid grid-cols-4 gap-1 max-w-md mx-auto">
+            {[
+              { id: 'spk', label: 'Riwayat SPK' },
+              { id: 'vehicles', label: 'Kendaraan' },
+              { id: 'legalitas', label: 'Legalitas' }
+            ].map((item) => {
+              const isCurrent = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-current={isCurrent ? 'page' : undefined}
+                  onClick={() => handleMobileModulePick(item.id)}
+                  className={`cursor-pointer flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-xl text-[11px] font-semibold transition-colors ${
+                    isCurrent
+                      ? 'bg-[#edf3ff] text-[#1f4bb3]'
+                      : 'text-[#64748b] hover:text-[#0f1d38]'
+                  }`}
+                >
+                  <NavIcon
+                    id={item.id}
+                    className={`w-[18px] h-[18px] ${isCurrent ? 'text-[#1f4bb3]' : 'text-[#64748b]'}`}
+                  />
+                  <span className="leading-none truncate">{item.label}</span>
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={scrollToMobileModules}
+              className="cursor-pointer flex flex-col items-center justify-center gap-1 py-1.5 px-1 rounded-xl text-[11px] font-semibold text-[#64748b] hover:text-[#0f1d38] transition-colors"
+            >
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.85"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="w-[18px] h-[18px]"
+                aria-hidden="true"
+              >
+                <rect x="4" y="4" width="6.5" height="6.5" rx="1.4" />
+                <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.4" />
+                <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.4" />
+                <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.4" />
+              </svg>
+              <span className="leading-none">Menu</span>
+            </button>
+          </div>
+        </nav>
+      )}
     </div>
   );
 };
