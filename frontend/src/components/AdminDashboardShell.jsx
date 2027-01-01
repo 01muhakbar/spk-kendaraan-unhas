@@ -201,7 +201,7 @@ const AdminDashboardShell = ({
 
   const otherMobileModules = ALL_ADMIN_MODULES.filter((item) => item.id !== activeTab);
   const activeModuleMeta = ALL_ADMIN_MODULES.find((item) => item.id === activeTab);
-  const showMobileBottomNav = activeTab === 'vehicles';
+  const showMobileBottomNav = activeTab === 'vehicles' || activeTab === 'legalitas';
 
   return (
     <div className="min-h-dvh w-full bg-[#f1f5fb] flex flex-col lg:flex-row">

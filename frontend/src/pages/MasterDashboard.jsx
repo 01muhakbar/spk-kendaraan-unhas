@@ -1913,7 +1913,7 @@ const MasterDashboard = ({ onSettingsSaved, appTitle = 'SPK Kendaraan UNHAS', lo
       {/* Content Area */}
       <div
         className={
-          isAdmin && (activeTab === 'spk' || activeTab === 'vehicles')
+          isAdmin && (activeTab === 'spk' || activeTab === 'vehicles' || activeTab === 'legalitas')
             ? ''
             : isAdmin
               ? 'bg-white rounded-2xl border border-[#e3eaf5] shadow-[0_2px_10px_-4px_rgba(15,29,56,0.06)] p-4 sm:p-6 min-h-[420px] sm:min-h-[500px]'

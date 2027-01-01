@@ -1,6 +1,7 @@
-import React, { useState, useMemo } from 'react';
+import { useMemo, useState } from 'react';
 
 const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+const MONTHS_MOBILE_EMPTY = ['Jan', 'Mar', 'Mei', 'Jul', 'Sep', 'Nov', 'Des'];
 const MONTHS_FULL = [
   'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
   'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
@@ -11,34 +12,34 @@ const LEGALITAS_CATEGORY_META = [
     key: 'PAJAK_1_TAHUN',
     label: 'Pajak Tahunan',
     shortLabel: 'Pajak 1 Thn',
-    colorHex: '#10b981',
-    bgClass: 'bg-emerald-50 hover:bg-emerald-100/70 border-emerald-200',
-    activeRing: 'ring-2 ring-emerald-500 border-emerald-400 bg-emerald-50',
-    textClass: 'text-emerald-800',
-    dotClass: 'bg-emerald-500',
-    barClass: 'bg-emerald-500'
+    colorHex: '#059669',
+    cardClass: 'bg-[#e9f8f1] hover:bg-[#dff4ea] border-[#cdeee0]',
+    activeRing: 'ring-2 ring-[#10b981] border-[#6ee7b7] bg-[#e9f8f1]',
+    labelClass: 'text-[#047857]',
+    dotClass: 'bg-[#059669]',
+    barClass: 'bg-[#059669]'
   },
   {
     key: 'PLAT_5_TAHUN',
     label: 'Ganti Plat 5 Tahun',
     shortLabel: 'Plat 5 Thn',
-    colorHex: '#2563eb',
-    bgClass: 'bg-blue-50 hover:bg-blue-100/70 border-blue-200',
-    activeRing: 'ring-2 ring-blue-500 border-blue-400 bg-blue-50',
-    textClass: 'text-blue-800',
-    dotClass: 'bg-blue-600',
-    barClass: 'bg-blue-600'
+    colorHex: '#1f4bb3',
+    cardClass: 'bg-[#edf3ff] hover:bg-[#e3ecff] border-[#d5e3ff]',
+    activeRing: 'ring-2 ring-[#1f4bb3] border-[#93b4fa] bg-[#edf3ff]',
+    labelClass: 'text-[#1f4bb3]',
+    dotClass: 'bg-[#1f4bb3]',
+    barClass: 'bg-[#1f4bb3]'
   },
   {
     key: 'PAJAK_1_TAHUN_DAN_PLAT_5_TAHUN',
     label: 'Pajak 1 Thn & Plat 5 Thn',
     shortLabel: 'Pajak & Plat',
-    colorHex: '#f59e0b',
-    bgClass: 'bg-amber-50 hover:bg-amber-100/70 border-amber-200',
-    activeRing: 'ring-2 ring-amber-500 border-amber-400 bg-amber-50',
-    textClass: 'text-amber-800',
-    dotClass: 'bg-amber-500',
-    barClass: 'bg-amber-500'
+    colorHex: '#a16207',
+    cardClass: 'bg-[#fef6e4] hover:bg-[#fdefd2] border-[#fae4b7]',
+    activeRing: 'ring-2 ring-[#d97706] border-[#f6c46d] bg-[#fef6e4]',
+    labelClass: 'text-[#92400e]',
+    dotClass: 'bg-[#a16207]',
+    barClass: 'bg-[#d97706]'
   }
 ];
 
@@ -66,6 +67,23 @@ const computeNiceYAxisMax = (maxVal) => {
   else if (normalized <= 8) niceFactor = 8;
   return niceFactor * magnitude;
 };
+
+const TrendChartIcon = ({ className = 'w-4 h-4' }) => (
+  <svg
+    xmlns="http://www.w3.org/2000/svg"
+    viewBox="0 0 20 20"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.85"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden="true"
+  >
+    <path d="M3.5 15.5h13M4.5 12.5l3.5-3.5 3 2.5 4.5-5" />
+    <path d="M13 6.5h2.5V9" />
+  </svg>
+);
 
 /**
  * Displays yearly/overall legalitas cost KPI cards (clickable to filter by type)
@@ -147,8 +165,7 @@ const LegalitasCostAnalytics = ({
 
   const yearLabel = selectedYear === 'ALL' ? 'Semua Tahun' : `Tahun ${selectedYear}`;
 
-  // Donut SVG geometry (pure calculation via reduce)
-  const radius = 58;
+  const radius = 56;
   const circumference = 2 * Math.PI * radius;
   const donutSlices = useMemo(() => {
     const nonZeroSlices = analytics.categories.filter((c) => c.total > 0);
@@ -171,12 +188,15 @@ const LegalitasCostAnalytics = ({
 
   const defaultPeakMonth = useMemo(() => {
     if (analytics.maxMonthTotal <= 0) return null;
-    return analytics.monthly.reduce((best, cur) => (cur.total > best.total ? cur : best), analytics.monthly[0]);
+    return analytics.monthly.reduce(
+      (best, cur) => (cur.total > best.total ? cur : best),
+      analytics.monthly[0]
+    );
   }, [analytics.monthly, analytics.maxMonthTotal]);
 
-  const displayedMonth = activeMonthIdx !== null ? analytics.monthly[activeMonthIdx] : defaultPeakMonth;
+  const displayedMonth =
+    activeMonthIdx !== null ? analytics.monthly[activeMonthIdx] : defaultPeakMonth;
 
-  // Monthly SVG chart geometry
   const chartW = 600;
   const chartH = 220;
   const padLeft = 64;
@@ -190,50 +210,61 @@ const LegalitasCostAnalytics = ({
   const yTicks = [0, 0.25, 0.5, 0.75, 1];
 
   return (
-    <div className="space-y-4 mb-5">
+    <div className="space-y-3.5 sm:space-y-4 mb-4 sm:mb-5">
       {/* Header & Toggle Grafik */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5">
-        <div>
-          <h3 className="text-sm font-bold text-gray-800">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-white md:bg-[#f5f8fd] border border-[#e3eaf5] rounded-2xl px-4 py-3.5">
+        <div className="min-w-0">
+          <h3 className="text-[14.5px] sm:text-[15px] font-bold text-[#0f1d38] leading-snug">
             Ringkasan Biaya Pengurusan Legalitas — {yearLabel}
           </h3>
-          <p className="text-xs text-gray-500">
-            Klik salah satu kartu jenis pengurusan untuk memfilter riwayat pembayaran di bawah.
+          <p className="text-[12px] text-[#55657d] mt-0.5 leading-relaxed">
+            Pilih salah satu kartu jenis pengurusan untuk memfilter riwayat pembayaran di bawah.
           </p>
         </div>
         <button
           type="button"
           onClick={() => setShowCharts((prev) => !prev)}
-          className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-white hover:bg-gray-100 text-gray-700 border border-gray-300 transition-colors self-start sm:self-auto shrink-0"
+          className="cursor-pointer inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-[#f4f7fc] text-[#182640] border border-[#d6dfec] text-[12.5px] font-semibold transition-colors self-start sm:self-auto shrink-0 shadow-2xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2451b8]"
         >
-          {showCharts ? '📉 Sembunyikan Grafik' : '📊 Tampilkan Grafik'}
+          <TrendChartIcon className="w-3.5 h-3.5 text-[#1f4bb3]" />
+          <span>{showCharts ? 'Sembunyikan Grafik' : 'Tampilkan Grafik'}</span>
         </button>
       </div>
 
-      {/* 4 Kartu Ringkasan KPI */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      {/* 4 Kartu Ringkasan KPI (2x2 on Mobile, 4-col on Desktop) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
         <button
           type="button"
           onClick={() => onSelectJenis('ALL')}
-          className={`text-left p-4 rounded-xl border transition-all shadow-2xs ${
+          className={`cursor-pointer text-left p-3.5 sm:p-4 rounded-2xl border transition-all shadow-[0_6px_18px_-10px_rgba(11,29,74,0.45)] flex flex-col justify-between ${
             selectedJenis === 'ALL'
-              ? 'bg-gradient-to-br from-blue-700 to-indigo-800 text-white border-blue-800 ring-2 ring-blue-400 ring-offset-1'
-              : 'bg-gradient-to-br from-blue-600 to-indigo-700 text-white border-blue-700 opacity-90 hover:opacity-100'
+              ? 'border-[#193469] ring-2 ring-[#2451b8]/35'
+              : 'border-[#162d5e] opacity-95 hover:opacity-100'
           }`}
+          style={{
+            background: 'linear-gradient(135deg, #0d1f48 0%, #173169 100%)'
+          }}
         >
-          <div className="flex items-center justify-between gap-2 mb-1">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-blue-100">
+          <div className="flex items-start justify-between gap-2">
+            <span className="text-[11.5px] sm:text-[12px] font-semibold text-[#c5d7f5] leading-snug">
               Total Biaya ({yearLabel})
             </span>
-            <span className="text-xs bg-white/15 px-2 py-0.5 rounded-full font-semibold">
+            <span className="hidden sm:inline-flex text-[11px] bg-white/14 text-white px-2 py-0.5 rounded-full font-bold whitespace-nowrap shrink-0">
               {analytics.totalCount} trx
             </span>
           </div>
-          <div className="text-xl sm:text-2xl font-extrabold tracking-tight break-words">
+          <div className="mt-2 sm:mt-2.5 text-[20px] sm:text-[24px] font-extrabold text-white tracking-tight tabular-nums leading-tight">
             Rp {analytics.grandTotal.toLocaleString('id-ID')}
           </div>
-          <div className="text-[11px] text-blue-100 mt-1">
-            {selectedJenis === 'ALL' ? 'Menampilkan semua jenis pengurusan' : 'Klik untuk tampilkan semua jenis'}
+          <div className="mt-1.5 sm:hidden">
+            <span className="inline-flex text-[10.5px] bg-white/15 text-white px-2 py-0.5 rounded-full font-bold">
+              {analytics.totalCount} trx
+            </span>
+          </div>
+          <div className="text-[11px] text-[#a7bfe8] mt-1.5 leading-snug">
+            {selectedJenis === 'ALL'
+              ? 'Menampilkan semua jenis pengurusan'
+              : 'Klik untuk tampilkan semua jenis'}
           </div>
         </button>
 
@@ -244,24 +275,28 @@ const LegalitasCostAnalytics = ({
               key={cat.key}
               type="button"
               onClick={() => onSelectJenis(isSelected ? 'ALL' : cat.key)}
-              className={`text-left p-4 rounded-xl border transition-all shadow-2xs ${
-                isSelected ? cat.activeRing : cat.bgClass
+              className={`cursor-pointer text-left p-3.5 sm:p-4 rounded-2xl border transition-all shadow-[0_1px_3px_rgba(15,29,56,0.03)] flex flex-col justify-between ${
+                isSelected ? cat.activeRing : cat.cardClass
               }`}
             >
-              <div className="flex items-center justify-between gap-2 mb-1">
-                <span className={`text-xs font-bold flex items-center gap-1.5 ${cat.textClass}`}>
-                  <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${cat.dotClass}`} />
-                  <span className="truncate">{cat.label}</span>
+              <div className="flex items-start justify-between gap-1.5">
+                <span className={`text-[11.5px] sm:text-[12px] font-bold leading-snug ${cat.labelClass}`}>
+                  {cat.label}
                 </span>
-                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-white/80 text-gray-700 border border-gray-200 shrink-0">
+                <span className="hidden sm:inline-flex text-[11px] font-bold px-2 py-0.5 rounded-full bg-white text-[#182640] border border-[#e2e8f2] shrink-0 tabular-nums">
                   {cat.percent.toFixed(1)}%
                 </span>
               </div>
-              <div className="text-lg sm:text-xl font-extrabold text-gray-900">
+              <div className="mt-2 sm:mt-2.5 text-[20px] sm:text-[24px] font-extrabold text-[#0f1d38] tracking-tight tabular-nums leading-tight">
                 Rp {cat.total.toLocaleString('id-ID')}
               </div>
-              <div className="text-[11px] text-gray-600 mt-1">
-                {cat.count} transaksi {isSelected ? '• Filter Aktif' : '• Klik untuk filter'}
+              <div className="mt-1.5 sm:hidden">
+                <span className="inline-flex text-[10.5px] font-bold px-2 py-0.5 rounded-full bg-white/90 text-[#182640] border border-[#e2e8f2] tabular-nums">
+                  {cat.percent.toFixed(1)}%
+                </span>
+              </div>
+              <div className="text-[11px] text-[#55657d] mt-1.5 leading-snug">
+                {cat.count} transaksi &middot; {isSelected ? 'Filter aktif' : 'Klik untuk filter'}
               </div>
             </button>
           );
@@ -270,26 +305,31 @@ const LegalitasCostAnalytics = ({
 
       {/* Grafik Komposisi & Tren Bulanan (SVG Responsif) */}
       {showCharts && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 sm:gap-4">
           {/* Grafik 1: Donut + Horizontal Bars Komposisi */}
-          <div className="lg:col-span-5 bg-white border border-gray-200 rounded-xl p-4 shadow-2xs flex flex-col justify-between">
-            <div className="mb-3">
-              <h4 className="text-sm font-bold text-gray-800">Komposisi per Jenis Pengurusan</h4>
-              <p className="text-[11px] text-gray-500">
+          <div className="lg:col-span-6 bg-white border border-[#e3eaf5] rounded-2xl p-4 sm:p-5 shadow-[0_1px_3px_rgba(15,29,56,0.03)] flex flex-col justify-between">
+            <div className="mb-3.5">
+              <h4 className="text-[15px] font-bold text-[#0f1d38]">Komposisi per Jenis Pengurusan</h4>
+              <p className="text-[12px] text-[#55657d] mt-0.5">
                 Proporsi total biaya pada {yearLabel.toLowerCase()}.
               </p>
             </div>
 
-            <div className="flex flex-col sm:flex-row lg:flex-col xl:flex-row items-center gap-4 my-auto">
-              <div className="relative w-40 h-40 shrink-0">
-                <svg viewBox="0 0 160 160" className="w-full h-full -rotate-90" role="img" aria-label="Grafik donat komposisi biaya legalitas">
+            <div className="flex flex-row items-center gap-4 sm:gap-5 my-auto">
+              <div className="relative w-28 h-28 sm:w-36 sm:h-36 shrink-0">
+                <svg
+                  viewBox="0 0 160 160"
+                  className="w-full h-full -rotate-90"
+                  role="img"
+                  aria-label="Grafik donat komposisi biaya legalitas"
+                >
                   <circle
                     cx="80"
                     cy="80"
                     r={radius}
                     fill="transparent"
-                    stroke="#e5e7eb"
-                    strokeWidth="22"
+                    stroke="#e5ecf6"
+                    strokeWidth="20"
                   />
                   {donutSlices.map((slice) => {
                     const isFocused = activeCategoryKey === slice.key || selectedJenis === slice.key;
@@ -301,7 +341,7 @@ const LegalitasCostAnalytics = ({
                         r={radius}
                         fill="transparent"
                         stroke={slice.colorHex}
-                        strokeWidth={isFocused ? 26 : 22}
+                        strokeWidth={isFocused ? 24 : 20}
                         strokeDasharray={slice.strokeDasharray}
                         strokeDashoffset={slice.strokeDashoffset}
                         className="cursor-pointer transition-all duration-200"
@@ -312,70 +352,76 @@ const LegalitasCostAnalytics = ({
                     );
                   })}
                 </svg>
-                <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-3 pointer-events-none">
-                  <span className="text-[10px] font-semibold uppercase tracking-wide text-gray-400">
-                    {inspectedCategory ? inspectedCategory.shortLabel : 'Total'}
+                <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-2 pointer-events-none">
+                  <span className="text-[9.5px] font-bold uppercase tracking-[0.08em] text-[#64748b]">
+                    {inspectedCategory ? inspectedCategory.shortLabel : 'TOTAL'}
                   </span>
-                  <span className="text-sm font-extrabold text-gray-900 leading-tight mt-0.5">
-                    {formatCompactRupiah(inspectedCategory ? inspectedCategory.total : analytics.grandTotal)}
+                  <span className="text-[14px] sm:text-[15px] font-extrabold text-[#0f1d38] leading-tight mt-0.5 tabular-nums">
+                    {formatCompactRupiah(
+                      inspectedCategory ? inspectedCategory.total : analytics.grandTotal
+                    )}
                   </span>
                   {inspectedCategory && (
-                    <span className="text-[10px] font-bold text-blue-600 mt-0.5">
+                    <span className="text-[10px] font-bold text-[#1f4bb3] mt-0.5 tabular-nums">
                       {inspectedCategory.percent.toFixed(1)}%
                     </span>
                   )}
                 </div>
               </div>
 
-              <div className="w-full flex-1 space-y-2.5">
+              <div className="flex-1 min-w-0 space-y-2.5">
                 {analytics.categories.map((cat) => (
-                  <div
+                  <button
                     key={cat.key}
+                    type="button"
                     onMouseEnter={() => setActiveCategoryKey(cat.key)}
                     onMouseLeave={() => setActiveCategoryKey(null)}
                     onClick={() => onSelectJenis(selectedJenis === cat.key ? 'ALL' : cat.key)}
-                    className={`p-2 rounded-lg border cursor-pointer transition-colors ${
+                    className={`w-full text-left px-2.5 py-2 rounded-xl border cursor-pointer transition-colors ${
                       activeCategoryKey === cat.key || selectedJenis === cat.key
-                        ? 'bg-gray-50 border-gray-300'
-                        : 'border-transparent hover:bg-gray-50'
+                        ? 'bg-[#f5f8fd] border-[#d6dfec]'
+                        : 'border-transparent hover:bg-[#f8faff]'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2 text-xs mb-1">
-                      <span className="font-semibold text-gray-700 flex items-center gap-1.5 min-w-0">
-                        <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${cat.dotClass}`} />
+                    <div className="flex items-center justify-between gap-2 text-[12px] mb-1">
+                      <span className="font-bold text-[#0f1d38] flex items-center gap-1.5 min-w-0">
+                        <span className={`w-2 h-2 rounded-full shrink-0 ${cat.dotClass}`} />
                         <span className="truncate">{cat.label}</span>
                       </span>
-                      <span className="font-bold text-gray-900 shrink-0">{cat.percent.toFixed(1)}%</span>
+                      <span className="font-bold text-[#0f1d38] shrink-0 tabular-nums">
+                        {cat.percent.toFixed(1)}%
+                      </span>
                     </div>
-                    <div className="w-full h-2 bg-gray-100 rounded-full overflow-hidden">
+                    <div className="w-full h-1.5 bg-[#eef2f8] rounded-full overflow-hidden">
                       <div
                         className={`h-full rounded-full transition-all duration-300 ${cat.barClass}`}
                         style={{ width: `${Math.max(cat.percent, cat.total > 0 ? 3 : 0)}%` }}
                       />
                     </div>
-                    <div className="flex justify-between text-[11px] text-gray-500 mt-1">
+                    <div className="flex justify-between text-[11px] text-[#64748b] mt-1 tabular-nums">
                       <span>Rp {cat.total.toLocaleString('id-ID')}</span>
                       <span>{cat.count} transaksi</span>
                     </div>
-                  </div>
+                  </button>
                 ))}
               </div>
             </div>
           </div>
 
           {/* Grafik 2: Stacked Bar Chart Bulanan (Jan - Des) */}
-          <div className="lg:col-span-7 bg-white border border-gray-200 rounded-xl p-4 shadow-2xs flex flex-col">
-            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 mb-3">
-              <div>
-                <h4 className="text-sm font-bold text-gray-800">Tren Pengeluaran Bulanan (Jan–Des)</h4>
-                <p className="text-[11px] text-gray-500">
-                  Sentuh atau arahkan kursor ke batang bulan untuk melihat rincian biaya.
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2 text-[11px]">
+          <div className="lg:col-span-6 bg-white border border-[#e3eaf5] rounded-2xl p-4 sm:p-5 shadow-[0_1px_3px_rgba(15,29,56,0.03)] flex flex-col">
+            <div className="mb-3">
+              <h4 className="text-[15px] font-bold text-[#0f1d38]">Tren Pengeluaran Bulanan (Jan–Des)</h4>
+              <p className="text-[12px] text-[#55657d] mt-0.5">
+                Sentuh atau arahkan kursor ke batang bulan untuk melihat rincian biaya.
+              </p>
+              <div className="flex flex-wrap gap-3 mt-2.5 text-[11.5px]">
                 {LEGALITAS_CATEGORY_META.map((meta) => (
-                  <span key={meta.key} className="inline-flex items-center gap-1 text-gray-600 font-medium">
-                    <span className={`w-2.5 h-2.5 rounded-xs ${meta.dotClass}`} />
+                  <span
+                    key={meta.key}
+                    className="inline-flex items-center gap-1.5 text-[#475569] font-medium"
+                  >
+                    <span className={`w-2 h-2 rounded-full ${meta.dotClass}`} />
                     {meta.shortLabel}
                   </span>
                 ))}
@@ -383,19 +429,39 @@ const LegalitasCostAnalytics = ({
             </div>
 
             {analytics.grandTotal === 0 ? (
-              <div className="flex-1 min-h-[180px] flex items-center justify-center bg-gray-50 rounded-lg border border-dashed border-gray-200 text-xs text-gray-500 p-4 text-center">
-                Belum ada transaksi pembayaran legalitas pada {yearLabel.toLowerCase()}.
+              <div className="flex-1 min-h-[168px] flex flex-col justify-between bg-[#f4f7fc] rounded-xl border border-[#e6ecf5] px-4 pt-6 pb-3 text-center">
+                <div className="my-auto flex flex-col items-center gap-2">
+                  <span className="w-9 h-9 rounded-xl bg-[#e8f0fe] text-[#1f4bb3] inline-flex items-center justify-center">
+                    <TrendChartIcon className="w-4 h-4" />
+                  </span>
+                  <p className="text-[13px] font-bold text-[#0f1d38]">
+                    Belum ada transaksi pembayaran legalitas pada {yearLabel.toLowerCase()}.
+                  </p>
+                </div>
+
+                {/* Axis labels preview */}
+                <div className="pt-3 mt-3 border-t border-[#e2e9f4]">
+                  <div className="hidden sm:grid grid-cols-12 text-[10.5px] font-medium text-[#7a8ba8]">
+                    {MONTHS_SHORT.map((m) => (
+                      <span key={m}>{m}</span>
+                    ))}
+                  </div>
+                  <div className="grid sm:hidden grid-cols-7 text-[10.5px] font-medium text-[#7a8ba8]">
+                    {MONTHS_MOBILE_EMPTY.map((m) => (
+                      <span key={m}>{m}</span>
+                    ))}
+                  </div>
+                </div>
               </div>
             ) : (
               <>
                 <div className="w-full overflow-x-auto">
                   <svg
                     viewBox={`0 0 ${chartW} ${chartH}`}
-                    className="w-full min-w-[440px] h-auto select-none"
+                    className="w-full min-w-[420px] h-auto select-none"
                     role="img"
                     aria-label="Grafik batang bertumpuk pengeluaran legalitas bulanan"
                   >
-                    {/* Gridlines & Y-Axis Labels */}
                     {yTicks.map((ratio) => {
                       const val = analytics.yAxisMax * ratio;
                       const y = padTop + plotH - ratio * plotH;
@@ -406,14 +472,14 @@ const LegalitasCostAnalytics = ({
                             y1={y}
                             x2={chartW - padRight}
                             y2={y}
-                            stroke={ratio === 0 ? '#cbd5e1' : '#f1f5f9'}
+                            stroke={ratio === 0 ? '#cbd5e1' : '#eef2f8'}
                             strokeWidth="1"
                           />
                           <text
                             x={padLeft - 8}
                             y={y + 3.5}
                             textAnchor="end"
-                            className="fill-gray-400 text-[10px]"
+                            className="fill-[#7a8ba8] text-[10px]"
                           >
                             {formatCompactRupiah(val)}
                           </text>
@@ -421,7 +487,6 @@ const LegalitasCostAnalytics = ({
                       );
                     })}
 
-                    {/* Stacked Bars per Month */}
                     {analytics.monthly.map((m) => {
                       const colX = padLeft + m.idx * colStep;
                       const barX = colX + (colStep - barW) / 2;
@@ -448,7 +513,9 @@ const LegalitasCostAnalytics = ({
                           className="cursor-pointer"
                           onMouseEnter={() => setActiveMonthIdx(m.idx)}
                           onMouseLeave={() => setActiveMonthIdx(null)}
-                          onClick={() => setActiveMonthIdx((prev) => (prev === m.idx ? null : m.idx))}
+                          onClick={() =>
+                            setActiveMonthIdx((prev) => (prev === m.idx ? null : m.idx))
+                          }
                         >
                           <rect
                             x={colX + 2}
@@ -456,7 +523,7 @@ const LegalitasCostAnalytics = ({
                             width={colStep - 4}
                             height={plotH}
                             rx="4"
-                            fill={isHighlighted ? '#eff6ff' : 'transparent'}
+                            fill={isHighlighted ? '#edf3ff' : 'transparent'}
                           />
                           {segments.map((seg) => (
                             <rect
@@ -467,7 +534,7 @@ const LegalitasCostAnalytics = ({
                               height={seg.h}
                               fill={seg.color}
                               opacity={displayedMonth && !isHighlighted ? 0.72 : 1}
-                              rx="2"
+                              rx="2.5"
                             />
                           ))}
                           <text
@@ -475,7 +542,7 @@ const LegalitasCostAnalytics = ({
                             y={padTop + plotH + 16}
                             textAnchor="middle"
                             className={`text-[10px] ${
-                              isHighlighted ? 'fill-blue-700 font-bold' : 'fill-gray-500'
+                              isHighlighted ? 'fill-[#1f4bb3] font-bold' : 'fill-[#64748b]'
                             }`}
                           >
                             {m.shortName}
@@ -486,21 +553,24 @@ const LegalitasCostAnalytics = ({
                   </svg>
                 </div>
 
-                {/* Detail Bulan Aktif / Puncak */}
                 {displayedMonth && (
-                  <div className="mt-2 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
-                    <div className="font-semibold text-gray-800">
+                  <div className="mt-2.5 bg-[#f5f8fd] border border-[#e3eaf5] rounded-xl px-3.5 py-2.5 text-[12px] flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
+                    <div className="font-semibold text-[#0f1d38]">
                       {activeMonthIdx !== null ? 'Detail' : 'Puncak'} {displayedMonth.fullName}:{' '}
-                      <span className="text-blue-700 font-bold">
+                      <span className="text-[#1f4bb3] font-bold tabular-nums">
                         Rp {displayedMonth.total.toLocaleString('id-ID')}
                       </span>{' '}
-                      <span className="text-gray-500 font-normal">({displayedMonth.count} transaksi)</span>
+                      <span className="text-[#64748b] font-normal">
+                        ({displayedMonth.count} transaksi)
+                      </span>
                     </div>
-                    <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-gray-600">
+                    <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-[#55657d] tabular-nums">
                       {LEGALITAS_CATEGORY_META.map((meta) => (
                         <span key={meta.key}>
                           {meta.shortLabel}:{' '}
-                          <strong>Rp {(displayedMonth[meta.key] || 0).toLocaleString('id-ID')}</strong>
+                          <strong className="text-[#0f1d38]">
+                            Rp {(displayedMonth[meta.key] || 0).toLocaleString('id-ID')}
+                          </strong>
                         </span>
                       ))}
                     </div>
